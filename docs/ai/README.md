@@ -174,7 +174,7 @@ then finish it under *Bot profiles* in the Django admin:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AI_API_KEY` | empty | Provider key. Empty disables AI. |
+| `AI_API_KEY` | empty | Provider key. Empty disables AI: a local server that checks no key still needs any value here. |
 | `AI_BASE_URL` | OpenAI | Any OpenAI-compatible endpoint. |
 | `AI_MODEL` | `gpt-5` | Default model for bots and tools. |
 | `AI_SMALL_MODEL` | `AI_MODEL` | Fast model for titles, summaries and mail sorting. |

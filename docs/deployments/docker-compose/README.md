@@ -31,7 +31,7 @@ Each service of the app runs the same image with the same environment, shared th
 
 ## Prerequisites
 
-- Docker and Docker Compose v2+
+- Docker and Docker Compose v2.24+
 
 ## Deploy
 
@@ -47,18 +47,17 @@ docker compose up -d
 docker compose exec web python manage.py createsuperuser
 ```
 
-Upgrading is `docker compose pull && docker compose up -d`: `migrate` runs again before the new version starts.
-
 The image is `ghcr.io/jaajsoft/workspace:latest`, the last release. Set `WORKSPACE_IMAGE` to a release tag (`ghcr.io/jaajsoft/workspace:0.45.0`) to upgrade only when you choose, or to an image you built yourself (`docker build -t workspace .` at the repository root, then `WORKSPACE_IMAGE=workspace`).
 
 ## Configuration
 
-All settings are configurable via environment variables or a `.env` file next to `docker-compose.yml`. Each service sets `PROCESS_TYPE` to pick what the image runs; the worker and scheduler options are listed under [Processes](../README.md#processes).
+Settings go in a `.env` file next to `docker-compose.yml`. Every variable in it reaches the app, including those this table leaves out: see [`.env.example`](../../../.env.example) and the page of each [module](../../README.md#modules). `DEBUG`, `MEDIA_ROOT`, `REDIS_URL` and `CELERY_BEAT_SCHEDULE_FILENAME` are the exception: the compose file sets them to match its own containers and volume. Each service sets `PROCESS_TYPE` to pick what the image runs; the worker and scheduler options are listed under [Processes](../README.md#processes).
 
 | Variable               | Default                          | Description                               |
 |------------------------|----------------------------------|-------------------------------------------|
 | `WORKSPACE_IMAGE`      | `ghcr.io/jaajsoft/workspace:latest` | Image every app service runs           |
 | `SECRET_KEY`           | *(none, required)*               | Django secret key. Compose refuses to start without it |
+| `DATABASE_URL`         | `sqlite:////app/data/db.sqlite3` | Database connection string. See [Migrating from SQLite to PostgreSQL](../../guides/sqlite-to-postgres.md) before changing it on an instance that holds data |
 | `ALLOWED_HOSTS`        | `*`                              | Comma-separated list of allowed hostnames |
 | `CSRF_TRUSTED_ORIGINS` | *(empty)*                        | Comma-separated list of trusted origins   |
 | `USE_X_FORWARDED_HOST` | *(empty)*                        | Set to `1` when the proxy rewrites `Host` (Cloudflare, cloud LBs) |
@@ -99,14 +98,14 @@ All settings are configurable via environment variables or a `.env` file next to
 | `OIDC_USERNAME_CLAIM` | `preferred_username` | Claim used for the Django username |
 | `OIDC_GROUPS_CLAIM` | *(empty)* | Claim mirrored onto Django groups on each login (empty = no sync) |
 | `OIDC_GROUPS_ALLOWED` | *(empty)* | Comma-separated allowlist of group names to mirror |
-| `AI_API_KEY` | *(empty)* | OpenAI API key (or compatible provider). AI disabled if empty |
+| `AI_API_KEY` | *(empty)* | OpenAI API key (or compatible provider). AI disabled if empty: a local server that checks no key still needs any value here |
 | `AI_BASE_URL` | *(empty)* | Custom base URL for the LLM API (Ollama, LM Studio, etc.) |
 | `AI_MODEL` | `gpt-5` | Default LLM model for chat and tasks |
 | `AI_MAX_TOKENS` | `2048` | Maximum tokens per AI response |
 | `AI_CHAT_CONTEXT_SIZE` | `30` | Recent messages kept in full; older ones are summarized |
 | `AI_TOOL_RESULT_STORE_MAX_CHARS` | `12000` | Characters of a tool result kept for the next turns; the newest turn is replayed in full |
 | `AI_TOOL_RESULT_REPLAY_MIN_CHARS` | `1500` | Floor a replayed tool result decays to as its turn gets older |
-| `AI_IMAGE_MODEL` | `dall-e-3` | Model for image generation |
+| `AI_IMAGE_MODEL` | `dall-e-3` | Model for image generation. Set it empty (`AI_IMAGE_MODEL=`) to turn the image tools off |
 | `AI_IMAGE_BASE_URL` | *(empty)* | Custom base URL for image generation (falls back to `AI_BASE_URL`) |
 | `SEARXNG_URL` | *(empty)* | SearXNG instance URL for web search (e.g. `http://searxng:8080`) |
 | `SEARXNG_BLOCKED_DOMAINS` | *(empty)* | Comma-separated list of domains the AI cannot fetch (e.g. `evil.com,spam.org`) |
@@ -143,6 +142,41 @@ The `workspace-data` volume is mounted at `/app/data` in every app service and c
 - The scheduler's record of when each periodic task last ran (`celerybeat-schedule`)
 
 The `redis-data` volume holds Redis's append-only file, so the tasks still waiting for the worker survive a restart. Losing it costs no data: the cache refills and users sign in again.
+
+## Upgrading
+
+```bash
+docker compose pull
+docker compose up -d        # the migrate service runs again before the new version starts
+```
+
+With `WORKSPACE_IMAGE` set to a release tag, change the tag in `.env` first. When you also update `docker-compose.yml`, read your `.env` again: every variable in it applies, and a `DATABASE_URL` naming another database starts the app on that one, without the data of the current one.
+
+## Backups
+
+Back up the `workspace-data` volume and the `.env` file: without its `SECRET_KEY`, the stored mail and import credentials cannot be read.
+
+Stop the app while the volume is copied. The database names files on the same volume, and a copy taken while both change can hold one without the other:
+
+```bash
+docker compose stop web celery-worker
+docker compose run --rm --no-deps -T web tar czf - -C /app/data . > workspace-data.tar.gz
+docker compose start web celery-worker
+```
+
+To restore, on a new server or once the `workspace-data` volume is removed, put the `.env` file back and fill the empty volume before the first start:
+
+```bash
+docker compose run --rm --no-deps -T web tar xzf - -C /app/data < workspace-data.tar.gz
+docker compose up -d
+```
+
+The database and the files are independent: what a setting moves off the volume needs a backup of its own, and the volume still holds the other.
+
+- `DATABASE_URL` on PostgreSQL: back up the database with its own tools (`pg_dump`).
+- `STORAGE_BACKEND=s3`: back up the bucket with the tools of the store.
+
+Take them while the app is stopped too, so that the database and the files match.
 
 ## Reverse Proxy
 

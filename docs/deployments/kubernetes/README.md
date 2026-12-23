@@ -144,10 +144,41 @@ kubectl apply -f ingress.yaml
 
 ## Storage
 
-A single `PersistentVolumeClaim` (`workspace-data`, 10Gi, `ReadWriteOnce`) is mounted at `/app/data` and contains:
+A single `PersistentVolumeClaim` (`workspace-data`, 50Gi, `ReadWriteOnce`) is mounted at `/app/data` and contains:
 
 - The SQLite database (`db.sqlite3`)
 - User-uploaded files
+
+## Upgrading
+
+The `migrate` initContainer runs each time the pod starts, so the database is migrated before the new version serves.
+
+- **On a release tag**: set the new tag on the `migrate`, `web` and `worker` containers of `app.yaml`, then `kubectl apply -f app.yaml`.
+- **On `main`**, the tag the manifest ships with: `kubectl apply -f app.yaml` for what changed in the manifest, then `kubectl -n workspace rollout restart deployment workspace` to pull the latest build.
+
+A change of the ConfigMap or the Secret also needs that restart: the containers read them when they start. The strategy is `Recreate`, so the app is down until the new pod is ready.
+
+## Backups
+
+Back up the `workspace-data` volume and the `workspace-secrets` Secret: without its `SECRET_KEY`, the stored mail and import credentials cannot be read.
+
+Stop the app while the volume is copied. The database names files on the same volume, and a copy taken while both change can hold one without the other:
+
+```bash
+kubectl -n workspace scale deployment workspace --replicas=0
+kubectl -n workspace wait --for=delete pod -l app=workspace --timeout=120s
+# copy the volume: a VolumeSnapshot where the storage class supports it, or your backup tool
+kubectl -n workspace scale deployment workspace --replicas=1
+```
+
+To restore, stop the app the same way, put the copy back as the `workspace-data` volume, and start it again.
+
+The database and the files are independent: what a setting moves off the volume needs a backup of its own, and the volume still holds the other.
+
+- `DATABASE_URL` on PostgreSQL: back up the database with its own tools (`pg_dump`).
+- `STORAGE_BACKEND=s3`: back up the bucket with the tools of the store.
+
+Take them while the app is stopped too, so that the database and the files match.
 
 ## Health Checks
 

@@ -116,7 +116,7 @@ Compare record counts between both databases to make sure nothing was lost.
 
 ## Rollback
 
-The migration does not modify the SQLite file. To roll back:
+The migration does not modify the SQLite file, so it holds the data as it was before the switch. Whatever was written since is in PostgreSQL only, and a rollback leaves it there: roll back before users return to the app, or keep PostgreSQL and fix the problem on it. To roll back:
 
 1. Remove or unset `DATABASE_URL` (Workspace falls back to SQLite)
 2. Restart the application

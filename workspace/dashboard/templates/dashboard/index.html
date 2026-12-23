@@ -26,7 +26,11 @@
           <h1
             class="text-2xl sm:text-3xl font-semibold text-base-content break-words"
             x-data
-            x-text="dashboardGreeting('{{ name|escapejs }}')"
+            data-night="{% translate 'Good night, %(name)s.' %}"
+            data-morning="{% translate 'Good morning, %(name)s.' %}"
+            data-afternoon="{% translate 'Good afternoon, %(name)s.' %}"
+            data-evening="{% translate 'Good evening, %(name)s.' %}"
+            x-text="dashboardGreeting($el.dataset, '{{ name|escapejs }}')"
           >
             {% blocktranslate trimmed %}
               Welcome back, {{ name }}.
@@ -168,80 +172,12 @@
 
   </div>
 
+  <script src="{% static 'dashboard/js/greeting.js' %}"></script>
+  <script src="{% static 'dashboard/js/usage.js' %}"></script>
   <script src="{% static 'dashboard/js/badges.js' %}"></script>
   <script src="{% static 'dashboard/js/weather.js' %}"></script>
   <script src="{% static 'dashboard/js/today.js' %}"></script>
   <script src="{% static 'dashboard/js/preferences.js' %}"></script>
-  {% translate "Good night, %(name)s." as greeting_night %}
-  {% translate "Good morning, %(name)s." as greeting_morning %}
-  {% translate "Good afternoon, %(name)s." as greeting_afternoon %}
-  {% translate "Good evening, %(name)s." as greeting_evening %}
-  <script>
-    function dashboardGreeting(name) {
-      const tz = window.getUserTimeZone ? window.getUserTimeZone() : undefined;
-      const hour = parseInt(new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        hour: 'numeric',
-        hour12: false
-      }).format(new Date()), 10) % 24;
-      const greeting = hour < 5 ? '{{ greeting_night|escapejs }}' :
-        hour < 12 ? '{{ greeting_morning|escapejs }}' :
-        hour < 18 ? '{{ greeting_afternoon|escapejs }}' :
-        '{{ greeting_evening|escapejs }}';
-      return interpolate(greeting, {
-        name: name
-      }, true);
-    }
-
-    function usagePopover() {
-      return {
-        open: false,
-        animated: false,
-        toggle() {
-          this.open = !this.open;
-          if (this.open) {
-            this.$nextTick(() => {
-              if (!this.animated) {
-                this.animated = true;
-                this._animateCounts();
-                this._animateStorage();
-              }
-            });
-          }
-        },
-        _animateCounts() {
-          const duration = 600;
-          for (const el of this.$root.querySelectorAll('[data-usage-count]')) {
-            const target = parseInt(el.dataset.usageCount) || 0;
-            if (target === 0) {
-              el.textContent = '0';
-              continue;
-            }
-            this._countUp(el, target, duration);
-          }
-        },
-        _countUp(el, target, duration) {
-          const start = performance.now();
-
-          function tick(now) {
-            const progress = Math.min((now - start) / duration, 1);
-            const eased = 1 - Math.pow(1 - progress, 3);
-            el.textContent = Math.round(eased * target).toLocaleString(window.getUserLocale());
-            if (progress < 1) requestAnimationFrame(tick);
-          }
-          requestAnimationFrame(tick);
-        },
-        _animateStorage() {
-          const bar = this.$refs.storageBar;
-          if (!bar) return;
-          const pct = {{ storage_percent|default:"0" }};
-          requestAnimationFrame(() => {
-            bar.style.width = pct + '%';
-          });
-        },
-      };
-    }
-  </script>
 {% endblock %}
 
 {% block extra_scripts %}

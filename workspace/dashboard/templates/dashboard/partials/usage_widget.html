@@ -22,6 +22,7 @@
         <div
           class="{% if storage_percent >= 100 %}bg-error{% elif storage_percent >= 90 %}bg-warning{% else %}bg-primary{% endif %} h-full rounded-full transition-all duration-700"
           x-ref="storageBar"
+          data-storage-percent="{{ storage_percent|unlocalize }}"
           style="width: 0%"
         ></div>
       </div>

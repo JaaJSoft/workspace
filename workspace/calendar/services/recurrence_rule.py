@@ -47,8 +47,9 @@ logger = logging.getLogger(__name__)
 # bounding a dense hostile one to a few milliseconds.
 MAX_ITERATIONS = 10_000
 
-# How far past its start a series is walked. Occurrences decades apart take
-# seconds to walk to the year 9999 and stay under MAX_ITERATIONS.
+# How far past its start a series is walked. Occurrences decades apart, or all
+# excluded, take seconds to walk to the year 9999 and never reach
+# MAX_ITERATIONS.
 MAX_YEARS = 1000
 
 # What parse() takes on. dateutil walks a rule until something matches, up to
@@ -284,7 +285,7 @@ def _normalized_rrule_body(value, zone):
 
 
 def _normalize_for_parse(rule_text, zone):
-    """Rewrite *rule_text* into the narrow dialect dateutil actually accepts.
+    """*rule_text* in the narrow dialect dateutil accepts, and what it excludes.
 
     dateutil's ``rrulestr`` rejects every RDATE property parameter but
     ``VALUE=DATE-TIME``, and parses the remaining values with no timezone at
@@ -297,7 +298,7 @@ def _normalize_for_parse(rule_text, zone):
     "not a series" plus a scrubbed log line - a rule silently missing half its
     dates would be worse than one that visibly does not recur.
     """
-    out = []
+    out, excluded = [], set()
     for line in _rule_lines(rule_text):
         parsed = _contentline(line)
         if parsed is None:
@@ -305,13 +306,17 @@ def _normalize_for_parse(rule_text, zone):
         prop, params, value = parsed
         if prop == "RRULE":
             out.append(f"{prop}:{_normalized_rrule_body(value, zone)}")
-        elif prop in ("RDATE", "EXDATE"):
+        elif prop == "EXDATE":
+            excluded.update(
+                dt.astimezone(UTC) for dt in _date_list_instants(value, params, zone)
+            )
+        elif prop == "RDATE":
             instants = _date_list_instants(value, params, zone)
             if instants:
                 out.append(f"{prop}:" + ",".join(_ical_utc(dt) for dt in instants))
         else:
             raise ValueError("a property is not one of a recurrence")
-    return "\n".join(out)
+    return "\n".join(out), excluded
 
 
 def _has_non_positive_interval(rule_text):
@@ -383,8 +388,29 @@ def _ever_matches(body, anchor):
     return next(iter(rule), None) is not None
 
 
+class _Series:
+    """The occurrences of a rule, walked for MAX_YEARS past its start.
+
+    Raises ValueError beyond: what every reader takes for a rule it cannot
+    walk to its end. The excluded ones are left out here and not by dateutil,
+    which goes through all of them without giving a chance to stop.
+    """
+
+    def __init__(self, rules, excluded, start):
+        self._rules = rules
+        self._excluded = excluded
+        self._last_year = start.year + MAX_YEARS
+
+    def __iter__(self):
+        for occurrence in self._rules:
+            if occurrence.year > self._last_year:
+                raise ValueError("it takes too long to walk")
+            if occurrence.astimezone(UTC) not in self._excluded:
+                yield occurrence
+
+
 def parse(rule_text, dtstart, tz=None):
-    """Return a dateutil rruleset for *rule_text* anchored at *dtstart*.
+    """The occurrences of *rule_text* anchored at *dtstart*, to iterate.
 
     Returns None for a blank or unparseable rule. Callers treat None as "not a
     series": a malformed rule stored years ago must never 500 a calendar view.
@@ -411,9 +437,9 @@ def parse(rule_text, dtstart, tz=None):
     try:
         if not all(_ever_matches(body, anchor) for body in _rrule_bodies(rule_text)):
             raise ValueError("a rule of it matches no day")
-        rule = rrulestr(
-            _normalize_for_parse(rule_text, zone), dtstart=anchor, forceset=True
-        )
+        text, excluded = _normalize_for_parse(rule_text, zone)
+        rules = rrulestr(text, dtstart=anchor, forceset=True)
+        rule = _Series(rules, excluded, anchor)
         next(iter(rule), None)
     except (ValueError, TypeError, LookupError, OverflowError) as exc:
         logger.warning(
@@ -421,11 +447,6 @@ def parse(rule_text, dtstart, tz=None):
         )
         return None
     return rule
-
-
-def out_of_reach(occurrence, start):
-    """Whether *occurrence* is further than a series from *start* is walked."""
-    return occurrence.year - start.year > MAX_YEARS
 
 
 def _is_bounded(rule_text):
@@ -515,7 +536,7 @@ def last_occurrence_end(rule_text, dtstart, duration=None, tz=None):
     last = None
     try:
         for index, occurrence in enumerate(rule):
-            if index >= MAX_ITERATIONS or out_of_reach(occurrence, dtstart):
+            if index >= MAX_ITERATIONS:
                 return _loose_bound(rule_text, duration, zone)
             last = occurrence
     except (ValueError, TypeError, LookupError, OverflowError) as exc:
@@ -785,7 +806,7 @@ def continue_after(rule_text, dtstart, instant, tz=None):
             # Second guard, in case a rule reads bounded but walks like it is
             # not: leaving the COUNT alone costs a longer continuation, hanging
             # the request costs the worker.
-            if index >= MAX_ITERATIONS or out_of_reach(occurrence, dtstart):
+            if index >= MAX_ITERATIONS:
                 return rule_text
             if occurrence >= instant:
                 remaining += 1

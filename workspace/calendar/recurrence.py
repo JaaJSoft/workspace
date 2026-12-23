@@ -6,7 +6,6 @@ from workspace.common.logging import scrub
 from .services.recurrence_rule import (
     MAX_ITERATIONS,
     is_simple_stepping,
-    out_of_reach,
     parse,
     simple_stepping_frequency,
 )
@@ -61,15 +60,9 @@ def _guarded(rule, master):
     between whichever two candidates the merge happens to reach, so nothing
     guarantees the first one hits it. This is the second net: a rule that
     blows up half-way through truncates the series rather than the request.
-
-    Occurrences too rare for a count to stop them end with the years a series
-    is walked for.
     """
     try:
-        for occurrence in rule:
-            if out_of_reach(occurrence, master.start):
-                return
-            yield occurrence
+        yield from rule
     except (TypeError, ValueError, LookupError, OverflowError) as exc:
         logger.warning(
             "Recurrence rule became unwalkable, truncating: %s (%s)",

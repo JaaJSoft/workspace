@@ -81,6 +81,16 @@ class EndlessRuleTests(SimpleTestCase):
             continue_after(rare, START, START + timedelta(days=2000)), rare
         )
 
+    def test_what_is_excluded_is_not_walked_any_further(self):
+        rare = f"{MATCHES_HARDLY_EVER};COUNT=2000"
+        dates = [f"{date:%Y%m%dT%H%M%SZ}" for date in rrulestr(rare, dtstart=START)]
+        rule = f"{rare}\nEXDATE:{','.join(dates[1:])}"
+
+        self.assertEqual(next(iter(parse(rule, START))).year, 2028)
+        # Its end is only known once every excluded date has been gone through.
+        self.assertIsNone(last_occurrence_end(rule, START))
+        self.assertIsNone(parse(f"{rule},{dates[0]}", START))
+
     def test_a_long_series_is_recounted_once_split(self):
         self.assertEqual(
             continue_after(

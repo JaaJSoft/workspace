@@ -1,0 +1,9 @@
+{% comment %}
+The short figures of a storage bucket ("1.2 GB / 5 GB"), in the color of its
+bar once it fills up.
+
+Params: gauge (files.services.storage_gauge.StorageGauge)
+{% endcomment %}
+<span
+  class="text-xs tabular-nums whitespace-nowrap {% if gauge.level == 'critical' %}text-error font-medium{% elif gauge.level == 'warning' %}text-warning font-medium{% else %}text-base-content/60{% endif %}"
+>{{ gauge.figures }}</span>

@@ -1,3 +1,44 @@
+// The sidebar's Storage entry. The server renders its figures, and they are
+// read again on anything that can move them, a burst counting for one.
+window.storageUsage = function storageUsage() {
+  return {
+    init() {
+      let loading = false;
+      let stale = false;
+      // alpine-ajax answers a GET with the one still pending on the same URL,
+      // whose figures may be older than what asked for them: ask again after it.
+      const load = async () => {
+        stale = true;
+        if (loading) return;
+        loading = true;
+        try {
+          while (stale) {
+            stale = false;
+            await this.$ajax('/files/storage/usage', { target: 'storage-usage' });
+          }
+        } finally {
+          loading = false;
+        }
+      };
+      const refresh = window.coalesceCalls(load, { wait: 500, maxWait: 3000 });
+      for (const type of [
+        'sse:files.file.created',
+        'sse:files.file.updated',
+        'sse:files.file.moved',
+        'sse:files.file.trashed',
+        'sse:files.file.restored',
+        'sse:files.file.deleted',
+        'sse:reconnect',
+        // An upload that replaces a file is an update, never told to its author.
+        'uploaded-files-changed',
+        'file-operation-finished',
+      ]) {
+        window.addEventListener(type, refresh);
+      }
+    },
+  };
+};
+
 window.storageAnalysis = function storageAnalysis() {
   return {
     scopeName: '',

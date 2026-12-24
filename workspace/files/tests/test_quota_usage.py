@@ -142,6 +142,10 @@ class SurfacesAgreeTests(TestCase):
         analysis = analyze_storage(self.user, None)
         self.assertEqual(analysis["quota_used"], quota.personal_usage(self.user))
         self.assertEqual(analysis["quota"], quota.effective_quota(self.user))
+        self.assertEqual(
+            (analysis["quota_used"], analysis["trash"]["size"]),
+            quota.personal_breakdown(self.user),
+        )
 
 
 class UsageQueryCountTests(TestCase):
@@ -154,6 +158,13 @@ class UsageQueryCountTests(TestCase):
             quota.personal_usage(self.user)
         with self.assertNumQueries(1):
             quota.group_usage(self.group)
+
+    def test_a_total_and_its_trash_come_from_one_statement(self):
+        """Read apart, a write in between shows more trash than there are files."""
+        with self.assertNumQueries(1):
+            quota.personal_breakdown(self.user)
+        with self.assertNumQueries(1):
+            quota.group_breakdown(self.group)
 
     def test_remaining_costs_one_lookup_and_one_counter_read(self):
         quota.remaining_bytes(owner=self.user, group=None)  # seeds the counter
@@ -220,33 +231,31 @@ class GaugeContextTests(TestCase):
 
     def test_the_dashboard_gauge_uses_the_bucket_usage(self):
         response = self.client.get(reverse("dashboard:index"))
-        self.assertEqual(response.context["storage_usage"], 12)
-        self.assertEqual(response.context["storage_quota"], 10 * MB)
-        self.assertEqual(response.context["storage_percent"], 0)
+        self.assertEqual(response.context["storage_gauge"].used, 12)
+        self.assertEqual(response.context["storage_gauge"].quota, 10 * MB)
+        self.assertEqual(response.context["storage_gauge"].percent, 0)
 
     def test_the_settings_gauge_uses_the_bucket_usage(self):
         response = self.client.get(reverse("users_ui:settings"))
-        self.assertEqual(response.context["storage_usage"], 12)
+        self.assertEqual(response.context["storage_gauge"].used, 12)
 
     def test_an_unlimited_user_gets_a_null_quota(self):
         UserStorageQuota.objects.create(user=self.user, quota_bytes=None)
         response = self.client.get(reverse("dashboard:index"))
-        self.assertIsNone(response.context["storage_quota"])
-        self.assertIsNone(response.context["storage_percent"])
-        # A bare `None` embedded in the animation script would be invalid JS
-        # (`const pct = None;`); the |default:"0" filter must catch it.
-        self.assertNotContains(response, "pct = None")
+        self.assertIsNone(response.context["storage_gauge"].quota)
+        self.assertIsNone(response.context["storage_gauge"].percent)
+        self.assertNotContains(response, "data-storage-fill")
 
     def test_the_percent_clamps_at_100_when_usage_exceeds_quota(self):
         UserStorageQuota.objects.create(user=self.user, quota_bytes=5)
         response = self.client.get(reverse("dashboard:index"))
-        self.assertEqual(response.context["storage_percent"], 100)
+        self.assertEqual(response.context["storage_gauge"].percent, 100)
 
     def test_a_zero_quota_renders_as_full_not_unlimited(self):
         UserStorageQuota.objects.create(user=self.user, quota_bytes=0)
         response = self.client.get(reverse("dashboard:index"))
-        self.assertEqual(response.context["storage_quota"], 0)
-        self.assertEqual(response.context["storage_percent"], 100)
+        self.assertEqual(response.context["storage_gauge"].quota, 0)
+        self.assertEqual(response.context["storage_gauge"].percent, 100)
 
 
 @skipUnless(connection.vendor == "sqlite", "SQLite query plans")
@@ -271,6 +280,12 @@ class BucketUsageIndexTests(TestCase):
     def test_group_usage_is_answered_from_its_index(self):
         plan = self._plan(lambda: quota.group_usage(self.group))
         self.assertIn("COVERING INDEX file_group_usage", plan)
+
+    def test_the_breakdowns_keep_the_totals_on_their_index(self):
+        personal = self._plan(lambda: quota.personal_breakdown(self.user))
+        group = self._plan(lambda: quota.group_breakdown(self.group))
+        self.assertIn("COVERING INDEX file_personal_usage", personal)
+        self.assertIn("COVERING INDEX file_group_usage", group)
 
     def test_no_index_relies_on_include(self):
         warnings = run_checks(app_configs=[apps.get_app_config("files")])

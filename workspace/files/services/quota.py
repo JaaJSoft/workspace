@@ -14,6 +14,7 @@ out: they are bytes still on their way.
 """
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db.models import BigIntegerField, OuterRef, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from django.template.defaultfilters import filesizeformat
@@ -70,11 +71,43 @@ def group_usage(group):
     return total or 0
 
 
-def personal_usage_subquery(user_field="user_id"):
+def personal_breakdown(user):
+    """``personal_usage`` of *user* and the part of it the trash holds.
+
+    One statement, so both come from the same state of the bucket, and a
+    subquery each, so the total still reads its index alone.
+    """
+    return (
+        get_user_model()
+        .objects.filter(pk=_pk(user))
+        .values_list(
+            personal_usage_subquery("pk"),
+            personal_usage_subquery("pk", deleted_at__isnull=False),
+        )
+        .get()
+    )
+
+
+def group_breakdown(group):
+    """The same for *group*'s folder."""
+    from django.contrib.auth.models import Group
+
+    return (
+        Group.objects.filter(pk=_pk(group))
+        .values_list(
+            group_usage_subquery("pk"),
+            group_usage_subquery("pk", deleted_at__isnull=False),
+        )
+        .get()
+    )
+
+
+def personal_usage_subquery(user_field="user_id", **narrowed):
     """``personal_usage`` as an annotation over a queryset of quota rows.
 
     Same bucket definition as the aggregate above, expressed so a listing
     resolves every row in one query instead of one aggregate per row.
+    *narrowed* filters the files counted.
     """
     return Coalesce(
         Subquery(
@@ -82,6 +115,7 @@ def personal_usage_subquery(user_field="user_id"):
                 owner_id=OuterRef(user_field),
                 group__isnull=True,
                 node_type=File.NodeType.FILE,
+                **narrowed,
             )
             .values("owner_id")
             .annotate(total=Sum("size"))
@@ -91,13 +125,14 @@ def personal_usage_subquery(user_field="user_id"):
     )
 
 
-def group_usage_subquery(group_field="group_id"):
+def group_usage_subquery(group_field="group_id", **narrowed):
     """``group_usage`` as an annotation over a queryset of quota rows."""
     return Coalesce(
         Subquery(
             File.objects.filter(
                 group_id=OuterRef(group_field),
                 node_type=File.NodeType.FILE,
+                **narrowed,
             )
             .values("group_id")
             .annotate(total=Sum("size"))
@@ -176,7 +211,7 @@ def remaining_bytes(*, owner, group):
     return None if limit is None else limit - used
 
 
-def usage_percent(used, limit, *, ndigits=None):
+def usage_percent(used, limit):
     """Share of *limit* consumed by *used*, capped at 100.
 
     ``None`` means unlimited. A limit of zero is a valid, fully-consumed
@@ -187,8 +222,7 @@ def usage_percent(used, limit, *, ndigits=None):
         return None
     if limit == 0:
         return 100
-    share = 100 * used / limit
-    return min(100, round(share) if ndigits is None else round(share, ndigits))
+    return min(100, round(100 * used / limit))
 
 
 class QuotaExceeded(APIException):

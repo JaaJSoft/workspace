@@ -57,7 +57,6 @@ from workspace.files.services.public_links import (
     presented_access_token,
     resolve_within,
 )
-from workspace.files.services.quota import usage_percent
 from workspace.files.services.scanning.policy import with_scan
 from workspace.files.services.shortcuts import (
     ShortcutState,
@@ -69,6 +68,7 @@ from workspace.files.services.storage_analysis import (
     QUERY_MAX_LENGTH,
     analyze_storage,
 )
+from workspace.files.services.storage_gauge import StorageGauge, personal_gauge
 from workspace.files.services.tags import viewer_file_tags
 from workspace.files.services.thumbnails.versions import versioned_thumbnail_url
 from workspace.files.user_settings import VIEW_MODES
@@ -695,6 +695,7 @@ def _browser_response(request, folder=None, is_trash_view=False):
         )
     if alpine:
         return render(request, "files/ui/index.html#folder-browser", context)
+    context["storage_gauge"] = personal_gauge(request.user)
     return render(request, "files/ui/index.html", context)
 
 
@@ -904,13 +905,13 @@ def storage(request, uuid=None):
         or cleanup["extra_copies"]["count"]
         or cleanup["optimizable"]["count"]
     )
-    quota = analysis["quota"]
-    quota_used = analysis["quota_used"]
-    quota_percent = (
-        usage_percent(quota_used, quota, ndigits=1)
-        if quota is not None and quota_used is not None
-        else None
-    )
+    gauge = None
+    if analysis["quota_used"] is not None:
+        gauge = StorageGauge(
+            used=analysis["quota_used"],
+            trashed=analysis["trash"]["size"],
+            quota=analysis["quota"],
+        )
     return render(
         request,
         "files/ui/partials/storage_analysis.html",
@@ -922,12 +923,22 @@ def storage(request, uuid=None):
             "parent_url": parent_url,
             "base_url": base_url,
             "active_category": active_category,
-            "quota_percent": quota_percent,
+            "gauge": gauge,
             "can_empty_trash": can_empty_trash,
             "can_free_space": can_free_space,
             "query_suffix": f"?q={quote(query)}" if query else "",
             "query_param": f"&q={quote(query)}" if query else "",
         },
+    )
+
+
+@login_required
+def storage_usage(request):
+    """The sidebar's storage figures, read again when the total moves."""
+    return render(
+        request,
+        "files/ui/partials/storage_usage.html",
+        {"storage_gauge": personal_gauge(request.user)},
     )
 
 

@@ -12,11 +12,7 @@ from workspace.core.services.activity import (
     get_usage_headlines,
 )
 from workspace.core.today_registry import today_registry
-from workspace.files.services.quota import (
-    effective_quota,
-    personal_usage,
-    usage_percent,
-)
+from workspace.files.services.storage_gauge import personal_gauge
 from workspace.users.services.settings import get_module_settings
 
 from .services.modules import dashboard_modules
@@ -119,9 +115,6 @@ def _build_dashboard_context(user, include_activity=True, activity_source=None):
 
     today_sources = _today_sources(user, dashboard_settings)
 
-    storage_usage = personal_usage(user.pk)
-    storage_quota = effective_quota(user.pk)
-
     context = {
         "modules": modules,
         "dashboard_apps": dashboard_apps,
@@ -141,9 +134,7 @@ def _build_dashboard_context(user, include_activity=True, activity_source=None):
         "temperature_unit": temperature_unit(dashboard_settings),
         "temperature_units": TEMPERATURE_UNITS.items(),
         "usage_rows": get_usage_headlines(user),
-        "storage_usage": storage_usage,
-        "storage_quota": storage_quota,
-        "storage_percent": usage_percent(storage_usage, storage_quota),
+        "storage_gauge": personal_gauge(user),
     }
     if include_activity:
         context.update(_get_activity_context(user, source=activity_source))

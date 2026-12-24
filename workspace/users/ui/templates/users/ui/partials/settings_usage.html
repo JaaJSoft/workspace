@@ -28,16 +28,13 @@
           >
             {% translate "Storage used" %}
           </div>
-          <div class="font-semibold text-2xl mt-1">{{ storage_usage|filesizeformat }}</div>
-          <div class="w-full bg-base-300 rounded-full h-2 mt-2">
-            <div
-              class="{% if storage_percent >= 100 %}bg-error{% elif storage_percent >= 90 %}bg-warning{% else %}bg-primary{% endif %} rounded-full h-2"
-              style="width: {{ storage_percent|default:0|stringformat:'d' }}%"
-            ></div>
-          </div>
-          <div class="text-xs text-base-content/50 mt-1">
-            {% if storage_quota is not None %}{{ storage_usage|filesizeformat }} / {{ storage_quota|filesizeformat }}{% else %}{% blocktranslate with size=storage_usage|filesizeformat %}{{ size }} used{% endblocktranslate %}{% endif %}
-          </div>
+          <div class="font-semibold text-2xl mt-1">{{ storage_gauge.used|filesizeformat }}</div>
+          {% if storage_gauge.quota is not None %}
+            <div class="mt-2">{% include "files/ui/partials/storage_bar.html" with gauge=storage_gauge only %}</div>
+            <div class="mt-1">
+              {% include "files/ui/partials/storage_figures.html" with gauge=storage_gauge only %}
+            </div>
+          {% endif %}
         </div>
       </div>
     </div>

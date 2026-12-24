@@ -6,28 +6,22 @@
     {% translate "Workspace usage" %}
   </div>
 
-  <div class="rounded-xl bg-base-200/70 p-3">
+  <a
+    href="{% url 'files_ui:index' %}?storage=root"
+    class="block rounded-xl bg-base-200/70 p-3 hover:bg-base-200 transition-colors"
+  >
     <div class="flex items-center gap-2">
       <i
         data-lucide="hard-drive"
         class="w-4 h-4 text-base-content/60 shrink-0"
       ></i>
       <span class="text-sm font-medium flex-1">{% translate "Storage" %}</span>
-      <span class="text-xs text-base-content/60 tabular-nums whitespace-nowrap">
-        {% if storage_quota is not None %}{{ storage_usage|filesizeformat }} / {{ storage_quota|filesizeformat }}{% else %}{% blocktranslate trimmed with size=storage_usage|filesizeformat %}{{ size }} used{% endblocktranslate %}{% endif %}
-      </span>
+      {% include "files/ui/partials/storage_figures.html" with gauge=storage_gauge only %}
     </div>
-    {% if storage_quota is not None %}
-      <div class="w-full bg-base-300 rounded-full h-1.5 mt-2.5 overflow-hidden">
-        <div
-          class="{% if storage_percent >= 100 %}bg-error{% elif storage_percent >= 90 %}bg-warning{% else %}bg-primary{% endif %} h-full rounded-full transition-all duration-700"
-          x-ref="storageBar"
-          data-storage-percent="{{ storage_percent|unlocalize }}"
-          style="width: 0%"
-        ></div>
-      </div>
+    {% if storage_gauge.quota is not None %}
+      <div class="mt-2.5">{% include "files/ui/partials/storage_bar.html" with gauge=storage_gauge only %}</div>
     {% endif %}
-  </div>
+  </a>
 
   <div class="grid grid-cols-2 gap-2 mt-2">
     {% for row in usage_rows %}

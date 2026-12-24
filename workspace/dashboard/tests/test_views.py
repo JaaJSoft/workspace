@@ -105,16 +105,20 @@ class UsagePopoverTests(TestCase):
         self.assertNotIn("notes", [row["slug"] for row in rows])
         self.assertNotIn('href="/notes"', page)
 
-    @patch("workspace.dashboard.views.effective_quota", return_value=2048)
+    @patch("workspace.files.services.storage_gauge.effective_quota", return_value=2048)
     def test_storage_bar_shows_against_a_quota(self, _quota):
         _, page = self._render()
-        self.assertEqual(page.count('x-ref="storageBar"'), 1)
+        self.assertEqual(page.count("data-storage-fill"), 1)
         self.assertIn(f"/ {filesizeformat(2048)}", page)
 
-    @patch("workspace.dashboard.views.effective_quota", return_value=None)
+    def test_the_storage_block_opens_the_storage_analysis(self):
+        _, page = self._render()
+        self.assertIn('href="/files?storage=root"', page)
+
+    @patch("workspace.files.services.storage_gauge.effective_quota", return_value=None)
     def test_unlimited_storage_shows_usage_without_a_bar(self, _quota):
         _, page = self._render()
-        self.assertNotIn('x-ref="storageBar"', page)
+        self.assertNotIn("data-storage-fill", page)
         self.assertIn("used", page)
 
     @patch("workspace.core.services.activity.get_usage_stats")
@@ -238,7 +242,7 @@ class BuildDashboardContextTests(TestCase):
         mock_badges.return_value = {}
 
         context = _build_dashboard_context(self.user)
-        self.assertIn("storage_quota", context)
+        self.assertIn("storage_gauge", context)
 
     @patch("workspace.dashboard.views._get_activity_context")
     @patch("workspace.dashboard.services.modules.get_unread_badges")
@@ -1454,7 +1458,7 @@ class IndexViewQueryBudgetTests(TestCase):
             q["sql"]
             for q in ctx.captured_queries
             if "files_userstoragequota" in q["sql"]
-            or ('SUM("files_file"."size")' in q["sql"])
+            or ("SUM(" in q["sql"] and '"files_file"' in q["sql"])
         ]
         self.assertEqual(len(gauge_queries), 2, gauge_queries)
 

@@ -301,16 +301,10 @@ def profile_activity_feed(request, username):
 def settings_view(request):
     from django.conf import settings as django_settings
 
-    from workspace.files.services.quota import (
-        effective_quota,
-        personal_usage,
-        usage_percent,
-    )
+    from workspace.files.services.storage_gauge import personal_gauge
     from workspace.users.services.oidc import is_oidc_managed
 
     profile_settings = get_module_settings(request.user, "profile")
-    storage_usage = personal_usage(request.user.pk)
-    storage_quota = effective_quota(request.user.pk)
     return render(
         request,
         "users/ui/settings.html",
@@ -318,9 +312,7 @@ def settings_view(request):
             "has_avatar": avatar_service.has_avatar(request.user),
             "avatar_types": SOURCE_TYPES,
             "usage_stats": get_usage_stats(request.user.id),
-            "storage_usage": storage_usage,
-            "storage_quota": storage_quota,
-            "storage_percent": usage_percent(storage_usage, storage_quota),
+            "storage_gauge": personal_gauge(request.user),
             "profile_bio": profile_settings.get("bio") or "",
             "profile_role": profile_settings.get("role") or "",
             "banner_palette": profile_settings.get("banner_palette"),

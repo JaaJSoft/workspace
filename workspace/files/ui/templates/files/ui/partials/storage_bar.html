@@ -1,0 +1,28 @@
+{% comment %}
+The bar of a storage bucket, the same everywhere: the lighter end is the
+trash, the color follows the thresholds of the storage alerts. Nothing without
+a quota. It fills the width of its container.
+
+Params: gauge (files.services.storage_gauge.StorageGauge)
+{% endcomment %}
+{% if gauge.quota is not None %}
+  <span
+    class="module-indigo block w-full h-1.5 rounded-full bg-base-300 overflow-hidden"
+    title="{{ gauge.summary }}"
+    aria-hidden="true"
+  >
+    <span
+      class="flex w-full h-full rounded-full overflow-hidden"
+      data-storage-fill
+    >
+      <span
+        class="h-full {% if gauge.level == 'critical' %}bg-error{% elif gauge.level == 'warning' %}bg-warning{% else %}bg-module{% endif %}"
+        style="width: {{ gauge.kept_percent|stringformat:'d' }}%"
+      ></span>
+      <span
+        class="h-full opacity-40 {% if gauge.level == 'critical' %}bg-error{% elif gauge.level == 'warning' %}bg-warning{% else %}bg-module{% endif %}"
+        style="width: {{ gauge.trashed_percent|stringformat:'d' }}%"
+      ></span>
+    </span>
+  </span>
+{% endif %}

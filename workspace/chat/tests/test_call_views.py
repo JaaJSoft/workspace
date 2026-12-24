@@ -171,6 +171,24 @@ class CallViewTests(TestCase):
             calls.get_presence(session.uuid)[str(self.a.id)], {"audio": False}
         )
 
+    def test_a_media_state_only_says_what_is_sent(self):
+        """The others are shown it: what they could not be is not kept."""
+        self.client.force_authenticate(self.a)
+        self.client.post(self._url("/join"))
+        resp = self.client.post(
+            self._url("/heartbeat"), {"media_state": {"audio": "loud"}}, format="json"
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.client.post(
+            self._url("/heartbeat"),
+            {"media_state": {"video": True, "note": "x"}},
+            format="json",
+        )
+        session = calls.get_active_call(self.conv.uuid)
+        self.assertEqual(
+            calls.get_presence(session.uuid)[str(self.a.id)], {"video": True}
+        )
+
     def test_a_changed_media_state_is_told_to_the_others_only(self):
         """The page that muted itself already shows it."""
         self.client.force_authenticate(self.a)

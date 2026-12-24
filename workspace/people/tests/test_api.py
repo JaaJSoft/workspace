@@ -1,3 +1,4 @@
+import json
 import uuid
 from unittest.mock import patch
 
@@ -52,7 +53,63 @@ class PersonApiTests(APITestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
+        self.assertIn("extra_properties", response.data)
         self.assertFalse(Person.objects.exists())
+
+    def test_extra_properties_no_card_can_hold_are_refused(self):
+        """The vCard export reads them as lists of lines, each with a value."""
+        person = create_person(owner=self.alice, display_name="Bob")
+        for properties in (
+            {"X-FOO": "bar"},
+            {"X-FOO": ["bar"]},
+            {"X-FOO": [{}]},
+            {"X-FOO": [{"value": {"a": 1}}]},
+            {"X-FOO": [{"value": "bar", "params": {"TYPE": "home"}}]},
+            {"X FOO": [{"value": "bar"}]},
+            {"\ud800": [{"value": "bar"}]},
+            {"X-FOO": [{"value": "bar", "params": {"\ud800": []}}]},
+        ):
+            with self.subTest(properties=properties):
+                response = self.client.patch(
+                    f"/api/v1/people/{person.uuid}",
+                    json.dumps({"extra_properties": properties}),
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn("extra_properties", response.data)
+        person.refresh_from_db()
+        self.assertEqual(person.extra_properties, {})
+
+    def test_an_imported_card_is_accepted_back_as_it_was_read(self):
+        person = create_person(owner=self.alice, display_name="Bob")
+        properties = {
+            "URL": [
+                {
+                    "value": "https://bob.example",
+                    "params": {"TYPE": ["pref"], "HOME": []},
+                    "group": "item2",
+                }
+            ],
+            "NOTE_2": [{"value": " kept \\, as written "}],
+            "N": [{"value": "Doe;Bob;;Dr.;"}],
+        }
+        Person.objects.filter(pk=person.pk).update(extra_properties=properties)
+        url = f"/api/v1/people/{person.uuid}"
+        read = self.client.get(url).data["extra_properties"]
+        self.assertEqual(read, properties)
+
+        response = self.client.patch(url, {"extra_properties": read}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        person.refresh_from_db()
+        self.assertEqual(person.extra_properties, properties)
+
+    def test_a_contact_stored_under_looser_rules_is_still_read(self):
+        person = create_person(owner=self.alice, display_name="Bob")
+        Person.objects.filter(pk=person.pk).update(extra_properties={"X": "bar"})
+        response = self.client.get("/api/v1/people")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]["extra_properties"], {"X": "bar"})
 
     def test_create_group_person(self):
         response = self.client.post(

@@ -606,10 +606,18 @@ class ScheduledMessageSerializer(_BotTaskSerializer):
         return attrs
 
 
+class CallMediaStateSerializer(serializers.Serializer):
+    """What a participant sends. One they said nothing of is left out."""
+
+    audio = serializers.BooleanField(required=False)
+    video = serializers.BooleanField(required=False)
+    screen = serializers.BooleanField(required=False)
+
+
 class CallParticipantSerializer(serializers.Serializer):
     user = UserSummarySerializer()
-    media_state = serializers.DictField(
-        help_text="What the participant last said they send: audio, video, screen."
+    media_state = CallMediaStateSerializer(
+        help_text="What the participant last said they send."
     )
 
 
@@ -638,7 +646,9 @@ class CallSignalSerializer(serializers.Serializer):
 
 
 class CallHeartbeatSerializer(serializers.Serializer):
-    media_state = serializers.DictField(required=False, default=None, allow_null=True)
+    media_state = CallMediaStateSerializer(
+        required=False, default=None, allow_null=True
+    )
 
 
 class CallDiagnosticSignalSerializer(serializers.Serializer):

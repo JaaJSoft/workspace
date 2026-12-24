@@ -68,7 +68,7 @@ REST_FRAMEWORK = {
         "core.csp_report.ip": "30/min",
     },
     "DEFAULT_PARSER_CLASSES": [
-        "workspace.common.parsers.StrictJSONParser",
+        "rest_framework.parsers.JSONParser",
         "rest_framework.parsers.FormParser",
         "rest_framework.parsers.MultiPartParser",
     ],

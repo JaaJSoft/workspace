@@ -69,6 +69,50 @@ class AddressEntrySerializer(serializers.Serializer):
         return attrs
 
 
+# What a vCard property or parameter may be called.
+_VCARD_NAME = serializers.RegexField(r"^[A-Za-z0-9_-]+\Z")
+
+
+class _VCardMapField(serializers.DictField):
+    """A mapping keyed by vCard names.
+
+    Read back as stored: a card imported or saved under looser rules must not
+    keep the contact, and the list it is in, from being read.
+    """
+
+    def to_internal_value(self, data):
+        values = super().to_internal_value(data)
+        for name in values:
+            _VCARD_NAME.run_validation(name)
+        return values
+
+    def to_representation(self, value):
+        return value
+
+
+class ExtraPropertySerializer(serializers.Serializer):
+    """One line of a card, as ``services/vcard.py`` keeps it."""
+
+    value = serializers.CharField(
+        allow_blank=True,
+        trim_whitespace=False,
+        help_text="The value as the card writes it, escapes included.",
+    )
+    params = _VCardMapField(
+        child=serializers.ListField(
+            child=serializers.CharField(allow_blank=True, trim_whitespace=False)
+        ),
+        required=False,
+    )
+    group = serializers.CharField(required=False)
+
+    def validate(self, attrs):
+        # A PATCH skips a missing field, as for an email entry.
+        if "value" not in attrs:
+            raise serializers.ValidationError(_("A value is required."))
+        return attrs
+
+
 LINKED_USER_TAKEN = gettext_lazy("Another contact is already linked to this account.")
 CARD_NAME_TAKEN = gettext_lazy(
     "That address book already holds a contact synced under the same card name."
@@ -112,9 +156,11 @@ class PersonSerializer(ApiModelSerializer):
         required=False,
         help_text="The workspace account this contact is, when it is one.",
     )
-    # vCard properties keyed by property name: a bare model JSONField would
-    # take a string or a list just as happily and the round trip would break.
-    extra_properties = serializers.DictField(required=False)
+    extra_properties = _VCardMapField(
+        child=ExtraPropertySerializer(many=True),
+        required=False,
+        help_text="The card's other properties, keyed by property name.",
+    )
     avatar_url = serializers.SerializerMethodField()
 
     class Meta:

@@ -45,7 +45,7 @@
 </style>
 {# A click on an embedded file opens files/ui/partials/file_embed_viewer.html, on the pages that include it. #}
 <div
-  class="flex flex-col h-full"
+  class="flex flex-col {% if embedded %}markdown-embedded{% else %}h-full{% endif %}"
   data-file-preview-event="open-note-file-viewer"
   x-data="markdownViewerCrepe()"
   x-init="initEditor()"
@@ -53,91 +53,93 @@
   @viewer-leaving.window="if ($el.closest('#' + $event.detail.panel)) holdLeave($event.detail.holds)"
 >
 
-  <!-- Toolbar -->
-  <div
-    class="flex items-center justify-between gap-1 px-3 py-1.5 bg-base-100 border-b border-base-300"
-  >
-    <div class="flex items-center gap-2 min-w-0">
-      <span class="badge badge-sm badge-ghost font-mono">markdown</span>
-      {% if can_edit %}
-        <!-- Modified -->
-        <span
-          x-show="saveStatus === 'modified'"
-          x-cloak
-          class="flex items-center gap-1 text-warning text-xs whitespace-nowrap"
-        >
-          <span class="w-1.5 h-1.5 rounded-full bg-warning inline-block"></span>
-          {% translate "Modified" %}
-        </span>
-        <!-- Saving -->
-        <span
-          x-show="saveStatus === 'saving'"
-          x-cloak
-          class="flex items-center gap-1 text-base-content/60 text-xs whitespace-nowrap"
-        >
-          <span class="loading loading-spinner loading-xs"></span>
-          {% translate "Saving..." %}
-        </span>
-        <!-- Saved -->
-        <span
-          x-show="saveStatus === 'saved'"
-          x-cloak
-          class="flex items-center gap-1 text-success text-xs whitespace-nowrap"
-          x-transition:leave="transition ease-in duration-300"
-          x-transition:leave-start="opacity-100"
-          x-transition:leave-end="opacity-0"
-        >
-          <i data-lucide="check" class="w-3.5 h-3.5"></i>
-          {% translate "Saved" %}
-        </span>
-        <!-- Error -->
-        <span
-          x-show="saveStatus === 'error'"
-          x-cloak
-          class="flex items-center gap-1 text-error text-xs whitespace-nowrap"
-        >
-          <i data-lucide="alert-circle" class="w-3.5 h-3.5"></i>
-          {% translate "Save failed" %}
-        </span>
-      {% endif %}
-    </div>
-    {% if can_edit %}
-      <div class="flex items-center gap-0.5">
-        <!-- Retry (only on an error a retry could clear) -->
-        <button
-          x-show="saveStatus === 'error' && !staleConflict"
-          x-cloak
-          type="button"
-          class="btn btn-error btn-xs"
-          @click="save()"
-        >
-          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-          {% translate "Retry" %}
-        </button>
-        <!-- Save -->
-        <button
-          type="button"
-          class="btn btn-module btn-xs"
-          :disabled="!isDirty || saveStatus === 'saving' || staleConflict"
-          @click="save()"
-          title="{% translate 'Save (Ctrl+S)' %}"
-        >
+  {% if not embedded %}
+    <!-- Toolbar -->
+    <div
+      class="flex items-center justify-between gap-1 px-3 py-1.5 bg-base-100 border-b border-base-300"
+    >
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="badge badge-sm badge-ghost font-mono">markdown</span>
+        {% if can_edit %}
+          <!-- Modified -->
+          <span
+            x-show="saveStatus === 'modified'"
+            x-cloak
+            class="flex items-center gap-1 text-warning text-xs whitespace-nowrap"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-warning inline-block"></span>
+            {% translate "Modified" %}
+          </span>
+          <!-- Saving -->
           <span
             x-show="saveStatus === 'saving'"
-            class="loading loading-spinner loading-xs"
-          ></span>
+            x-cloak
+            class="flex items-center gap-1 text-base-content/60 text-xs whitespace-nowrap"
+          >
+            <span class="loading loading-spinner loading-xs"></span>
+            {% translate "Saving..." %}
+          </span>
+          <!-- Saved -->
           <span
-            x-show="saveStatus !== 'saving'"
-            class="inline-flex"
-          ><i
-            data-lucide="save"
-            class="w-3.5 h-3.5"
-          ></i></span>
-          {% translate "Save" %}
-        </button>
+            x-show="saveStatus === 'saved'"
+            x-cloak
+            class="flex items-center gap-1 text-success text-xs whitespace-nowrap"
+            x-transition:leave="transition ease-in duration-300"
+            x-transition:leave-start="opacity-100"
+            x-transition:leave-end="opacity-0"
+          >
+            <i data-lucide="check" class="w-3.5 h-3.5"></i>
+            {% translate "Saved" %}
+          </span>
+          <!-- Error -->
+          <span
+            x-show="saveStatus === 'error'"
+            x-cloak
+            class="flex items-center gap-1 text-error text-xs whitespace-nowrap"
+          >
+            <i data-lucide="alert-circle" class="w-3.5 h-3.5"></i>
+            {% translate "Save failed" %}
+          </span>
+        {% endif %}
       </div>
-    {% endif %}
-  </div>
+      {% if can_edit %}
+        <div class="flex items-center gap-0.5">
+          <!-- Retry (only on an error a retry could clear) -->
+          <button
+            x-show="saveStatus === 'error' && !staleConflict"
+            x-cloak
+            type="button"
+            class="btn btn-error btn-xs"
+            @click="save()"
+          >
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            {% translate "Retry" %}
+          </button>
+          <!-- Save -->
+          <button
+            type="button"
+            class="btn btn-module btn-xs"
+            :disabled="!isDirty || saveStatus === 'saving' || staleConflict"
+            @click="save()"
+            title="{% translate 'Save (Ctrl+S)' %}"
+          >
+            <span
+              x-show="saveStatus === 'saving'"
+              class="loading loading-spinner loading-xs"
+            ></span>
+            <span
+              x-show="saveStatus !== 'saving'"
+              class="inline-flex"
+            ><i
+              data-lucide="save"
+              class="w-3.5 h-3.5"
+            ></i></span>
+            {% translate "Save" %}
+          </button>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
 
   {% include "files/ui/viewers/lock_banner.html" %}
 
@@ -189,7 +191,7 @@
   <div
     x-ref="crepeContainer"
     x-show="!loading && !error"
-    class="flex-1 min-h-0 overflow-auto flex flex-col bg-base-100"
+    class="flex-1 min-h-0 {% if not embedded %}overflow-auto{% endif %} flex flex-col bg-base-100"
     x-cloak
   ></div>
 </div>
@@ -222,6 +224,8 @@
     // While the close asks whether to discard, no autosave may start: the
     // editor's update events still arrive, debounced, after the last key.
     let _askingToLeave = false;
+    // The page let the viewer go, maybe while the editor was still loading.
+    let _disposed = false;
 
     // The eight personal files an autocomplete offers: the best matches of
     // a query, the most recently changed ones before any.
@@ -385,6 +389,7 @@
           const taskReferences = taskListUrl ?
             await import('{% static "projects/ui/js/task_reference_links.js" %}') : null;
 
+          if (_disposed) return;
           _crepe = new Crepe({
             root: container,
             defaultValue: self.originalContent
@@ -417,6 +422,7 @@
             })(_crepe.editor);
           }
           await _crepe.create();
+          if (_disposed) return;
 
           if (!self.canEdit || self.lockOwner) {
             _crepe.setReadonly(true);
@@ -486,6 +492,7 @@
             });
           }
         } catch (err) {
+          if (_disposed) return;
           console.error('Failed to load Milkdown:', err);
           self.error = err.message || '{{ editor_load_failed_message|escapejs }}';
           self.loading = false;
@@ -623,7 +630,13 @@
         }
       },
 
+      // Swapped out with the page around it, which says nothing first.
+      destroy() {
+        this.dispose();
+      },
+
       dispose() {
+        _disposed = true;
         const flush = this._flushOnDispose();
         if (_savedFadeTimer) {
           clearTimeout(_savedFadeTimer);

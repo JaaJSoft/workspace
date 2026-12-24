@@ -5,8 +5,9 @@
   when the folder gains, changes or loses its README (_refreshReadme in
   table.js).
 
-  Context: readme (services.readme.FolderReadme, None without one) and
-  readme_version.
+  Context: readme (its File row, None without one to show), readme_html (what
+  the Markdown viewer renders of it, empty past the size shown here) and
+  readme_version. See views._readme_box.
 {% endcomment %}
 <div id="folder-readme" data-version="{{ readme_version }}">
   {% if readme %}
@@ -23,15 +24,16 @@
       </summary>
       {# Scrolls in its own box, so the listing stays in sight under a long one. #}
       <div
-        class="max-h-[40vh] overflow-auto thin-scrollbar px-4 pb-4 pt-1"
+        class="max-h-[40vh] overflow-auto thin-scrollbar"
         tabindex="0"
         role="region"
         aria-label="{{ readme.name }}"
       >
-        <div class="prose prose-sm max-w-none wrap-break-word">{{ readme.html|safe }}</div>
-        {% if readme.is_truncated %}
-          <p class="mt-3 text-xs text-base-content/60">
-            {% translate "Only the beginning is shown. Open the file to read the rest." %}
+        {% if readme_html %}
+          {{ readme_html|safe }}
+        {% else %}
+          <p class="px-4 pb-4 text-sm text-base-content/60">
+            {% translate "Too large to show here. Open the file to read it." %}
           </p>
         {% endif %}
       </div>

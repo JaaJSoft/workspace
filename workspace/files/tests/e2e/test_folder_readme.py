@@ -11,6 +11,17 @@ from workspace.files.models import File, FileShareLink
 from workspace.files.services import tree
 
 README = "#folder-readme"
+EDITOR = f"{README} .milkdown .ProseMirror"
+UNSAFE = """before
+
+<script>window.ran = true</script>
+
+<img src="x" onerror="window.ran = true">
+
+<div x-data x-init="window.ran = true">boo</div>
+
+[link](javascript:window.ran=true) [web](https://example.com)
+"""
 LONG = "# Conventions\n\n" + "A paragraph of the house rules.\n\n" * 200
 
 
@@ -52,6 +63,67 @@ class FolderReadmeTests(PlaywrightTestCase):
 
         self.page.locator(f"{README} summary").click()
         expect(self.page.locator(f"{README} h1")).to_be_hidden()
+
+    def test_it_reads_as_in_the_viewer_and_cannot_be_edited(self):
+        self._write(
+            "README.md", "# Title\n\n**bold**\n\n| a |\n|---|\n| 1 |\n\n- [x] done\n"
+        )
+        self._open()
+        editor = self.page.locator(EDITOR)
+        expect(editor.locator("h1")).to_have_text("Title")
+        expect(editor.locator("strong")).to_have_text("bold")
+        expect(editor.locator("td")).to_have_text("1")
+        expect(editor).to_contain_text("done")
+        expect(editor).to_have_attribute("contenteditable", "false")
+
+    def test_a_short_one_takes_the_room_of_its_text(self):
+        self._write("README.md", "One line.")
+        self._open()
+        expect(self.page.locator(EDITOR)).to_have_text("One line.")
+        height = self.page.locator(EDITOR).bounding_box()["height"]
+        self.assertGreater(height, 15)
+        self.assertLess(height, 100)
+
+    def test_markup_that_could_run_is_text(self):
+        self._write("README.md", UNSAFE)
+        self._open()
+        editor = self.page.locator(EDITOR)
+        expect(editor).to_contain_text("<script>window.ran = true</script>")
+        expect(editor.locator("script, [onerror], [x-init]")).to_have_count(0)
+        expect(editor.locator('a[href^="javascript"]')).to_have_count(0)
+        expect(editor.locator('a[href="https://example.com"]')).to_have_count(1)
+        editor.locator("a", has_text="link").click()
+        self.assertIsNone(self.page.evaluate("window.ran ?? null"))
+
+    def test_it_stays_when_its_file_is_opened_over_it_and_closed(self):
+        self._write("README.md", "# Conventions")
+        self._open()
+        expect(self.page.locator(f"{EDITOR} h1")).to_be_visible()
+        self.page.locator("#listing-items [data-uuid]", has_text="README.md").dblclick()
+        expect(self.page.locator(".milkdown .ProseMirror")).to_have_count(2)
+        self.page.keyboard.press("Escape")
+        expect(self.page.locator(".milkdown .ProseMirror")).to_have_count(1)
+        expect(self.page.locator(f"{EDITOR} h1")).to_be_visible()
+
+    def test_a_folder_opened_from_the_listing_shows_its_own(self):
+        errors = []
+        self.page.on(
+            "console", lambda m: errors.append(m.text) if m.type == "error" else None
+        )
+        sub = tree.create_folder(self.owner, "Annex", parent=self.folder)
+        tree.create_file(
+            self.owner,
+            "README.md",
+            parent=sub,
+            content=ContentFile(b"# The annex", name="README.md"),
+            mime_type="text/markdown",
+        )
+        self._write("README.md", "# Conventions")
+        self._open()
+        # Whether or not the first editor had time to load.
+        self.page.locator(f'#listing-items [data-uuid="{sub.uuid}"]').dblclick()
+        expect(self.page.locator(f"{EDITOR} h1")).to_have_text("The annex")
+        self.assertEqual([e for e in errors if "Milkdown" in e], [])
 
     def test_it_follows_the_file_and_stays_folded_otherwise(self):
         self._open()

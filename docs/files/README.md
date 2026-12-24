@@ -17,8 +17,8 @@ view.
   compact list in the Preferences. The toolbar filters the open folder by
   name, type, tag or favorites, and sorts it.
 - **Folder README**: a folder that holds a `README.md` shows it above its
-  listing, in a box that folds. Its first 64 KB are rendered, without its
-  pictures or its relative links.
+  listing, in a box that folds, rendered as the Markdown viewer does. One
+  past 64 KB is only named there, to open on its own.
 - **Drag and drop**: drop files anywhere on the page to upload them, or drag
   items onto a folder, a breadcrumb or a sidebar entry to move them. *Upload
   Folder* in the *New* menu keeps the folder structure.

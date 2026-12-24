@@ -10,8 +10,14 @@ const SCRIPTS = [
 
 // The component with what the page gives it: `answer` is what fetch resolves
 // to (a function may throw, like a dropped connection).
-function page({ answer = () => reply(204, null), confirmed = true } = {}) {
-  const seen = { requests: [], errors: [], successes: [], events: [], swaps: [], asked: [] };
+function page({
+  answer = () => reply(204, null),
+  confirmed = true,
+  address = 'https://host/files/shared-by-me?links=50',
+} = {}) {
+  const seen = {
+    requests: [], errors: [], successes: [], events: [], swaps: [], asked: [], addresses: [],
+  };
   const ctx = loadScripts(SCRIPTS, {
     fetch: async (url, options) => {
       seen.requests.push([options.method, url, options.body]);
@@ -31,7 +37,15 @@ function page({ answer = () => reply(204, null), confirmed = true } = {}) {
     CustomEvent: class {
       constructor(type, init) { this.type = type; this.detail = init && init.detail; }
     },
-    location: { pathname: '/files/shared-by-me', search: '?links=50', origin: 'https://host' },
+    URL,
+    location: new URL(address),
+    navHistory: {
+      state: () => ({ kept: true }),
+      replace: (url, state) => {
+        seen.addresses.push([url, state]);
+        ctx.location.href = new URL(url, address).href;
+      },
+    },
   });
   ctx.dispatchEvent = (event) => seen.events.push(event.type);
   const app = ctx.sharedByMe();
@@ -123,4 +137,27 @@ test('a click asking for a new tab is left to the browser', () => {
 
   app.openFile(click({}), { uuid: 'f1' });
   assert.deepStrictEqual([prevented, seen.events], [1, ['open-file-viewer']]);
+});
+
+test('what is typed goes in the address, and both lists start over', () => {
+  const { app, seen } = page({ address: 'https://host/files/shared-by-me?shares=50&links=75&open=f1' });
+
+  app.search({ value: ' a&b ', isConnected: true });
+
+  assert.equal(seen.addresses.length, 1);
+  assert.equal(seen.addresses[0][0], '/files/shared-by-me?open=f1&q=a%26b');
+  assert.deepStrictEqual({ ...seen.addresses[0][1] }, { kept: true });
+  assert.deepStrictEqual(seen.swaps, [['/files/shared-by-me?open=f1&q=a%26b', 'shared-by-me-lists']]);
+
+  app.search({ value: '', isConnected: true });
+  assert.equal(seen.addresses[1][0], '/files/shared-by-me?open=f1');
+});
+
+test('the same text, or a field already left, asks for nothing', () => {
+  const { app, seen } = page({ address: 'https://host/files/shared-by-me?q=a&links=50' });
+
+  app.search({ value: 'a ', isConnected: true });
+  app.search({ value: 'b', isConnected: false });
+
+  assert.deepStrictEqual([seen.addresses, seen.swaps], [[], []]);
 });

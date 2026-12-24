@@ -1710,6 +1710,10 @@ msgid "Max uploads"
 msgstr "Téléversements max."
 
 #: ui/templates/files/ui/partials/shared_by_me.html
+msgid "Filter by file or person"
+msgstr "Filtrer par fichier ou personne"
+
+#: ui/templates/files/ui/partials/shared_by_me.html
 msgid "Nothing shared yet"
 msgstr "Rien de partagé pour l’instant"
 

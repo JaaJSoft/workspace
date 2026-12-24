@@ -73,6 +73,44 @@ class SharedByMeTests(PlaywrightTestCase):
         self.assertFalse(FileShare.objects.exists())
         self.assertFalse(FileShareLink.objects.exists())
 
+    def test_the_lists_are_filtered_as_the_user_types(self):
+        page = self.page
+        address = f"{self.live_server_url}/files/shared-by-me"
+        page.goto(address)
+        share = page.locator(f'[data-share="{self.share.uuid}"]')
+        link = page.locator(f'[data-share-link="{self.link.uuid}"]')
+        field = page.get_by_role("searchbox", name="Filter by file or person")
+
+        field.press_sequentially("bo")
+        expect(link).to_have_count(0)
+        expect(share).to_be_visible()
+        expect(page).to_have_url(f"{address}?q=bo")
+        # The swap took neither the focus nor the text.
+        page.keyboard.type("x")
+        expect(field).to_have_value("box")
+        expect(page.get_by_text("No matching items")).to_be_visible()
+
+        page.reload()
+        expect(field).to_have_value("box")
+        field.fill("")
+        expect(link).to_be_visible()
+        expect(share).to_be_visible()
+        expect(page).to_have_url(address)
+
+    def test_the_filter_hides_while_nothing_is_shared(self):
+        FileShare.objects.all().delete()
+        FileShareLink.objects.exclude(pk=self.link.pk).delete()
+        page = self.page
+        page.goto(f"{self.live_server_url}/files/shared-by-me")
+        field = page.get_by_role("searchbox", name="Filter by file or person")
+        expect(field).to_be_visible()
+
+        page.get_by_role("button", name="Revoke link").click()
+        self.confirm()
+
+        expect(page.get_by_text("Nothing shared yet")).to_be_visible()
+        expect(field).to_be_hidden()
+
     def test_a_file_opens_over_the_view_and_closes_back_on_it(self):
         page = self.page
         page.goto(f"{self.live_server_url}/files/shared-by-me")

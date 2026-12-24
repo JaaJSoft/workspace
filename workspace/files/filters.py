@@ -292,7 +292,18 @@ def listing_filters(*, q="", node_type=(), favorite=None, with_tag=(), ordering=
 
 class SentShareFilter(filters.FilterSet):
     q = TextSearchFilter(
-        fields=("file__name",), help_text="A fragment of the file's name."
+        fields=(
+            "file__name",
+            "shared_with__username",
+            "shared_with__first_name",
+            "shared_with__last_name",
+            "shared_with_group__name",
+            "shared_with_project__name",
+        ),
+        help_text=(
+            "A fragment of the file's name, or of the name of the user, the "
+            "group or the project it is shared with."
+        ),
     )
     file = MultiValueFilter(field_name="file_id", child=forms.UUIDField())
     user = MultiValueFilter(field_name="shared_with_id", child=forms.IntegerField())

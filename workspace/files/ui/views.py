@@ -22,6 +22,7 @@ from workspace.common.charts import donut_chart
 from workspace.common.prefetch import prefetchable
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.files.actions import ActionRegistry
+from workspace.files.filters import SentShareFilter, ShareLinkFilter
 from workspace.files.properties_sections import render_properties_sections
 from workspace.files.queries import (
     FilePermission,
@@ -767,14 +768,21 @@ def _sent_page(request, queryset, param):
 
 def _shared_by_me_lists(request):
     """The shares the user made and the public links on what they own, each
-    row with its file prepared as a listing prepares it."""
+    row with its file prepared as a listing prepares it. The ``q`` of the
+    address narrows both, as it does in the API."""
     user = request.user
-    links = owned_share_links(user)
+    asked = {"q": request.GET.get("q", "")}
+    share_filter = SentShareFilter(asked, sent_shares(user), request=request)
+    link_filter = ShareLinkFilter(asked, owned_share_links(user), request=request)
+    query = (
+        share_filter.form.cleaned_data.get("q", "") if share_filter.is_valid() else ""
+    )
+    links = link_filter.qs
     share_page = _sent_page(
         request,
-        sent_shares(user)
-        .select_related("shared_with", "shared_with_group", "shared_with_project")
-        .order_by("-created_at", "-pk"),
+        share_filter.qs.select_related(
+            "shared_with", "shared_with_group", "shared_with_project"
+        ).order_by("-created_at", "-pk"),
         "shares",
     )
     link_page = _sent_page(request, links.order_by("-created_at", "-pk"), "links")
@@ -796,7 +804,11 @@ def _shared_by_me_lists(request):
     return {
         "sent_shares": share_page,
         "sent_links": link_page,
-        "expired_link_count": links.filter(expires_at__lte=timezone.now()).count(),
+        "sent_query": query,
+        # Every expired link is revoked, so not offered over a part of them.
+        "expired_link_count": 0
+        if query
+        else links.filter(expires_at__lte=timezone.now()).count(),
     }
 
 

@@ -3,6 +3,7 @@ they own, listed across their files and revoked from there."""
 
 import uuid
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -41,7 +42,9 @@ class HandedOutFixture:
     def setUp(self):
         self.alice = User.objects.create_user(username="alice", password="pw")
         self.bob = User.objects.create_user(username="bob", password="pw")
-        self.carol = User.objects.create_user(username="carol", password="pw")
+        self.carol = User.objects.create_user(
+            username="carol", password="pw", last_name="Martin"
+        )
         self.team = Group.objects.create(name="Team")
         self.alice.groups.add(self.team)
         self.bob.groups.add(self.team)
@@ -166,6 +169,10 @@ class SentSharesApiTests(HandedOutFixture, APITestCase):
 
         for query, expected in (
             ("q=reunion", in_project),
+            ("q=carol", user),
+            ("q=martín", user),
+            ("q=tea", group),
+            ("q=roadm", in_project),
             (f"file={other.uuid}", in_project),
             (f"user={self.carol.pk}", user),
             ("user_username=CAROL", user),
@@ -338,6 +345,59 @@ class SharedByMePageTests(HandedOutFixture, TestCase):
         _shares, links = self.lists(links["more_url"])
         self.assertEqual(len(links["rows"]), SENT_PAGE_SIZE + 3)
         self.assertEqual(links["more_url"], "")
+
+    def test_the_filter_narrows_both_lists(self):
+        notes = self.file(self.alice, "Réunion.txt")
+        to_carol = self.give(self.report, self.alice, target_user=self.carol)
+        to_team = self.give(notes, self.alice, target_group=self.team)
+        report_link = self.link(self.report, self.alice)
+        notes_link = self.link(notes, self.alice)
+
+        for query, expected_shares, expected_links in (
+            ("reunion", [to_team], [notes_link]),
+            ("carol", [to_carol], []),
+            ("  ", [to_team, to_carol], [notes_link, report_link]),
+            ("\0", [to_team, to_carol], [notes_link, report_link]),
+            ("nowhere", [], []),
+        ):
+            with self.subTest(query):
+                shares, links = self.lists(f"{PAGE}?{urlencode({'q': query})}")
+                self.assertEqual(shares["rows"], expected_shares)
+                self.assertEqual(shares["total"], len(expected_shares))
+                self.assertEqual(links["rows"], expected_links)
+
+    def test_a_filter_that_matches_nothing_does_not_read_as_nothing_shared(self):
+        self.link(self.report, self.alice)
+
+        response = self.client.get(f"{PAGE}?q=nowhere")
+
+        self.assertContains(response, "No matching items")
+        self.assertNotContains(response, "Nothing shared yet")
+        self.assertNotContains(response, "You are not sharing any file")
+
+    def test_more_rows_of_a_filtered_list_stay_filtered(self):
+        for _ in range(SENT_PAGE_SIZE + 1):
+            self.link(self.report, self.alice)
+        self.link(self.file(self.alice, "other.txt"), self.alice)
+
+        _shares, links = self.lists(f"{PAGE}?q=report")
+        _shares, links = self.lists(links["more_url"])
+
+        self.assertEqual({row.file.name for row in links["rows"]}, {"report.txt"})
+        self.assertEqual(len(links["rows"]), SENT_PAGE_SIZE + 1)
+
+    def test_every_expired_link_is_not_revoked_from_a_part_of_them(self):
+        self.expired_link(self.report, self.alice)
+
+        self.assertNotContains(
+            self.client.get(f"{PAGE}?q=report"), "Revoke expired links"
+        )
+
+    def test_the_filtered_lists_walk_no_live_file_of_the_instance(self):
+        self.give(self.report, self.alice, target_user=self.carol)
+        self.link(self.report, self.alice)
+
+        self.assertEqual(instance_walks(lambda: self.lists(f"{PAGE}?q=report")), [])
 
     def test_an_unreadable_length_opens_on_a_page(self):
         self.link(self.report, self.alice)

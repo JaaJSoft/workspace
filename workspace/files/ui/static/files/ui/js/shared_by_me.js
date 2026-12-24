@@ -90,9 +90,22 @@ window.sharedByMe = function sharedByMe() {
       window.dispatchEvent(new CustomEvent('shares-changed'));
     },
 
-    // Renders both lists again, with as many rows as the address asks for.
+    // Narrows both lists to what is typed, each from its first rows.
+    search(input) {
+      // Left for another view before the typing settled: the address is its.
+      if (!input.isConnected) return;
+      const url = new URL(window.location.href);
+      const query = input.value.trim();
+      if (query === (url.searchParams.get('q') || '')) return;
+      for (const key of ['q', 'shares', 'links']) url.searchParams.delete(key);
+      if (query) url.searchParams.set('q', query);
+      window.navHistory.replace(url.pathname + url.search, window.navHistory.state());
+      this.refresh();
+    },
+
+    // Renders both lists again, as the address asks for them.
     refresh() {
-      this.$ajax(window.location.pathname + window.location.search, { target: 'shared-by-me-lists' });
+      this.$ajax(window.location.pathname + window.location.search, { target: 'shared-by-me-lists', focus: false });
     },
 
     // Whether the request went through, the refusal shown when it did not.

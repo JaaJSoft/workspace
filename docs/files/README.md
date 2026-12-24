@@ -128,8 +128,9 @@ dimensions.
 - **Shared by me** lists everything a user has handed out: the shares they made,
   each with its permission to change, and the public links on what they own,
   with their expiry, mode, password, number of views and last access. Each can
-  be revoked there, and the expired links all at once. A file in the trash, or
-  of a group the user has left, is not listed.
+  be revoked there, and the expired links all at once. The field above filters
+  both lists by file name, and the shares by the person, group or project they
+  are with. A file in the trash, or of a group the user has left, is not listed.
 - **Group folders** are shared spaces, one per group, created by any member
   from the sidebar. Their files count against the group's quota, not the
   members'.

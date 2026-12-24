@@ -1,4 +1,5 @@
 import json
+import logging
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
@@ -19,6 +20,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from workspace.common.charts import donut_chart
+from workspace.common.logging import scrub
 from workspace.common.prefetch import prefetchable
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.files.actions import ActionRegistry
@@ -61,6 +63,11 @@ from workspace.files.services.public_links import (
     presented_access_token,
     resolve_within,
 )
+from workspace.files.services.readme import (
+    README_MAX_BYTES,
+    find_readme,
+    readme_version,
+)
 from workspace.files.services.scanning.policy import with_scan
 from workspace.files.services.shortcuts import (
     ShortcutState,
@@ -91,6 +98,7 @@ from ..models import (
 )
 from .viewers import (
     CARD_PREVIEW_TEMPLATE,
+    MarkdownViewer,
     ViewerRegistry,
     preview_context,
     preview_targets,
@@ -100,6 +108,8 @@ from .viewers import (
     render_viewer_panel,
     veil_sensitive,
 )
+
+logger = logging.getLogger(__name__)
 
 RECENT_FILES_LIMIT = settings.RECENT_FILES_LIMIT
 INITIAL_EVENTS_LIMIT = 15
@@ -402,8 +412,43 @@ def _listing_query(listing):
     return query
 
 
-def _listing_summary(listing):
-    """What the footer and the toolbar say of the whole listing."""
+def _listing_readme(listing):
+    """The README of the folder *listing* shows, None for any other view."""
+    if listing.view.folder is None:
+        return None
+    return find_readme(listing.base())
+
+
+def _readme_box(request, readme, content_url=None):
+    """What folder_readme.html shows of *readme*: the file as its own viewer
+    renders it, read-only. Nothing of an empty one, and the box without its
+    text past ``README_MAX_BYTES``."""
+    box = {
+        "readme": None,
+        "readme_html": "",
+        "readme_version": readme_version(readme),
+    }
+    if readme is None or not readme.size:
+        return box
+    if readme.size > README_MAX_BYTES:
+        return {**box, "readme": readme}
+    viewer = MarkdownViewer(readme)
+    viewer._user_can_edit = False
+    viewer._embedded = True
+    viewer._content_url = content_url
+    try:
+        html = viewer.render(request)
+    except OSError as exc:
+        logger.warning(
+            "README %s cannot be read: %s", scrub(readme.content.name), scrub(exc)
+        )
+        return box
+    return {**box, "readme": readme, "readme_html": html}
+
+
+def _listing_summary(listing, readme):
+    """What the footer and the toolbar say of the whole listing, *readme*
+    being its ``_listing_readme``."""
     folder_stats = listing.totals()
     total = (
         folder_stats["folder_count"]
@@ -419,6 +464,7 @@ def _listing_summary(listing):
         "filtered_count": listing.filtered_count() if is_filtered and total else total,
         "listing_query": _listing_query(listing),
         "listing_tags": tags,
+        "readme_version": readme_version(readme),
         "is_trash_view": listing.in_trash,
     }
 
@@ -504,7 +550,7 @@ def _listing_nodes_response(request, folder=None, is_trash_view=False):
         request,
         "files/ui/partials/listing_nodes.html",
         {
-            **_listing_summary(listing),
+            **_listing_summary(listing, _listing_readme(listing)),
             "nodes": rows,
             "view_mode": _listing_view_mode(file_prefs),
             "current_folder": listing.view.folder,
@@ -643,10 +689,13 @@ def _build_context(request, folder=None, is_trash_view=False):
     breadcrumb_collapse = file_prefs.get("breadcrumbCollapse", 4)
     view_mode = _listing_view_mode(file_prefs)
 
+    readme = _listing_readme(listing)
+
     return {
         **sidebar,
         **_first_rows(request, listing),
-        **_listing_summary(listing),
+        **_listing_summary(listing, readme),
+        **_readme_box(request, readme),
         "listing_state": _listing_state(request, listing),
         "current_folder": current_folder,
         "breadcrumbs": breadcrumbs,
@@ -1850,6 +1899,17 @@ def shared_file_view(request, token):
 
     if show_listing:
         context.update(_shared_folder_listing_context(link, target, request, browse))
+        # What a search or a later page shows is rows to go through.
+        if not context["search_query"] and context["page"] == 1:
+            readme = find_readme(_shared_children(link, target))
+            context.update(
+                _readme_box(
+                    request,
+                    readme,
+                    content_url=readme
+                    and _shared_action_url(token, "/content", file=readme.uuid),
+                )
+            )
 
     # A listing is entirely server-rendered here, so this is the only place
     # that would ever count it. A viewer target must not record here too:

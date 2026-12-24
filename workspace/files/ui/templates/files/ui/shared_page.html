@@ -226,6 +226,7 @@
         {% endif %}
 
         {% if show_listing %}
+          {% include "files/ui/partials/folder_readme.html" %}
           {% include "files/ui/partials/shared_listing.html" %}
         {% elif show_viewer %}
           {% include "files/ui/partials/shared_viewer.html" %}

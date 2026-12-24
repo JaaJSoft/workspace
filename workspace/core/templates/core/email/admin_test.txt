@@ -1,0 +1,9 @@
+{% extends "core/email/base.txt" %}
+{% load i18n %}
+{% block content %}{% blocktranslate with name=requested_by.get_username %}Hello {{ name }},{% endblocktranslate %}
+
+{% blocktranslate %}This is a test email sent from the {{ site_name }} administration.{% endblocktranslate %}
+
+{% blocktranslate trimmed %}
+  If you are reading it, the instance's outgoing email works. If it landed in the spam folder, check the SPF, DKIM and DMARC records of the sending domain.
+{% endblocktranslate %}{% endblock %}

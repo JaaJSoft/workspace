@@ -244,6 +244,7 @@ window.fileTableControls = function fileTableControls() {
       this._itemsByUuid = new Map();
       this._paintedSelection = new Set();
       this._placing = new Set();
+      this._savedFiles = new Set();
       this._bindBody();
       this.ready = true;
       this._reindex();
@@ -794,6 +795,20 @@ window.fileTableControls = function fileTableControls() {
     // names files of every listing.
     refreshHeldItems(uuids) {
       this.refreshItems(uuids.filter((uuid) => this._itemsByUuid.has(uuid)));
+    },
+
+    // An editor of this page saved a file. Nothing of the listing shows under
+    // the viewer, and an autosave lands every few seconds: what was saved is
+    // rendered again once the viewer closes.
+    onContentSaved(uuid) {
+      this._savedFiles.add(uuid);
+      if (!document.querySelector('[data-viewer-covered]')) this.refreshSaved();
+    },
+
+    refreshSaved() {
+      const uuids = Array.from(this._savedFiles);
+      this._savedFiles.clear();
+      this.refreshItems(uuids);
     },
 
     async refreshItems(uuids) {

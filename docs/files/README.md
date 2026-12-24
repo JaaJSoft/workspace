@@ -18,7 +18,8 @@ view.
   name, type, tag or favorites, and sorts it.
 - **Folder README**: a folder that holds a `README.md` shows it above its
   listing, in a box that folds, rendered as the Markdown viewer does. One
-  past 64 KB is only named there, to open on its own.
+  past 64 KB is only named there. Its *Edit* button (*Open* on a public
+  link) opens the file in the viewer, as a click on its row does.
 - **Drag and drop**: drop files anywhere on the page to upload them, or drag
   items onto a folder, a breadcrumb or a sidebar entry to move them. *Upload
   Folder* in the *New* menu keeps the folder structure.

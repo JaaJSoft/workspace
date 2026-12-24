@@ -13,8 +13,18 @@ const FILE_ACTIONS = [...API_ERROR_SCRIPTS, 'workspace/files/ui/static/files/ui/
 
 function load(fetchImpl) {
   const requests = [];
+  const saved = [];
   const ctx = loadScripts(FILE_ACTIONS, {
     document: { getElementById: () => null },
+    CustomEvent: class {
+      constructor(type, options) {
+        this.type = type;
+        this.detail = options.detail;
+      }
+    },
+    dispatchEvent: (event) => {
+      if (event.type === 'file-content-saved') saved.push(event.detail.uuid);
+    },
     getCSRFToken: () => 'token',
     URLSearchParams,
     fetch: async (url, options = {}) => {
@@ -22,7 +32,7 @@ function load(fetchImpl) {
       return fetchImpl(url, options, requests.length);
     },
   });
-  return { actions: ctx.fileActions, requests };
+  return { actions: ctx.fileActions, requests, saved };
 }
 
 const sentJson = (request) => JSON.parse(request.body);
@@ -176,6 +186,14 @@ test('a save replaces the content and names the version it was built on', async 
     'If-Match': '"abc123"',
     'X-CSRFToken': 'token',
   });
+});
+
+test('a save tells the page only once it landed', async () => {
+  for (const [status, told] of [[200, ['f1']], [412, []], [423, []]]) {
+    const { actions, saved } = load(async () => reply(status, {}));
+    await actions.saveContent('f1', 'text', 'text/plain', 'abc');
+    assert.deepEqual(saved, told);
+  }
 });
 
 test('a file never hashed is saved under an empty precondition, not under none', async () => {

@@ -274,9 +274,10 @@ window.fileActions = {
     // since `baseHash` was read, 423 while someone else holds its lock.
     // The hash is always sent, quoted: an empty one (a row never hashed) is
     // a precondition too, where no header at all would let the write land
-    // unchecked.
-    saveContent: function(uuid, content, contentType, baseHash) {
-        return fetch('/api/v1/files/' + uuid + '/content', {
+    // unchecked. A save that landed raises `file-content-saved` ({uuid}): the
+    // stream does not tell the page that saved (files.file.updated).
+    saveContent: async function(uuid, content, contentType, baseHash) {
+        const response = await fetch('/api/v1/files/' + uuid + '/content', {
             method: 'PUT',
             headers: {
                 'Content-Type': contentType,
@@ -285,6 +286,10 @@ window.fileActions = {
             },
             body: content,
         });
+        if (response.ok) {
+            window.dispatchEvent(new CustomEvent('file-content-saved', { detail: { uuid } }));
+        }
+        return response;
     },
 
     // Saves the files as one ZIP archive: `rows` is an array of uuids, or

@@ -1,4 +1,4 @@
-"""The instance's own mail: rendering, headers, limits, suppressions, delivery."""
+"""The instance's own mail: rendering, headers, limits, delivery."""
 
 import smtplib
 from datetime import timedelta
@@ -9,22 +9,19 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.test import TestCase, override_settings
-from django.utils import timezone
+from django.utils import timezone, translation
 
-from workspace.core.models import EmailDelivery, EmailSuppression
+from workspace.core.models import EmailDelivery
 from workspace.core.services import email as email_service
 from workspace.core.services.email import (
     MAX_DELIVERY_ATTEMPTS,
     deliver,
-    email_configured,
     email_unavailable_reason,
     purge_deliveries,
-    record_bounce,
     send_email,
-    suppress_address,
-    unsubscribe_target,
 )
 from workspace.core.tasks import deliver_email
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -71,7 +68,6 @@ class DisabledTests(_EmailTestCase):
         self.assertIn("not sent", logs.output[0])
 
     def test_reports_why(self):
-        self.assertFalse(email_configured())
         self.assertIn("not configured", email_unavailable_reason())
 
     def test_the_logged_address_is_scrubbed(self):
@@ -114,46 +110,6 @@ class SendTests(_EmailTestCase):
         self.assertTrue(delivery.message_id.endswith("@mail.example.com>"))
         self.assertIsNotNone(headers["Date"])
         self.assertEqual(headers["Auto-Submitted"], "auto-generated")
-        self.assertIsNone(headers["References"])
-        # A password reset must not offer to unsubscribe from password resets.
-        self.assertIsNone(headers["List-Unsubscribe"])
-        self.assertIsNone(headers["List-Unsubscribe-Post"])
-
-    def test_non_transactional_mail_carries_one_click_unsubscribe(self):
-        self.send(transactional=False, feature="digest")
-        message = mail.outbox[0]
-        headers = message.message()
-
-        self.assertEqual(headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
-        url = headers["List-Unsubscribe"].strip("<>")
-        self.assertTrue(url.startswith("https://ws.example.com/email/unsubscribe/"))
-        token = url.rsplit("/", 1)[1]
-        self.assertEqual(unsubscribe_target(token), ("alice@example.com", "digest"))
-        # The link is in both parts: the text part is the whole mail for a
-        # client that shows no HTML.
-        self.assertIn(url, message.body)
-        self.assertIn(url, message.alternatives[0][0])
-
-    @override_settings(EMAIL_BASE_URL="")
-    def test_non_transactional_mail_needs_a_base_url(self):
-        self.assertIsNotNone(email_unavailable_reason(transactional=False))
-        self.assertIsNone(self.send(transactional=False))
-        self.assertEqual(mail.outbox, [])
-        # Transactional mail needs no link and still goes out.
-        self.assertTrue(email_configured())
-
-    def test_mails_about_one_object_share_a_thread(self):
-        self.send(thread_key="event:42")
-        self.send(thread_key="event:42")
-        self.send(thread_key="event:43")
-        first, second, other = (m.message() for m in mail.outbox)
-
-        self.assertEqual(first["References"], second["References"])
-        self.assertEqual(first["In-Reply-To"], first["References"])
-        self.assertNotEqual(first["References"], other["References"])
-        self.assertTrue(first["References"].endswith("@mail.example.com>"))
-        self.assertNotIn("event", first["References"])
-        self.assertNotEqual(first["Message-ID"], second["Message-ID"])
 
     def test_text_part_is_not_html_escaped(self):
         user = User.objects.create_user(username="o'brien&co", email="ob@example.com")
@@ -162,6 +118,18 @@ class SendTests(_EmailTestCase):
 
         self.assertIn("Hello o'brien&co", message.body)
         self.assertIn("o&#x27;brien&amp;co", message.alternatives[0][0])
+
+    def test_is_written_in_the_language_of_the_account_it_is_for(self):
+        set_setting(self.user, "core", "language", "fr")
+        with translation.override("en"):
+            self.send(user=self.user)
+            self.send()
+        theirs, unknown = mail.outbox
+
+        self.assertEqual(theirs.subject, "E-mail de test de Acme Workspace")
+        self.assertIn("Bonjour alice", theirs.body)
+        self.assertIn('<html lang="fr">', theirs.alternatives[0][0])
+        self.assertEqual(unknown.subject, "Test email from Acme Workspace")
 
     def test_address_is_normalized(self):
         delivery = self.send(to="  Alice@Example.COM ")
@@ -222,71 +190,12 @@ class RateLimitTests(_EmailTestCase):
 
     @override_settings(EMAIL_RATE_LIMIT_PER_RECIPIENT=1)
     def test_refused_mails_do_not_use_up_the_limit(self):
-        suppress_address("alice@example.com", EmailSuppression.Reason.MANUAL)
-        self.send()
-        EmailSuppression.objects.all().delete()
+        sent = self.send()
+        self.assertEqual(self.send().status, EmailDelivery.Status.RATE_LIMITED)
+        EmailDelivery.objects.filter(uuid=sent.uuid).update(
+            created_at=timezone.now() - timedelta(hours=2)
+        )
         self.assertEqual(self.send().status, EmailDelivery.Status.SENT)
-
-
-@ENABLED
-class SuppressionTests(_EmailTestCase):
-    def test_a_hard_bounce_stops_every_mail(self):
-        suppress_address("ALICE@example.com", EmailSuppression.Reason.HARD_BOUNCE)
-        delivery = self.send()
-
-        self.assertEqual(delivery.status, EmailDelivery.Status.SUPPRESSED)
-        self.assertIn("Hard bounce", delivery.error)
-        self.assertEqual(mail.outbox, [])
-
-    def test_an_unsubscribe_stops_its_feature_only(self):
-        suppress_address(
-            "alice@example.com", EmailSuppression.Reason.UNSUBSCRIBED, feature="digest"
-        )
-        blocked = self.send(feature="digest", transactional=False)
-        allowed = self.send(feature="password_reset")
-
-        self.assertEqual(blocked.status, EmailDelivery.Status.SUPPRESSED)
-        self.assertEqual(allowed.status, EmailDelivery.Status.SENT)
-
-    def test_a_suppression_landing_before_delivery_wins(self):
-        with self.captureOnCommitCallbacks() as callbacks:
-            delivery = send_email(
-                "alice@example.com",
-                TEMPLATE,
-                feature="test",
-                context={"requested_by": self.user},
-            )
-        record_bounce("alice@example.com", EmailSuppression.Reason.COMPLAINT)
-        for callback in callbacks:
-            callback()
-
-        delivery.refresh_from_db()
-        self.assertEqual(delivery.status, EmailDelivery.Status.SUPPRESSED)
-        self.assertEqual(mail.outbox, [])
-
-    def test_suppressing_twice_keeps_the_first_reason(self):
-        suppress_address("a@example.com", EmailSuppression.Reason.HARD_BOUNCE)
-        again = suppress_address("a@example.com", EmailSuppression.Reason.COMPLAINT)
-        self.assertEqual(again.reason, EmailSuppression.Reason.HARD_BOUNCE)
-        self.assertEqual(EmailSuppression.objects.count(), 1)
-
-    def test_a_bounce_marks_the_mail_it_names(self):
-        delivery = self.send()
-        EmailDelivery.objects.filter(uuid=delivery.uuid).update(
-            provider_message_id="pm-1"
-        )
-        record_bounce(
-            "alice@example.com",
-            EmailSuppression.Reason.HARD_BOUNCE,
-            provider_message_id="pm-1",
-            detail="550 5.1.1 user unknown",
-        )
-        delivery.refresh_from_db()
-        self.assertEqual(delivery.status, EmailDelivery.Status.BOUNCED)
-        self.assertIn("user unknown", delivery.error)
-
-    def test_smtp_leaves_no_provider_id(self):
-        self.assertEqual(self.send().provider_message_id, "")
 
 
 @ENABLED
@@ -349,10 +258,8 @@ class DeliveryFailureTests(_EmailTestCase):
         self.assertFalse(retry)
         self.assertEqual(delivery.status, EmailDelivery.Status.FAILED)
         self.assertIn("535 bad credentials", delivery.error)
-        # Our credentials, not the recipient's mailbox.
-        self.assertFalse(EmailSuppression.objects.exists())
 
-    def test_a_refused_recipient_is_a_hard_bounce(self):
+    def test_a_refused_recipient_is_final(self):
         delivery = self.queue()
         error = smtplib.SMTPRecipientsRefused(
             {"alice@example.com": (550, b"5.1.1 no such user")}
@@ -361,10 +268,7 @@ class DeliveryFailureTests(_EmailTestCase):
 
         self.assertFalse(retry)
         self.assertEqual(delivery.status, EmailDelivery.Status.FAILED)
-        suppression = EmailSuppression.objects.get()
-        self.assertEqual(suppression.address, "alice@example.com")
-        self.assertEqual(suppression.reason, EmailSuppression.Reason.HARD_BOUNCE)
-        self.assertEqual(suppression.feature, "")
+        self.assertIn("550 5.1.1 no such user", delivery.error)
 
     def test_a_settled_mail_is_not_sent_again(self):
         delivery = self.queue()
@@ -465,14 +369,3 @@ class PurgeTests(_EmailTestCase):
 
         self.assertEqual(deleted, 1)
         self.assertEqual(list(EmailDelivery.objects.all()), [recent])
-
-
-class UnsubscribeTokenTests(TestCase):
-    def test_rejects_a_forged_token(self):
-        self.assertIsNone(unsubscribe_target("forged"))
-
-    def test_rejects_a_token_signed_for_something_else(self):
-        from django.core import signing
-
-        token = signing.dumps({"a": "a@example.com", "f": "digest"})
-        self.assertIsNone(unsubscribe_target(token))

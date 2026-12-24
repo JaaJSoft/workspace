@@ -5,7 +5,6 @@ class CoreConfig(AppConfig):
     name = "workspace.core"
 
     def ready(self):
-        import workspace.core.signals  # noqa: F401
         from workspace.core.user_settings import CoreSettings
         from workspace.users.settings_registry import user_settings_registry
 

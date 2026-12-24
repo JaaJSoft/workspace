@@ -380,5 +380,4 @@ def email_panel(request):
         "from_email": settings.DEFAULT_FROM_EMAIL,
         "unavailable": unavailable,
         "last_test": last_test,
-        "deliveries_url": reverse("admin:core_emaildelivery_changelist"),
     }

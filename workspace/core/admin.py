@@ -1,7 +1,7 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin
 
-from .models import EmailDelivery, EmailSuppression
+from .models import EmailDelivery
 
 
 @admin.register(EmailDelivery)
@@ -17,7 +17,7 @@ class EmailDeliveryAdmin(ModelAdmin):
         "attempts",
         "created_at",
     )
-    list_filter = ("status", "feature", "transactional")
+    list_filter = ("status", "feature")
     list_select_related = ("user",)
     search_fields = ("to_address", "subject", "message_id", "user__username")
     date_hierarchy = "created_at"
@@ -27,14 +27,3 @@ class EmailDeliveryAdmin(ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
-
-
-@admin.register(EmailSuppression)
-class EmailSuppressionAdmin(ModelAdmin):
-    """Deleting a row lets the instance mail the address again; adding one
-    with no feature stops every mail to it."""
-
-    list_display = ("address", "feature", "reason", "created_at")
-    list_filter = ("reason",)
-    search_fields = ("address", "detail")
-    readonly_fields = ("created_at",)

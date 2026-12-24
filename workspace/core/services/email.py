@@ -1,5 +1,11 @@
-"""Mail the instance sends on its own behalf: password resets, verifications,
-security alerts, notification fallbacks.
+"""Mail the instance sends on its own behalf, from its own address.
+
+The bottom layer only: render, record, deliver. A module that tells a user
+something calls ``notify()`` and does not know mail exists; which notifications
+are mailed, when, and how to stop them belongs to the notifications module. A
+feature calls ``send_email`` itself when a notification cannot do the job,
+because the reader has no account or cannot sign in: a password reset, an
+invitation, a link shared with someone outside.
 
 Never the user's own mail - that goes out through their account in the mail
 module, and nothing here touches a ``MailAccount``. This is the single path
@@ -13,7 +19,6 @@ control that would send should ask ``email_unavailable_reason`` first and
 show the reason instead of offering a button that does nothing.
 """
 
-import hashlib
 import logging
 import smtplib
 from contextlib import contextmanager
@@ -21,34 +26,21 @@ from datetime import timedelta
 from email.utils import make_msgid, parseaddr
 
 from django.conf import settings
-from django.core import signing
 from django.core.exceptions import ValidationError
 from django.core.mail import EmailMultiAlternatives
 from django.core.validators import validate_email
-from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db import transaction
+from django.db.models import F
 from django.template import Context
 from django.template.loader import get_template, render_to_string
-from django.urls import reverse
 from django.utils import timezone, translation
 
 from workspace.common.logging import scrub
 from workspace.common.task_priority import NORMAL_PRIORITY
 
-from ..models import EmailDelivery, EmailSuppression
+from ..models import EmailDelivery
 
 logger = logging.getLogger(__name__)
-
-_UNSUBSCRIBE_SALT = "core.email.unsubscribe"
-
-# Statuses that took a slot: a mail that was refused before it was queued
-# (suppressed, rate limited) does not count against the limits it hit.
-_COUNTED_STATUSES = (
-    EmailDelivery.Status.QUEUED,
-    EmailDelivery.Status.SENT,
-    EmailDelivery.Status.FAILED,
-    EmailDelivery.Status.BOUNCED,
-)
 
 _RATE_WINDOW = timedelta(hours=1)
 
@@ -63,21 +55,15 @@ def normalize_address(address):
     return str(address).strip().lower()
 
 
-def email_unavailable_reason(*, transactional=True):
-    """Why the instance cannot send this kind of mail, or ``None`` if it can.
+def email_unavailable_reason():
+    """Why the instance cannot send mail, or ``None`` if it can.
 
     Meant for the UI: a feature that would send disables its control and
     shows this instead of queueing a mail that goes nowhere.
     """
     if not settings.EMAIL_ENABLED:
         return "Outgoing email is not configured on this instance."
-    if not transactional and not settings.EMAIL_BASE_URL:
-        return "EMAIL_BASE_URL is not set, so notification mail cannot carry an unsubscribe link."
     return None
-
-
-def email_configured(*, transactional=True):
-    return email_unavailable_reason(transactional=transactional) is None
 
 
 def send_email(
@@ -87,8 +73,6 @@ def send_email(
     feature,
     context=None,
     user=None,
-    transactional=True,
-    thread_key=None,
     priority=NORMAL_PRIORITY,
 ):
     """Render ``template`` for ``to`` and queue its delivery.
@@ -96,19 +80,15 @@ def send_email(
     ``template`` names three files: ``<template>.subject.txt``,
     ``<template>.txt`` and ``<template>.html``; the last two usually extend
     ``core/email/base.txt`` and ``core/email/base.html``. ``feature`` says on
-    whose behalf the mail goes out - it is what the send record, the
-    unsubscribe link and the suppressions are keyed on.
+    whose behalf the mail goes out, for the send record. ``user`` is the
+    account it is for, if any: the mail is written in their language and time
+    zone.
 
-    ``transactional`` is for mail the recipient asked for (a reset link, a
-    verification code); anything else carries a one-click unsubscribe and
-    stops once the recipient uses it. ``thread_key`` groups every mail about
-    the same object into one conversation in the recipient's client.
-
-    Returns the ``EmailDelivery`` - queued, or already suppressed or rate
-    limited - or ``None`` when sending is disabled. Raises ``ValueError`` on
-    an address that is not one.
+    Returns the ``EmailDelivery`` - queued, or already rate limited - or
+    ``None`` when sending is disabled. Raises ``ValueError`` on an address
+    that is not one.
     """
-    reason = email_unavailable_reason(transactional=transactional)
+    reason = email_unavailable_reason()
     if reason is not None:
         logger.info("Email %s to %s not sent: %s", scrub(feature), scrub(to), reason)
         return None
@@ -119,33 +99,14 @@ def send_email(
     except ValidationError as exc:
         raise ValueError(f"Not an email address: {to!r}") from exc
 
-    unsubscribe_url = None if transactional else _unsubscribe_url(address, feature)
-    subject, text, html = render_email(
-        template,
-        {**(context or {}), "unsubscribe_url": unsubscribe_url},
-        user=user,
-    )
+    subject, text, html = render_email(template, context or {}, user=user)
     delivery = EmailDelivery(
         to_address=address,
         user=user,
         feature=feature,
         template=template,
         subject=subject[:255],
-        transactional=transactional,
     )
-
-    suppression = _suppression_for(address, feature)
-    if suppression is not None:
-        delivery.status = EmailDelivery.Status.SUPPRESSED
-        delivery.error = f"Address suppressed: {suppression.get_reason_display()}"
-        delivery.save()
-        logger.info(
-            "Email %s to %s suppressed (%s)",
-            scrub(feature),
-            scrub(address),
-            suppression.reason,
-        )
-        return delivery
 
     limit = _exceeded_rate_limit(address)
     if limit is not None:
@@ -157,8 +118,7 @@ def send_email(
         )
         return delivery
 
-    domain = _sender_domain()
-    delivery.message_id = make_msgid(domain=domain)
+    delivery.message_id = make_msgid(domain=_sender_domain())
     delivery.save()
 
     headers = {
@@ -168,19 +128,6 @@ def send_email(
         "Auto-Submitted": "auto-generated",
         "X-Auto-Response-Suppress": "All",
     }
-    if thread_key:
-        # A parent that is never sent, like the one GitHub puts on every
-        # notification about an issue: every mail about the object points at
-        # it, so clients thread them without anyone tracking which went first.
-        digest = hashlib.sha256(str(thread_key).encode()).hexdigest()[:32]
-        root = f"<{digest}@{domain}>"
-        headers["References"] = root
-        headers["In-Reply-To"] = root
-    if unsubscribe_url:
-        # RFC 8058 one-click: the client POSTs to the URL itself, and Gmail
-        # and Yahoo treat bulk mail without it as spam.
-        headers["List-Unsubscribe"] = f"<{unsubscribe_url}>"
-        headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
 
     from ..tasks import deliver_email
 
@@ -221,17 +168,7 @@ def deliver(delivery_id, *, subject, text, html, headers, final_attempt):
     """
     delivery = EmailDelivery.objects.filter(uuid=delivery_id).first()
     if delivery is None or delivery.status != EmailDelivery.Status.QUEUED:
-        # Already settled - a duplicate delivery of the task, or a bounce
-        # that landed before a retry.
-        return False
-
-    suppression = _suppression_for(delivery.to_address, delivery.feature)
-    if suppression is not None:
-        _settle(
-            delivery,
-            EmailDelivery.Status.SUPPRESSED,
-            f"Address suppressed before delivery: {suppression.get_reason_display()}",
-        )
+        # Already settled: a duplicate delivery of the task.
         return False
 
     EmailDelivery.objects.filter(uuid=delivery.uuid).update(attempts=F("attempts") + 1)
@@ -261,12 +198,6 @@ def deliver(delivery_id, *, subject, text, html, headers, final_attempt):
             )
             return True
         _settle(delivery, EmailDelivery.Status.FAILED, error)
-        if _is_recipient_rejection(exc):
-            suppress_address(
-                delivery.to_address,
-                EmailSuppression.Reason.HARD_BOUNCE,
-                detail=error,
-            )
         logger.error(
             "Email %s to %s failed: %s",
             delivery.uuid,
@@ -279,7 +210,6 @@ def deliver(delivery_id, *, subject, text, html, headers, final_attempt):
         status=EmailDelivery.Status.SENT,
         sent_at=timezone.now(),
         error="",
-        provider_message_id=_provider_message_id(message),
         updated_at=timezone.now(),
     )
     logger.info("Email %s sent to %s", delivery.uuid, scrub(delivery.to_address))
@@ -291,87 +221,23 @@ def retry_delay(retries):
     return _RETRY_BASE_SECONDS * 2**retries
 
 
-def suppress_address(address, reason, *, feature="", detail=""):
-    """Stop mailing ``address`` - for ``feature`` only, or entirely when it is
-    empty. Idempotent: the first reason recorded for an address is kept."""
-    address = normalize_address(address)
-    try:
-        with transaction.atomic():
-            suppression, _ = EmailSuppression.objects.get_or_create(
-                address=address,
-                feature=feature,
-                defaults={"reason": reason, "detail": detail[:2000]},
-            )
-    except IntegrityError:
-        # Two bounces for the same address racing each other.
-        suppression = EmailSuppression.objects.get(address=address, feature=feature)
-    return suppression
-
-
-def record_bounce(address, reason, *, provider_message_id="", detail=""):
-    """A hard bounce or a complaint the provider reported after accepting the
-    mail: suppress the address, and mark the mail it was about when the
-    provider said which."""
-    suppression = suppress_address(address, reason, detail=detail)
-    if provider_message_id:
-        EmailDelivery.objects.filter(
-            provider_message_id=provider_message_id,
-            to_address=suppression.address,
-        ).update(
-            status=EmailDelivery.Status.BOUNCED,
-            error=f"{suppression.get_reason_display()}: {detail}"[:2000],
-            updated_at=timezone.now(),
-        )
-    logger.info("Email address %s suppressed (%s)", scrub(suppression.address), reason)
-    return suppression
-
-
-def unsubscribe_target(token):
-    """The ``(address, feature)`` an unsubscribe token was minted for, or
-    ``None`` if it is not one of ours."""
-    try:
-        payload = signing.loads(token, salt=_UNSUBSCRIBE_SALT)
-    except signing.BadSignature:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    address, feature = payload.get("a"), payload.get("f")
-    if not isinstance(address, str) or not isinstance(feature, str) or not feature:
-        return None
-    return address, feature
-
-
 def purge_deliveries(older_than):
     """Delete send records created before ``older_than``; returns the count."""
     deleted, _ = EmailDelivery.objects.filter(created_at__lt=older_than).delete()
     return deleted
 
 
-def _unsubscribe_url(address, feature):
-    token = signing.dumps({"a": address, "f": feature}, salt=_UNSUBSCRIBE_SALT)
-    path = reverse("email-unsubscribe", kwargs={"token": token})
-    return f"{settings.EMAIL_BASE_URL}{path}"
-
-
-def _suppression_for(address, feature):
-    return (
-        EmailSuppression.objects.filter(address=address)
-        .filter(Q(feature="") | Q(feature=feature))
-        .first()
-    )
-
-
 def _exceeded_rate_limit(address):
     """The limit a new mail to ``address`` would break, or ``None``.
 
     Counted on the send records, so every worker and web process shares the
-    same view. Two sends racing each other may both pass the last free slot;
-    the limits are there to cap a runaway loop, not to be exact.
+    same view; a mail the limit refused does not count against it. Two sends
+    racing each other may both pass the last free slot: the limits are there
+    to cap a runaway loop, not to be exact.
     """
     recent = EmailDelivery.objects.filter(
-        created_at__gte=timezone.now() - _RATE_WINDOW,
-        status__in=_COUNTED_STATUSES,
-    )
+        created_at__gte=timezone.now() - _RATE_WINDOW
+    ).exclude(status=EmailDelivery.Status.RATE_LIMITED)
     per_recipient = settings.EMAIL_RATE_LIMIT_PER_RECIPIENT
     if recent.filter(to_address=address).count() >= per_recipient:
         return f"Per-recipient limit reached ({per_recipient} per hour)"
@@ -389,18 +255,15 @@ def _render_plain(name, context):
 
 @contextmanager
 def _recipient_locale(user):
-    """Render in the recipient's language and time zone.
+    """Render in the recipient's language and time zone, the instance's own
+    for an address without an account."""
+    from workspace.users.services.settings import get_user_language, get_user_timezone
 
-    The app has no per-user language yet - every page renders in
-    LANGUAGE_CODE - so neither does a mail; the time zone is the user's own
-    setting, as on every page they see.
-    """
-    from workspace.users.services.settings import get_user_timezone
-
-    zone = (
-        get_user_timezone(user) if user is not None else timezone.get_default_timezone()
-    )
-    with translation.override(settings.LANGUAGE_CODE), timezone.override(zone):
+    if user is None:
+        language, zone = settings.LANGUAGE_CODE, timezone.get_default_timezone()
+    else:
+        language, zone = get_user_language(user), get_user_timezone(user)
+    with translation.override(language), timezone.override(zone):
         yield
 
 
@@ -411,14 +274,6 @@ def _sender_domain():
 
 def _site_name():
     return parseaddr(settings.DEFAULT_FROM_EMAIL)[0] or "Workspace"
-
-
-def _provider_message_id(message):
-    """The id an anymail backend got back for ``message``; empty over SMTP,
-    where nothing comes back."""
-    status = getattr(message, "anymail_status", None)
-    message_id = getattr(status, "message_id", None)
-    return message_id if isinstance(message_id, str) else ""
 
 
 def _settle(delivery, status, error):
@@ -457,11 +312,3 @@ def _is_transient(exc):
         return exc.smtp_code < 500
     # Every other SMTPException is an OSError too.
     return isinstance(exc, OSError)
-
-
-def _is_recipient_rejection(exc):
-    """A 5xx on RCPT TO: the relay says the mailbox does not exist, which is
-    a hard bounce reported synchronously."""
-    return isinstance(exc, smtplib.SMTPRecipientsRefused) and all(
-        code >= 500 for code, _ in exc.recipients.values()
-    )

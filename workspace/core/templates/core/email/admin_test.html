@@ -1,6 +1,11 @@
 {% extends "core/email/base.html" %}
+{% load i18n %}
 {% block content %}
-  <p style="margin:0 0 16px;">Hello {{ requested_by.get_username }},</p>
-  <p style="margin:0 0 16px;">This is a test email sent from the {{ site_name }} admin dashboard.</p>
-  <p style="margin:0;">If you are reading it, the instance's outgoing email works: the relay accepted it and it reached your inbox. Check the spam folder too - landing there points at the sender domain's SPF, DKIM or DMARC records.</p>
+  <p style="margin:0 0 16px;">{% blocktranslate with name=requested_by.get_username %}Hello {{ name }},{% endblocktranslate %}</p>
+  <p style="margin:0 0 16px;">{% blocktranslate %}This is a test email sent from the {{ site_name }} administration.{% endblocktranslate %}</p>
+  <p style="margin:0;">
+    {% blocktranslate trimmed %}
+      If you are reading it, the instance's outgoing email works. If it landed in the spam folder, check the SPF, DKIM and DMARC records of the sending domain.
+    {% endblocktranslate %}
+  </p>
 {% endblock %}

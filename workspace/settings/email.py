@@ -61,11 +61,8 @@ SERVER_EMAIL = os.getenv("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
 # Where a reply lands. Empty sends none, and a reply goes to the From address.
 EMAIL_REPLY_TO = env_list("EMAIL_REPLY_TO")
 
-# Public origin of the instance, e.g. https://workspace.example.com. Links in a
-# mail (unsubscribe, preferences) cannot be derived from a request, since
-# delivery runs in a worker. Without it only transactional mail is sent: a
-# notification without a working unsubscribe link is exactly what a mailbox
-# provider files as spam.
+# Public origin of the instance, e.g. https://workspace.example.com. A link in
+# a mail cannot be derived from a request: some are rendered in a worker.
 EMAIL_BASE_URL = os.getenv("EMAIL_BASE_URL", "").strip().rstrip("/")
 
 # Sends accepted per rolling hour, per recipient address and for the whole
@@ -73,18 +70,6 @@ EMAIL_BASE_URL = os.getenv("EMAIL_BASE_URL", "").strip().rstrip("/")
 EMAIL_RATE_LIMIT_PER_RECIPIENT = int(os.getenv("EMAIL_RATE_LIMIT_PER_RECIPIENT", "20"))
 EMAIL_RATE_LIMIT_GLOBAL = int(os.getenv("EMAIL_RATE_LIMIT_GLOBAL", "500"))
 
-# django-anymail: every ANYMAIL_<NAME> variable becomes ANYMAIL["<NAME>"], so a
-# provider is configured from the environment alone - an API backend
-# (EMAIL_BACKEND=anymail.backends.postmark.EmailBackend with
-# ANYMAIL_POSTMARK_SERVER_TOKEN) and the bounce webhooks. Those webhooks answer
-# 404 until ANYMAIL_WEBHOOK_SECRET ("user:password") is set: open, they would
-# let anyone mark any address as bounced.
-ANYMAIL = {
-    name.removeprefix("ANYMAIL_"): value
-    for name, value in os.environ.items()
-    if name.startswith("ANYMAIL_") and value
-}
-
 # Days a send record is kept. Long enough to answer "why did I get this mail"
-# about last month; suppressions are never purged.
+# about last month.
 EMAIL_DELIVERY_RETENTION_DAYS = int(os.getenv("EMAIL_DELIVERY_RETENTION_DAYS", "90"))

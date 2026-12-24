@@ -2,8 +2,7 @@
 
 The mail module sends as the user, through the user's own account; the core
 email service sends as the instance. Anything else that opens a connection of
-its own bypasses the rate limits, the suppression list and the send record -
-precisely the safeguards that keep the instance off blocklists.
+its own bypasses the rate limits and the send record.
 """
 
 import ast

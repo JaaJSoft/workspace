@@ -1,9 +1,8 @@
 # Sending email from the instance
 
-Workspace can send mail **on its own behalf**: security alerts, password
-resets, address verifications, notification fallbacks. This is unrelated to
-the Mail module, which sends as each user through their own mailbox and needs
-nothing from this page.
+Workspace can send mail **on its own behalf**, from its own address. This is
+unrelated to the Mail module, which sends as each user through their own
+mailbox and needs nothing from this page.
 
 Out of the box nothing is configured and **the instance sends no email at
 all**: every attempt is logged and dropped, and features that would send tell
@@ -38,34 +37,13 @@ EMAIL_BASE_URL=https://workspace.example.com     # Public origin, for links in m
 | `EMAIL_HOST` | empty | SMTP relay. Empty keeps sending off. |
 | `EMAIL_BACKEND` | derived | Any Django email backend path. Derived from `EMAIL_HOST`: SMTP when set, the console backend in development, a backend that sends nothing otherwise. |
 | `EMAIL_ENABLED` | derived | Force sending off (`false`) while keeping a relay configured. |
-| `EMAIL_BASE_URL` | empty | Public origin of the instance. Without it only transactional mail is sent - notification mail needs a working unsubscribe link. |
+| `EMAIL_BASE_URL` | empty | Public origin of the instance, for the links in mails. |
 | `EMAIL_RATE_LIMIT_PER_RECIPIENT` | `20` | Mails accepted per address per rolling hour. |
 | `EMAIL_RATE_LIMIT_GLOBAL` | `500` | Mails accepted for the whole instance per rolling hour. Keep it under your relay's own quota. |
 | `EMAIL_DELIVERY_RETENTION_DAYS` | `90` | Days a send record is kept. |
-| `ANYMAIL_WEBHOOK_SECRET` | empty | `user:password` the provider sends to the bounce webhooks (see below). Empty keeps them off. |
-| `ANYMAIL_<NAME>` | - | Any other variable with this prefix reaches [django-anymail](https://anymail.dev) as `ANYMAIL["<NAME>"]`. |
 
-The SMTP password, the webhook secret and the providers' API keys and tokens
-are redacted from logs and from error reports. Keep them in your secret store
-like any other credential.
-
-### Through a provider's API instead of SMTP
-
-Every provider also takes mail over SMTP, and that is all the setup above
-needs. [django-anymail](https://anymail.dev/en/stable/esps/) can send through
-the provider's HTTP API instead - point `EMAIL_BACKEND` at its backend and pass
-the provider's credentials as `ANYMAIL_*` variables, named as in anymail's page
-for that provider:
-
-```bash
-EMAIL_BACKEND=anymail.backends.postmark.EmailBackend
-ANYMAIL_POSTMARK_SERVER_TOKEN=...
-```
-
-The API is not faster for a single mail, but the provider then hands back its
-own id for each message, and the bounce it reports later is matched to the
-exact delivery in the admin. Over SMTP the address is suppressed all the same;
-only the link to the original delivery is missing.
+The SMTP password is redacted from logs and from error reports. Keep it in your
+secret store like any other credential.
 
 Delivery always happens in a Celery worker: a slow or unreachable relay never
 holds up a page. A mail the relay refuses temporarily (a 4xx reply, a timeout,
@@ -124,70 +102,9 @@ unaligned, and DMARC fails however good the SPF record is.
 Check a real message with the "Show original" view in Gmail: `SPF: PASS`,
 `DKIM: PASS` and `DMARC: PASS` should all be there.
 
-## 3. Separate streams, separate reputations
+## 3. Bounces
 
-Mailbox providers score reputation per domain. A burst of complaints about
-notifications must not send password resets to spam, so give each stream its
-own subdomain, each with its own SPF, DKIM and DMARC:
-
-| Stream | Example From | Content |
-|---|---|---|
-| Transactional | `noreply@account.example.com` | Password resets, verifications, security alerts - mail the user asked for |
-| Notifications | `noreply@notify.example.com` | Digests, mentions, reminders - everything that carries an unsubscribe link |
-
-Most relays also let you put each stream on its own IP pool or "message
-stream". A new domain has no reputation: expect a few weeks of low volume
-before the large providers trust it, and do not start with a bulk send.
-
-## 4. Bounces and complaints
-
-Sending again and again to an address that bounces is what ruins a domain's
-reputation. The instance keeps a suppression list (**Email > Suppressions** in
-the admin) and never mails an address on it again:
-
-- a relay refusing the recipient outright (a 5xx on `RCPT TO`) suppresses the
-  address immediately;
-- a bounce or complaint the relay learns about later has to be reported to the
-  webhooks below;
-- a recipient following the unsubscribe link of a notification mail
-  suppresses that one kind of mail only - transactional mail still reaches
-  them;
-- an administrator can add or delete a suppression by hand.
-
-### The bounce webhooks
-
-A provider reports what happened to a mail after it accepted it - the bounce
-from the recipient's server, the spam complaint - by calling a URL of yours.
-Every provider uses its own format; [django-anymail](https://anymail.dev)
-reads them all and the instance suppresses the address, whichever it is.
-
-1. Pick a user name and a long random password, and set
-   `ANYMAIL_WEBHOOK_SECRET=user:password`. Until it is set the webhooks answer
-   404: open, they would let anyone mark any address as bounced.
-2. In the provider's dashboard, add a webhook for bounces and spam complaints
-   pointing at your instance, with the credentials in the URL:
-
-   ```
-   https://user:password@workspace.example.com/api/v1/email/<provider>/tracking
-   ```
-
-   `<provider>` is one of `amazon_ses`, `brevo`, `mailersend`, `mailgun`,
-   `mailjet`, `mailtrap`, `mandrill`, `postal`, `postmark`, `resend`,
-   `sendgrid`, `sparkpost`, `unisender_go`.
-3. Some providers also sign their webhooks (Mailgun, Resend, Postal, Amazon
-   SNS...). Anymail's page for the provider names the extra key; pass it as an
-   `ANYMAIL_*` variable like the others.
-
-What suppresses an address:
-
-| Reported | Effect |
-|---|---|
-| Permanent bounce (the address does not exist) | Suppressed for every mail. |
-| Spam complaint | Suppressed for every mail. |
-| The provider refusing an address it knows is bad | Suppressed for every mail. |
-| Temporary failure (full mailbox, DNS error, greylisting) | Nothing - the provider retries those itself. |
-
-A relay you run yourself (a Postfix, an Exchange) has no webhook to call: the
-bounces it receives stay in its own mailbox. Refusals it reports during the
-SMTP exchange are still suppressed, and an administrator can add any other
-address by hand.
+The instance records what the relay answers during the SMTP exchange, nothing
+later: a mail the relay accepted and that bounced afterwards still reads *sent*
+under **Email > Deliveries**. Look in the relay's own dashboard for bounces and
+spam complaints.

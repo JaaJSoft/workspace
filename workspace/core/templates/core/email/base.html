@@ -75,12 +75,10 @@
                        color:#71717a;
                        text-align:center"
               >
-                {% if unsubscribe_url %}
-                  <a href="{{ unsubscribe_url }}" style="color:#71717a;">Stop receiving these emails</a>
-                {% else %}
-                  You received this email because of an action on your account.
-                {% endif %}
-                {% if base_url %}<br /><a href="{{ base_url }}" style="color:#71717a;">{{ base_url }}</a>{% endif %}
+                {{ site_name }}{% if base_url %}<br /><a
+                  href="{{ base_url }}"
+                  style="color:#71717a"
+                >{{ base_url }}</a>{% endif %}
               </td>
             </tr>
           </table>

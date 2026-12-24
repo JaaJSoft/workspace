@@ -142,6 +142,11 @@
             :class="tileSize <= 1 || !entry.username ? 'hidden' : 'mt-0.5'"
             x-text="entry.username"
           ></p>
+          <p
+            class="text-xs text-base-content/60 truncate mt-0.5"
+            x-show="trashExpiry(entry)"
+            x-text="trashCountdown(entry)"
+          ></p>
         </div>
       </div>
     </template>

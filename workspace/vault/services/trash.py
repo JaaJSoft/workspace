@@ -5,9 +5,20 @@ the server may not re-sign: trashing, restoring and destroying an entry leave
 ``metadata_sig`` alone.
 """
 
+from datetime import timedelta
+from itertools import batched
+
+from django.db import transaction
 from django.utils import timezone
 
-from ..models import VaultEntry
+from workspace.users.services.settings import get_setting_of_active_users
+
+from ..models import Vault, VaultEntry
+from ..user_settings import TRASH_RETENTION_CHOICES
+
+# Entries destroyed per transaction, so a long backlog never holds the
+# database's one writer for its whole length.
+_PURGE_BATCH = 500
 
 
 class TrashChanged(Exception):
@@ -43,3 +54,36 @@ def destroy(trashed, at_least):
     _, per_model = trashed.delete()
     if per_model.get(VaultEntry._meta.label, 0) < at_least:
         raise TrashChanged
+
+
+def purge_expired():
+    """Destroy the entries past the retention their vault's owner chose, and
+    answer how many. Whoever chose none keeps their trash."""
+    retentions = get_setting_of_active_users("vault", "trash_retention_days")
+    return sum(
+        _purge_older_than(owner_id, days)
+        for owner_id, days in retentions.items()
+        if days in TRASH_RETENTION_CHOICES
+    )
+
+
+def _purge_older_than(owner_id, days):
+    expired = VaultEntry.objects.filter(
+        vault__in=Vault.objects.filter(owner_id=owner_id).order_by(),
+        deleted_at__lte=timezone.now() - timedelta(days=days),
+    ).order_by()
+    purged = 0
+    for batch in batched(
+        list(expired.values_list("pk", flat=True)), _PURGE_BATCH, strict=False
+    ):
+        with transaction.atomic():
+            # Asked again under a lock: an entry restored since the listing,
+            # or trashed anew, is no longer expired.
+            held = list(
+                expired.filter(pk__in=batch)
+                .select_for_update()
+                .values_list("pk", flat=True)
+            )
+            _, per_model = VaultEntry.objects.filter(pk__in=held).delete()
+        purged += per_model.get(VaultEntry._meta.label, 0)
+    return purged

@@ -162,6 +162,12 @@
             <td class="truncate">
               <span class="font-medium" x-text="entry.name"></span>
               <span class="opacity-50 text-sm ml-2" x-text="entry.username"></span>
+              {# The date column, which carries the countdown, is dropped below md. #}
+              <div
+                class="md:hidden opacity-60 text-xs"
+                x-show="trashExpiry(entry)"
+                x-text="trashCountdown(entry)"
+              ></div>
             </td>
             <td class="text-center">
               <i
@@ -187,10 +193,17 @@
               class="hidden sm:table-cell opacity-60 text-sm"
               x-text="typeLabel(entry.type)"
             ></td>
-            <td
-              class="hidden md:table-cell opacity-60 text-sm"
-              x-text="shortDate(entry.modified)"
-            ></td>
+            <td class="hidden md:table-cell opacity-60 text-sm">
+              <div
+                x-text="shortDate(view === 'trash' ? entry.deletedAt : entry.modified)"
+              ></div>
+              <div
+                class="text-xs"
+                data-testid="trash-countdown"
+                x-show="trashExpiry(entry)"
+                x-text="trashCountdown(entry)"
+              ></div>
+            </td>
             <td @click.stop>
               <button
                 type="button"

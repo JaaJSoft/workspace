@@ -130,9 +130,9 @@ class SendPushNotificationTests(TestCase):
         self.assertEqual(set(endpoints), {sub1.endpoint, sub2.endpoint})
 
         # Payload fields are all surfaced.
-        import orjson
+        import json
 
-        first_payload = orjson.loads(webpush_mock.call_args_list[0].kwargs["data"])
+        first_payload = json.loads(webpush_mock.call_args_list[0].kwargs["data"])
         self.assertEqual(first_payload["title"], "You got mail")
         self.assertEqual(first_payload["body"], "Click to open")
         self.assertEqual(first_payload["url"], "/chat/1")

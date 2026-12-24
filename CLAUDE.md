@@ -1524,7 +1524,7 @@ The interface is translated one module at a time (docs/guides/translations.md). 
 
 A page that tells the user why the server refused a request reads the body through `window.apiErrorMessage(body, fallback)` or `window.apiErrorFrom(response, fallback)` (`common/static/ui/js/api_errors.js`, loaded by `base.html` and `files/ui/shared_base.html`), never `data.detail` alone: a refused value comes back under its own field (`{"folder": [...]}`), and a page reading `detail` shows its generic sentence instead. The helper reads `detail`, then `non_field_errors`, then the first field message at any depth, and counts the rows a request names as gone (under `uuids` or any other list) instead of showing their uuids. The call site's own sentence is the fallback, kept for a body that says nothing (a 500 page) and for a request that got no response (`apiErrorFrom(null, ...)`): the browser's own words for a dropped connection are English, never shown. A JS test of a refusal path loads `uuid.js` and `api_errors.js` next to the script under test, as `base.html` does.
 
-### Embedding view data into JS - use `|json_script`, never `orjson.dumps + |safe`
+### Embedding view data into JS - use `|json_script`, never `json.dumps + |safe`
 
 When a Django view needs to hand off data to client-side JS (initial state, server-rendered preferences, serialized querysets that would otherwise force a redundant API call), **pass the raw Python object in context** and render it with Django's built-in `|json_script` filter:
 
@@ -1552,7 +1552,7 @@ const providers = JSON.parse(document.getElementById('oauth-providers-data').tex
 
 ```python
 # ❌ Manual dump in the view
-'accounts_json': orjson.dumps(serializer.data).decode(),
+'accounts_json': json.dumps(serializer.data),
 ```
 ```django
 {# ❌ Inline raw JSON via |safe - XSS surface, no auto-escaping of </script> #}
@@ -1562,7 +1562,7 @@ const providers = JSON.parse(document.getElementById('oauth-providers-data').tex
 **Why `|json_script` is mandatory here:**
 - It escapes `<`, `>`, `&`, `'`, `\u2028`, `\u2029` as JS-safe Unicode escapes - `</script>` injection is impossible even if the data contains user-controlled strings. Manual `|safe` defeats Django's auto-escape entirely; you'd have to remember to do `.replace('</', '<\\/')` everywhere (and inevitably forget once).
 - It produces a `<script type="application/json">` block, which the browser parses as data, not code - no eval, no parser tricks.
-- It's built into Django (since 2.1) - no extra import, no `orjson`/`json` boilerplate in the view.
+- It's built into Django (since 2.1) - no extra import, no `json` boilerplate in the view.
 
 **Naming convention - drop `_json` from context variable names:** the value passed to the template is now a Python dict/list, not a JSON string. Naming it `accounts_json` is a lie. Always name the context variable for what it *is*:
 

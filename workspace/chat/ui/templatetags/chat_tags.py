@@ -1,6 +1,5 @@
 import json
 
-import orjson
 from django import template
 
 from workspace.ai.services.reasoning import ReasoningEffort
@@ -187,8 +186,8 @@ def _pretty_result(content):
     if not content:
         return ""
     try:
-        parsed = orjson.loads(content)
-    except orjson.JSONDecodeError:
+        parsed = json.loads(content)
+    except json.JSONDecodeError, TypeError:
         return content
     if isinstance(parsed, dict | list):
         return json.dumps(parsed, indent=2, ensure_ascii=False)
@@ -260,8 +259,8 @@ def _failure_reason(stored, result):
     if not result.startswith('{"error"'):
         return None
     try:
-        parsed = orjson.loads(result)
-    except orjson.JSONDecodeError:
+        parsed = json.loads(result)
+    except json.JSONDecodeError:
         return None
     if not isinstance(parsed, dict) or parsed.keys() != {"error"}:
         return None

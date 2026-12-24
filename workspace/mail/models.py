@@ -1,3 +1,5 @@
+import json
+
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.db import models
@@ -96,20 +98,16 @@ class MailAccount(models.Model):
         return decrypt(bytes(self.password_encrypted))
 
     def set_oauth2_data(self, data):
-        import orjson
-
         from workspace.common.encryption import encrypt
 
-        self.oauth2_data_encrypted = encrypt(orjson.dumps(data).decode())
+        self.oauth2_data_encrypted = encrypt(json.dumps(data))
 
     def get_oauth2_data(self):
-        import orjson
-
         from workspace.common.encryption import decrypt
 
         if not self.oauth2_data_encrypted:
             return None
-        return orjson.loads(decrypt(bytes(self.oauth2_data_encrypted)))
+        return json.loads(decrypt(bytes(self.oauth2_data_encrypted)))
 
 
 class MailFolder(models.Model):

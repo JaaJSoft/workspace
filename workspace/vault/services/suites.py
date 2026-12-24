@@ -6,10 +6,10 @@ check on the browser, and it never serves this file - a client that fetched
 its accepted algorithms from the server would let the server choose them.
 """
 
+import json
 from functools import cache
 from pathlib import Path
 
-import orjson
 from django.conf import settings
 
 MANIFEST_PATH = Path(__file__).resolve().parent.parent / "crypto_suites.json"
@@ -24,7 +24,7 @@ class UnsupportedCiphertext(ValueError):
 
 @cache
 def _manifest() -> dict:
-    return orjson.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
 _STATES = ("current", "superseded")

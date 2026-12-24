@@ -233,7 +233,7 @@ class RedisAppendTests(SimpleTestCase):
 
         self.assertEqual(first.xadd.call_count, 2)
         again.xadd.assert_called_once_with(
-            log._key(BOB), {"record": b'{"n":0}'}, minid=self._oldest_kept_at(1000.0)
+            log._key(BOB), {"record": '{"n":0}'}, minid=self._oldest_kept_at(1000.0)
         )
         again.xtrim.assert_called_once_with(log._key(BOB), maxlen=event_log.MAX_ENTRIES)
         again.expire.assert_called_once_with(log._key(BOB), event_log.RETENTION_SECONDS)

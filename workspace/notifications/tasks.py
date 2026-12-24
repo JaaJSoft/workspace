@@ -3,12 +3,12 @@ import hashlib
 import logging
 import uuid
 
-import orjson
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.cache import cache
 
+from workspace.common.compact_json import dump_compact
 from workspace.common.logging import scrub
 from workspace.common.task_priority import BACKGROUND_PRIORITY, INTERACTIVE_PRIORITY
 from workspace.common.url_guard import UnsafeUrl
@@ -172,7 +172,7 @@ def send_push_notification(notification_uuid: str, is_retry: bool = False):
             logger.info("Push skipped for user %s: source cooldown", notif.recipient_id)
             return
 
-    payload = orjson.dumps(
+    payload = dump_compact(
         {
             "title": notif.title,
             "body": notif.body,
@@ -181,7 +181,7 @@ def send_push_notification(notification_uuid: str, is_retry: bool = False):
             "origin": notif.origin,
             "tag": _notification_tag(notif),
         }
-    ).decode()
+    )
     headers = {
         "Urgency": PUSH_URGENCY[notif.priority],
         "Topic": _push_topic(notif),

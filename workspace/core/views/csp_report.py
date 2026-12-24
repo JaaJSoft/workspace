@@ -1,7 +1,7 @@
+import json
 import logging
 from urllib.parse import urlsplit, urlunsplit
 
-import orjson
 from django.core.exceptions import RequestDataTooBig
 from django.utils.translation import gettext_lazy
 from django.views.decorators.debug import sensitive_variables
@@ -99,7 +99,7 @@ class CspReportView(APIView):
             raise ReportTooLarge
 
         try:
-            report = orjson.loads(body)["csp-report"]
+            report = json.loads(body)["csp-report"]
         except ValueError, KeyError, TypeError:
             raise ParseError from None
         if not isinstance(report, dict):

@@ -20,13 +20,13 @@ directly.
 """
 
 import itertools
+import json
 import logging
 import threading
 import time
 from collections import defaultdict
 
-import orjson
-
+from workspace.common.compact_json import dump_compact
 from workspace.common.logging import scrub
 
 from .event_log import redis_factory
@@ -103,7 +103,7 @@ class SSEHub:
         """
         if self._redis_factory is not None:
             try:
-                payload = orjson.dumps({"provider": slug, "dirty": dirty})
+                payload = dump_compact({"provider": slug, "dirty": dirty})
                 pipeline = self._redis_factory().pipeline(transaction=False)
                 for user_id in user_ids:
                     pipeline.publish(f"{CHANNEL_PREFIX}{user_id}", payload)
@@ -200,7 +200,7 @@ class SSEHub:
             if isinstance(channel, bytes):
                 channel = channel.decode()
             user_id = int(channel.removeprefix(CHANNEL_PREFIX))
-            payload = orjson.loads(message["data"])
+            payload = json.loads(message["data"])
             slug = payload["provider"]
             dirty = payload.get("dirty") is not False
         except Exception:

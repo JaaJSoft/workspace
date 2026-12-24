@@ -21,13 +21,14 @@ holds both to the same contract:
   the process that serves the pages.
 """
 
+import json
 import re
 import threading
 import time
 from abc import ABC, abstractmethod
 from collections import defaultdict, deque
 
-import orjson
+from workspace.common.compact_json import dump_compact
 
 # How long an event stays readable, and so what a log keeps: its events by
 # their age, however many they are. A page that comes back later than that
@@ -99,7 +100,7 @@ class RedisEventLog(EventLog):
         return f"{self._prefix}{user_id}"
 
     def append(self, user_ids, record):
-        payload = orjson.dumps(record)
+        payload = dump_compact(record)
         oldest_kept = _oldest_kept(time.time(), _CLOCK_SLACK_SECONDS)
         pending = list(user_ids)
         # A log can run out between its commands and take the record with
@@ -142,7 +143,7 @@ def _text(value):
 def _record(fields):
     """The record of a stream entry, whichever way the client decodes it."""
     payload = fields.get(b"record", fields.get("record"))
-    return orjson.loads(payload) if payload is not None else None
+    return json.loads(payload) if payload is not None else None
 
 
 class MemoryEventLog(EventLog):
@@ -181,7 +182,7 @@ class MemoryEventLog(EventLog):
     def append(self, user_ids, record):
         # Kept as Redis keeps it: what JSON cannot carry fails here too, and a
         # reader never holds the object the writer goes on changing.
-        payload = orjson.dumps(record)
+        payload = dump_compact(record)
         now = time.time()
         milliseconds = int(now * 1000)
         oldest_kept = parse_position(_oldest_kept(now))
@@ -200,7 +201,7 @@ class MemoryEventLog(EventLog):
                 entry for entry in self._logs.get(user_id, ()) if entry[0] > floor
             ]
         return [
-            (f"{position[0]}-{position[1]}", orjson.loads(payload))
+            (f"{position[0]}-{position[1]}", json.loads(payload))
             for position, payload in entries
         ]
 

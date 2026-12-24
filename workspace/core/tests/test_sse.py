@@ -8,9 +8,9 @@ Prometheus gauge decremented). It also ends once the access it was opened
 with is gone (``core/services/stream_access.py``).
 """
 
+import json
 from unittest.mock import MagicMock, patch
 
-import orjson
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone, translation
@@ -693,7 +693,7 @@ class StreamConstantTests(TestCase):
 def _payloads(chunks):
     """The JSON payload of each SSE chunk, as the page parses it."""
     return [
-        orjson.loads(line[len("data: ") :])
+        json.loads(line[len("data: ") :])
         for chunk in chunks
         for line in chunk.split("\n")
         if line.startswith("data: ")

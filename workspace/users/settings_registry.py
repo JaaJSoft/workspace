@@ -22,7 +22,6 @@ import json
 import threading
 from collections.abc import Mapping
 
-import orjson
 from rest_framework import serializers
 from rest_framework.utils.encoders import JSONEncoder
 
@@ -95,7 +94,7 @@ class UserSettingsRegistry:
         serializer = schema(data=present, partial=True)
         serializer.is_valid(raise_exception=True)
         # A field hands back Python values (a UUID, a tuple); the column holds JSON.
-        stored = orjson.loads(json.dumps(serializer.validated_data, cls=JSONEncoder))
+        stored = json.loads(json.dumps(serializer.validated_data, cls=JSONEncoder))
         return {key: stored.get(key) for key in values}
 
 

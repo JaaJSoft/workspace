@@ -1,6 +1,6 @@
+import json
 from unittest.mock import patch
 
-import orjson
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
@@ -87,7 +87,7 @@ class MailAccountSignatureApiTests(APITestCase):
     def test_patch_sets_signature_and_get_returns_it(self):
         resp = self.client.patch(
             self.url,
-            data=orjson.dumps({"signature": "Cordialement\nJean"}),
+            data=json.dumps({"signature": "Cordialement\nJean"}),
             content_type="application/json",
         )
         self.assertEqual(resp.status_code, 200, resp.content)
@@ -106,7 +106,7 @@ class MailAccountSignatureApiTests(APITestCase):
         self.account.save()
         resp = self.client.patch(
             self.url,
-            data=orjson.dumps({"display_name": "New Name"}),
+            data=json.dumps({"display_name": "New Name"}),
             content_type="application/json",
         )
         self.assertEqual(resp.status_code, 200, resp.content)
@@ -139,7 +139,7 @@ class MailAccountSignatureApiTests(APITestCase):
         ):
             resp = self.client.patch(
                 self.url,
-                data=orjson.dumps({"display_name": "New Name", "password": "pw"}),
+                data=json.dumps({"display_name": "New Name", "password": "pw"}),
                 content_type="application/json",
             )
 

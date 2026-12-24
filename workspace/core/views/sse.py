@@ -1,7 +1,6 @@
 import logging
 import time
 
-import orjson
 from django.conf import settings
 from django.db import close_old_connections
 from django.http import HttpResponse, StreamingHttpResponse
@@ -15,6 +14,7 @@ from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from workspace.common.compact_json import dump_compact
 from workspace.common.metrics import safe_counter, safe_gauge, safe_histogram
 
 from ..event_log import parse_position
@@ -92,7 +92,7 @@ def _format_sse(event, event_id=None):
     lines = ["event: sse"]
     if event_id:
         lines.append(f"id: {event_id}")
-    lines.append(f"data: {orjson.dumps(event).decode()}")
+    lines.append(f"data: {dump_compact(event)}")
     lines.append("")
     lines.append("")
     return "\n".join(lines)
@@ -431,7 +431,7 @@ def stream_snapshot(request):
             complete = not stream.failed
 
     response = HttpResponse(
-        orjson.dumps({"events": events, "complete": complete}),
+        dump_compact({"events": events, "complete": complete}),
         content_type="application/json",
     )
     response["Cache-Control"] = "private, no-cache"

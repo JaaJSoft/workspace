@@ -1,11 +1,11 @@
 """The event stream as an endpoint of the API: who may open it, which events
 it sends, and what the schema says of it."""
 
+import json
 from base64 import b64encode
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-import orjson
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
@@ -65,7 +65,7 @@ class StreamApiTestCase(TestCase):
         response = self._open({"cursor": START, **(query or {})}, **headers)
         self.assertEqual(response.status_code, 200, response)
         return [
-            orjson.loads(line[len("data: ") :])["type"]
+            json.loads(line[len("data: ") :])["type"]
             for line in response.body.split("\n")
             if line.startswith("data: ")
         ]

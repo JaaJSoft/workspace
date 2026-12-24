@@ -1,7 +1,5 @@
 """REST framework, OpenAPI schema and API token authentication."""
 
-import orjson
-
 from .base import APP_VERSION, DEBUG
 from .env import env_non_negative_int
 
@@ -30,11 +28,11 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "workspace.core.api_errors.exception_handler",
     # Disable BrowsableAPI renderer in production for better performance
     "DEFAULT_RENDERER_CLASSES": [
-        "drf_orjson_renderer.renderers.ORJSONRenderer",
+        "rest_framework.renderers.JSONRenderer",
     ]
     if not DEBUG
     else [
-        "drf_orjson_renderer.renderers.ORJSONRenderer",
+        "rest_framework.renderers.JSONRenderer",
         "rest_framework.renderers.BrowsableAPIRenderer",
     ],
     "NUM_PROXIES": _NUM_PROXIES,
@@ -70,14 +68,10 @@ REST_FRAMEWORK = {
         "core.csp_report.ip": "30/min",
     },
     "DEFAULT_PARSER_CLASSES": [
-        "drf_orjson_renderer.parsers.ORJSONParser",
+        "workspace.common.parsers.StrictJSONParser",
         "rest_framework.parsers.FormParser",
         "rest_framework.parsers.MultiPartParser",
     ],
-    # A nested many=True serializer field reports its per-item errors as a
-    # dict keyed by list index (DRF's LIST_SERIALIZER_ERRORS_AS_DICT default).
-    # orjson refuses non-str dict keys unless told to coerce them.
-    "ORJSON_RENDERER_OPTIONS": (orjson.OPT_NON_STR_KEYS,),
 }
 
 SPECTACULAR_SETTINGS = {

@@ -65,7 +65,7 @@ class SendPushNotificationTests(TestCase):
     def test_payload_carries_the_tag_alongside_the_other_display_fields(
         self, mock_webpush, _
     ):
-        import orjson
+        import json
 
         from workspace.notifications.tasks import (
             _notification_tag,
@@ -73,7 +73,7 @@ class SendPushNotificationTests(TestCase):
         )
 
         send_push_notification(str(self.notif.uuid))
-        payload = orjson.loads(mock_webpush.call_args.kwargs["data"])
+        payload = json.loads(mock_webpush.call_args.kwargs["data"])
         self.assertEqual(
             payload,
             {

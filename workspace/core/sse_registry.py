@@ -1,9 +1,8 @@
+import json
 import logging
 import threading
 import time
 from dataclasses import dataclass
-
-import orjson
 
 from .event_log import MAX_ENTRIES, RETENTION_SECONDS, get_event_log
 
@@ -235,7 +234,7 @@ def _value(event, field):
 def _hashable(value):
     """*value* as a dictionary key: JSON gives lists and objects too."""
     if isinstance(value, (list, dict)):
-        return orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+        return json.dumps(value, sort_keys=True)
     return value
 
 

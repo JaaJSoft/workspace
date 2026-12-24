@@ -619,7 +619,7 @@ Personal videos stay in Photos and Files, where the work is making them play eve
 
 ### Platform engineering
 
-- [ ] **Python 3.15** - greenlet, onnxruntime, pydantic-core and orjson had no cp315 wheels at the last lock. Add a non-blocking CI job to track them - #1145 (PR #1364) (S)
+- [ ] **Python 3.15** - greenlet, onnxruntime and pydantic-core had no cp315 wheels at the last lock. Add a non-blocking CI job to track them - #1145 (PR #1364) (S)
 - [ ] **Django 6.2 LTS** (April 2027), as a stabilization target (S)
 - [ ] **Consistent API v1** - three error shapes today (`detail`, `errors`, `error`) and about 80 untranslated messages. Move to RFC 9457 with `gettext`, then a client generated from OpenAPI (M)
 - [ ] **CI targeted per module** - a dependency graph, where `common`, `core` and `users` reach everything; no double runs and grouped Dependabot updates (#1717) (M)

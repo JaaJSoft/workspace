@@ -1,11 +1,11 @@
 """The hub of a process: what wakes its SSE streams, over Redis or on its own."""
 
+import json
 import queue
 import threading
 import time
 from unittest.mock import MagicMock, patch
 
-import orjson
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
@@ -22,7 +22,7 @@ def _notification(user_id, slug, dirty=True):
         "type": "pmessage",
         "pattern": b"sse:user:*",
         "channel": f"sse:user:{user_id}".encode(),
-        "data": orjson.dumps({"provider": slug, "dirty": dirty}),
+        "data": json.dumps({"provider": slug, "dirty": dirty}),
     }
 
 
@@ -146,7 +146,7 @@ class SubscriptionTests(SimpleTestCase):
         tab = self.hub.subscribe(1)
 
         self.hub._dispatch(
-            {"channel": b"sse:user:1", "data": orjson.dumps({"provider": "chat"})}
+            {"channel": b"sse:user:1", "data": json.dumps({"provider": "chat"})}
         )
 
         self.assertEqual(tab.wait(timeout=0), {"chat": True})
@@ -193,7 +193,7 @@ class PublishTests(SimpleTestCase):
         redis.pipeline.assert_called_once_with(transaction=False)
         self.assertEqual(
             [
-                (call.args[0], orjson.loads(call.args[1]))
+                (call.args[0], json.loads(call.args[1]))
                 for call in pipeline.publish.call_args_list
             ],
             [
@@ -210,7 +210,7 @@ class PublishTests(SimpleTestCase):
         ((_channel, payload),) = (
             call.args for call in redis.pipeline.return_value.publish.call_args_list
         )
-        self.assertEqual(orjson.loads(payload), {"provider": "chat", "dirty": True})
+        self.assertEqual(json.loads(payload), {"provider": "chat", "dirty": True})
 
     def test_over_redis_the_streams_are_woken_by_the_listener_alone(self):
         """Woken here as well, a stream of this process would look twice."""

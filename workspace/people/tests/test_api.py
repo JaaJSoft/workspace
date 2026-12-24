@@ -43,6 +43,17 @@ class PersonApiTests(APITestCase):
         person = Person.objects.get(uuid=response.data["uuid"])
         self.assertEqual(person.owner, self.alice)
 
+    def test_text_no_answer_can_carry_is_refused(self):
+        """Half a surrogate pair, once stored, would have every list showing
+        the contact answer 500, for each member of the group."""
+        response = self.client.post(
+            "/api/v1/people",
+            r'{"display_name": "Bob", "extra_properties": {"X": [{"value": "\ud800"}]}}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Person.objects.exists())
+
     def test_create_group_person(self):
         response = self.client.post(
             "/api/v1/people",

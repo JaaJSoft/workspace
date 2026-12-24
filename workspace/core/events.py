@@ -41,16 +41,17 @@ to its type::
 """
 
 import inspect
+import json
 import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import orjson
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from workspace.common.compact_json import dump_compact
 from workspace.common.logging import scrub
 from workspace.common.task_priority import NORMAL_PRIORITY
 from workspace.common.uuids import uuid_v7_or_v4
@@ -316,7 +317,7 @@ def describe(event_cls, instance, *, actor=None, **context):
     # Through JSON: what a serializer returns keeps a reference to it, which
     # the cache would pickle along, and a value JSON cannot carry fails here
     # rather than in the stream.
-    return orjson.loads(orjson.dumps(serializer.data))
+    return json.loads(dump_compact(serializer.data))
 
 
 def emit(

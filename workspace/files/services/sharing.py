@@ -9,6 +9,7 @@ might want to skip notifications, a user request always sends them).
 
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
@@ -71,6 +72,12 @@ def _share_target(target_user, target_group, target_project):
     )
 
 
+def _target_of(share):
+    return _share_target(
+        share.shared_with, share.shared_with_group, share.shared_with_project
+    )
+
+
 def share_file(
     file_obj,
     *,
@@ -106,23 +113,32 @@ def share_file(
         )
         return share, True, False
 
-    if share.permission != permission:
-        old_permission = share.permission
-        share.permission = permission
-        share.save(update_fields=["permission"])
-        record_event(
-            file_obj,
-            acting_user,
-            FileEvent.Action.SHARE_PERMISSION_CHANGED,
-            {
-                **payload,
-                "old_permission": old_permission,
-                "new_permission": permission,
-            },
-        )
-        return share, False, True
+    changed = change_share_permission(
+        share, permission=permission, acting_user=acting_user
+    )
+    return share, False, changed
 
-    return share, False, False
+
+def change_share_permission(share, *, permission, acting_user):
+    """Change what *share* allows; returns whether that changed anything.
+
+    Raises ``FileShare.DoesNotExist`` when the share was removed since it was
+    read: whoever gave it up or lost it is never granted the file again.
+    """
+    old_permission = share.permission
+    if permission == old_permission:
+        return False
+    if not FileShare.objects.filter(pk=share.pk).update(permission=permission):
+        raise FileShare.DoesNotExist
+    share.permission = permission
+    _, payload = _target_of(share)
+    record_event(
+        share.file,
+        acting_user,
+        FileEvent.Action.SHARE_PERMISSION_CHANGED,
+        {**payload, "old_permission": old_permission, "new_permission": permission},
+    )
+    return True
 
 
 def unshare_file(
@@ -135,6 +151,27 @@ def unshare_file(
     if deleted:
         record_event(file_obj, acting_user, FileEvent.Action.UNSHARED, payload)
     return deleted
+
+
+def remove_share(share, *, acting_user):
+    """Remove *share* itself, not one made since for the same target. Returns
+    whether it was still there."""
+    deleted, _ = FileShare.objects.filter(pk=share.pk).delete()
+    if not deleted:
+        return False
+    _, payload = _target_of(share)
+    record_event(share.file, acting_user, FileEvent.Action.UNSHARED, payload)
+    return True
+
+
+def with_own_share(nodes, user):
+    """*nodes* annotated with ``has_own_share``: whether *user* is named by a
+    share of the node, theirs to give up (the `remove_own_share` action)."""
+    return nodes.annotate(
+        has_own_share=Exists(
+            FileShare.objects.filter(shared_with=user, file_id=OuterRef("pk"))
+        )
+    )
 
 
 def create_share_link(
@@ -285,8 +322,6 @@ def revoke_group_shares(*, user_ids, group_ids):
         return []
     FileShare.objects.filter(pk__in=[share.pk for share in shares]).delete()
     for share in shares:
-        _, payload = _share_target(
-            share.shared_with, share.shared_with_group, share.shared_with_project
-        )
+        _, payload = _target_of(share)
         record_event(share.file, None, FileEvent.Action.UNSHARED, payload)
     return shares

@@ -290,6 +290,17 @@ def listing_filters(*, q="", node_type=(), favorite=None, with_tag=(), ordering=
     return query
 
 
+class FileShareFilter(filters.FilterSet):
+    user = MultiValueFilter(
+        field_name="shared_with", child=forms.IntegerField(), allow_me=True
+    )
+    user_username = KeyFilter(field_name="shared_with__username")
+
+    class Meta:
+        model = FileShare
+        fields = []
+
+
 class SentShareFilter(filters.FilterSet):
     q = TextSearchFilter(
         fields=(

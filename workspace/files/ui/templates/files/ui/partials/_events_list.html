@@ -96,6 +96,8 @@ Loaded by:
                       <span class="font-medium">{{ actor }}</span> changed <span class="text-base-content/60">{{ target }}</span>'s permission
                     {% endblocktranslate %}
                     {% include "files/ui/partials/share_permission_badge.html" with permission=event.metadata.new_permission %}
+                  {% elif event.action == "unshared" and event.actor_id and event.actor_id == event.metadata.shared_with_id %}
+                    {% blocktranslate trimmed %}<span class="font-medium">{{ actor }}</span> removed this from their shares{% endblocktranslate %}
                   {% elif event.action == "unshared" %}
                     {% blocktranslate trimmed %}
                       <span class="font-medium">{{ actor }}</span> revoked <span class="text-base-content/60">{{ target }}</span>'s access

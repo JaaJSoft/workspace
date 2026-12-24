@@ -424,8 +424,8 @@ def cleanup_summary(scope):
     return {EXTRA_COPIES: extra, OPTIMIZABLE: optimizable}
 
 
-def trash_summary(scope):
-    return _totals(File.objects.filter(scope.trash_q(), node_type=File.NodeType.FILE))
+def _trash_count(scope):
+    return File.objects.filter(scope.trash_q(), node_type=File.NodeType.FILE).count()
 
 
 def _scope_quota(scope):
@@ -443,14 +443,15 @@ def _scope_quota(scope):
     return None
 
 
-def _scope_quota_used(scope):
-    """Bucket usage behind the quota bar - trash included, unlike total_size."""
-    from .quota import group_usage, personal_usage
+def _scope_bucket(scope):
+    """What the bucket of a root scope holds, trash included (unlike
+    total_size), and what its trash holds; None for a sub-folder."""
+    from .quota import group_breakdown, personal_breakdown
 
     if scope.folder is None:
-        return personal_usage(scope.user)
-    if scope.is_root and scope.group is not None:
-        return group_usage(scope.group)
+        return personal_breakdown(scope.user)
+    if scope.is_root:
+        return group_breakdown(scope.group)
     return None
 
 
@@ -479,6 +480,8 @@ def analyze_storage(user, folder=None, *, category=None, query=None):
         .count()
     )
     duplicates = duplicate_groups(scope, query=query)
+    bucket = _scope_bucket(scope)
+    used, trashed = bucket or (None, None)
     result = {
         "folder": (
             {
@@ -507,10 +510,10 @@ def analyze_storage(user, folder=None, *, category=None, query=None):
         "query": query,
         "duplicates": duplicates,
         "duplicates_truncated": len(duplicates) >= DUPLICATE_GROUPS_LIMIT,
-        "trash": trash_summary(scope) if scope.is_root else None,
+        "trash": ({"size": trashed, "count": _trash_count(scope)} if bucket else None),
         "can_clean": scope.can_clean,
         "cleanup": cleanup_summary(scope),
         "quota": _scope_quota(scope),
-        "quota_used": _scope_quota_used(scope),
+        "quota_used": used,
     }
     return result

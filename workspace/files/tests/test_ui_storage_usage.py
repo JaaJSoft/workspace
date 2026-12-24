@@ -1,15 +1,17 @@
 """The Storage entry of the Files sidebar: the personal bucket at a glance."""
 
 import re
+from unittest import skipUnless
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from workspace.files.models import UserStorageQuota
 from workspace.files.services import trash, tree
-from workspace.files.services.quota import trashed_usage
+from workspace.files.services.quota import personal_breakdown
 from workspace.files.services.storage_gauge import StorageGauge
 from workspace.files.tests.plans import instance_walks
 
@@ -109,8 +111,9 @@ class SidebarStorageUsageTests(TestCase):
         self.assertEqual(response.context["storage_gauge"].kept_percent, 95)
         self.assertEqual(response.context["storage_gauge"].trashed_percent, 5)
 
-    def test_measuring_the_trash_does_not_walk_the_instance(self):
-        self.assertEqual(instance_walks(lambda: trashed_usage(self.user)), [])
+    @skipUnless(connection.vendor == "sqlite", "SQLite query plans")
+    def test_measuring_the_bucket_does_not_walk_the_instance(self):
+        self.assertEqual(instance_walks(lambda: personal_breakdown(self.user)), [])
 
     def test_a_folder_navigation_does_not_measure_the_bucket(self):
         response = self.client.get(reverse("files_ui:index"), headers=ALPINE)

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from django.template.defaultfilters import filesizeformat
 from django.utils.translation import gettext
 
-from .quota import effective_quota, personal_usage, trashed_usage, usage_percent
+from .quota import effective_quota, personal_breakdown, usage_percent
 from .storage_alerts import THRESHOLDS, level_for
 
 
@@ -79,8 +79,5 @@ class StorageGauge:
 
 def personal_gauge(user):
     """The gauge of *user*'s personal files."""
-    return StorageGauge(
-        used=personal_usage(user),
-        trashed=trashed_usage(user),
-        quota=effective_quota(user),
-    )
+    used, trashed = personal_breakdown(user)
+    return StorageGauge(used=used, trashed=trashed, quota=effective_quota(user))

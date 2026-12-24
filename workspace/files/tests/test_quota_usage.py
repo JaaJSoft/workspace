@@ -142,6 +142,10 @@ class SurfacesAgreeTests(TestCase):
         analysis = analyze_storage(self.user, None)
         self.assertEqual(analysis["quota_used"], quota.personal_usage(self.user))
         self.assertEqual(analysis["quota"], quota.effective_quota(self.user))
+        self.assertEqual(
+            (analysis["quota_used"], analysis["trash"]["size"]),
+            quota.personal_breakdown(self.user),
+        )
 
 
 class UsageQueryCountTests(TestCase):
@@ -154,6 +158,13 @@ class UsageQueryCountTests(TestCase):
             quota.personal_usage(self.user)
         with self.assertNumQueries(1):
             quota.group_usage(self.group)
+
+    def test_a_total_and_its_trash_come_from_one_statement(self):
+        """Read apart, a write in between shows more trash than there are files."""
+        with self.assertNumQueries(1):
+            quota.personal_breakdown(self.user)
+        with self.assertNumQueries(1):
+            quota.group_breakdown(self.group)
 
     def test_remaining_costs_one_lookup_and_one_counter_read(self):
         quota.remaining_bytes(owner=self.user, group=None)  # seeds the counter
@@ -269,6 +280,12 @@ class BucketUsageIndexTests(TestCase):
     def test_group_usage_is_answered_from_its_index(self):
         plan = self._plan(lambda: quota.group_usage(self.group))
         self.assertIn("COVERING INDEX file_group_usage", plan)
+
+    def test_the_breakdowns_keep_the_totals_on_their_index(self):
+        personal = self._plan(lambda: quota.personal_breakdown(self.user))
+        group = self._plan(lambda: quota.group_breakdown(self.group))
+        self.assertIn("COVERING INDEX file_personal_usage", personal)
+        self.assertIn("COVERING INDEX file_group_usage", group)
 
     def test_no_index_relies_on_include(self):
         warnings = run_checks(app_configs=[apps.get_app_config("files")])

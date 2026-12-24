@@ -14,6 +14,7 @@ out: they are bytes still on their way.
 """
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db.models import BigIntegerField, OuterRef, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from django.template.defaultfilters import filesizeformat
@@ -70,22 +71,43 @@ def group_usage(group):
     return total or 0
 
 
-def trashed_usage(user):
-    """The part of ``personal_usage`` that emptying *user*'s trash frees."""
-    total = File.objects.filter(
-        owner_id=_pk(user),
-        group__isnull=True,
-        node_type=File.NodeType.FILE,
-        deleted_at__isnull=False,
-    ).aggregate(total=Sum("size"))["total"]
-    return total or 0
+def personal_breakdown(user):
+    """``personal_usage`` of *user* and the part of it the trash holds.
+
+    One statement, so both come from the same state of the bucket, and a
+    subquery each, so the total still reads its index alone.
+    """
+    return (
+        get_user_model()
+        .objects.filter(pk=_pk(user))
+        .values_list(
+            personal_usage_subquery("pk"),
+            personal_usage_subquery("pk", deleted_at__isnull=False),
+        )
+        .get()
+    )
 
 
-def personal_usage_subquery(user_field="user_id"):
+def group_breakdown(group):
+    """The same for *group*'s folder."""
+    from django.contrib.auth.models import Group
+
+    return (
+        Group.objects.filter(pk=_pk(group))
+        .values_list(
+            group_usage_subquery("pk"),
+            group_usage_subquery("pk", deleted_at__isnull=False),
+        )
+        .get()
+    )
+
+
+def personal_usage_subquery(user_field="user_id", **narrowed):
     """``personal_usage`` as an annotation over a queryset of quota rows.
 
     Same bucket definition as the aggregate above, expressed so a listing
     resolves every row in one query instead of one aggregate per row.
+    *narrowed* filters the files counted.
     """
     return Coalesce(
         Subquery(
@@ -93,6 +115,7 @@ def personal_usage_subquery(user_field="user_id"):
                 owner_id=OuterRef(user_field),
                 group__isnull=True,
                 node_type=File.NodeType.FILE,
+                **narrowed,
             )
             .values("owner_id")
             .annotate(total=Sum("size"))
@@ -102,13 +125,14 @@ def personal_usage_subquery(user_field="user_id"):
     )
 
 
-def group_usage_subquery(group_field="group_id"):
+def group_usage_subquery(group_field="group_id", **narrowed):
     """``group_usage`` as an annotation over a queryset of quota rows."""
     return Coalesce(
         Subquery(
             File.objects.filter(
                 group_id=OuterRef(group_field),
                 node_type=File.NodeType.FILE,
+                **narrowed,
             )
             .values("group_id")
             .annotate(total=Sum("size"))

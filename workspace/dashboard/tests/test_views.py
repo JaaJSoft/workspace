@@ -1444,11 +1444,11 @@ class IndexViewQueryBudgetTests(TestCase):
         )
         self.client.login(username="budgetuser", password="pass123")
 
-    def test_index_spends_three_queries_on_the_storage_gauge(self):
-        """The usage aggregate, the part of the trash and the quota row, none cached.
+    def test_index_spends_two_queries_on_the_storage_gauge(self):
+        """One usage aggregate and one quota-row lookup, neither cached.
 
-        They are per-render costs the gauge added to a landing page, so a
-        fourth one - a per-module or per-file resolution - must not creep in.
+        Both are per-render costs the gauge added to a landing page, so a
+        third one - a per-module or per-file resolution - must not creep in.
         """
         with CaptureQueriesContext(connection) as ctx:
             resp = self.client.get("/")
@@ -1458,9 +1458,9 @@ class IndexViewQueryBudgetTests(TestCase):
             q["sql"]
             for q in ctx.captured_queries
             if "files_userstoragequota" in q["sql"]
-            or ('SUM("files_file"."size")' in q["sql"])
+            or ("SUM(" in q["sql"] and '"files_file"' in q["sql"])
         ]
-        self.assertEqual(len(gauge_queries), 3, gauge_queries)
+        self.assertEqual(len(gauge_queries), 2, gauge_queries)
 
     def test_index_does_not_expand_upcoming_on_critical_path(self):
         with CaptureQueriesContext(connection) as ctx:
@@ -1501,8 +1501,8 @@ class IndexViewTotalQueryBudgetTests(TestCase):
         cache.clear()
 
     def test_index_render_stays_within_its_query_budget(self):
-        # 3 of these belong to the storage gauge (usage, trash, quota row).
-        with self.assertNumQueries(25):
+        # 2 of these belong to the storage gauge (usage aggregate + quota row).
+        with self.assertNumQueries(24):
             self.assertEqual(self.client.get("/").status_code, 200)
 
 

@@ -52,7 +52,10 @@ class DashboardPageScriptsTests(PlaywrightTestCase):
         expect(self.page.locator("h1")).to_have_text("Bonsoir, Zoé O'Neil.")
 
     @patch("workspace.files.services.storage_gauge.effective_quota", return_value=1000)
-    @patch("workspace.files.services.storage_gauge.personal_usage", return_value=420)
+    @patch(
+        "workspace.files.services.storage_gauge.personal_breakdown",
+        return_value=(420, 0),
+    )
     @patch("workspace.core.services.activity.get_usage_stats")
     def test_the_usage_popover_counts_up_and_fills_the_bar(self, stats, *_):
         stats.return_value = {

@@ -21,9 +21,8 @@ class CoreConfig(AppConfig):
 
         from workspace.core.services.sqlite_maintenance import switch_after_migrate
 
-        # Every app with models sends post_migrate, core (which has none)
-        # never does: the receiver listens to all of them and returns at once
-        # on a database already switched.
+        # Every app with models sends post_migrate: the receiver listens to
+        # all of them and returns at once on a database already switched.
         post_migrate.connect(switch_after_migrate, dispatch_uid="sqlite_incremental")
 
         from django.contrib import admin

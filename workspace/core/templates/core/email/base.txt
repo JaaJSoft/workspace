@@ -1,0 +1,4 @@
+{% block content %}{% endblock %}
+
+--
+{{ site_name }}{% if base_url %} - {{ base_url }}{% endif %}

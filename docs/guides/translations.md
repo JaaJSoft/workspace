@@ -228,6 +228,7 @@ calls `gettext`.
 - AI system prompts and tool descriptions: they are instructions to a model,
   not interface text.
 - Log messages, management command output and API documentation.
-- The admin (`django-unfold`): it has no strings of ours. Django and unfold
+- The admin (`django-unfold`): model names, cards and sidebar. Django and unfold
   ship their own catalogs, so the admin follows the user's language wherever
-  those catalogs cover it.
+  those catalogs cover it. The exception is the outgoing email panel, which is
+  translated.

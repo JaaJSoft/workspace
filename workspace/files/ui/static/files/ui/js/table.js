@@ -856,6 +856,10 @@ window.fileTableControls = function fileTableControls() {
         if (arrived.length) renderAgain();
         return;
       }
+      // An item takes the focus away with it: closing the viewer gives it to
+      // the name of the file it showed, just before a save renders it again.
+      const focused = document.activeElement?.closest('[data-uuid]');
+      const focusedUuid = focused && items.contains(focused) ? focused.dataset.uuid : null;
       // Each item asked for leaves its place: it comes back in its new one,
       // or the listing no longer holds it.
       for (const uuid of asked) this._itemsByUuid.get(uuid)?.remove();
@@ -876,6 +880,7 @@ window.fileTableControls = function fileTableControls() {
         placed.set(item.dataset.uuid, item);
       }
       this._rowsChanged();
+      placed.get(focusedUuid)?.querySelector('[data-viewer-focus]')?.focus({ preventScroll: true });
       // The empty state, or the next page, is the body's to render.
       if (this._itemsByUuid.size === 0) this.reloadListing();
     },

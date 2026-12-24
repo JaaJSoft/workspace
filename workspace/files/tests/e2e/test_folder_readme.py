@@ -181,6 +181,22 @@ class FolderReadmeTests(PlaywrightTestCase):
         # The button did not fold the box it sits on.
         expect(self.page.locator(f"{README} details")).to_have_attribute("open", "")
 
+    def test_the_focus_stays_on_the_file_when_its_row_is_rendered_again(self):
+        readme = self._write("README.md", "# Conventions")
+        self._open()
+        row = self.page.locator(f'#listing-items [data-uuid="{readme.uuid}"]')
+        row.evaluate("(row) => { row.dataset.before = ''; }")
+        self.page.locator(f"{README} [data-readme-open]").click()
+        viewer = self.page.locator("[data-file-viewer-inline]")
+        viewer.locator(".ProseMirror h1").click()
+        self.page.keyboard.type("House ")
+        with self.page.expect_response(lambda r: r.request.method == "PUT"):
+            self.page.keyboard.press("Control+s")
+        self.page.keyboard.press("Escape")
+
+        expect(self.page.locator("#listing-items [data-before]")).to_have_count(0)
+        expect(row.locator("[data-viewer-focus]")).to_be_focused()
+
     def test_a_visitor_of_the_public_link_opens_the_file_and_comes_back(self):
         self._write("README.md", "# Conventions")
         link = FileShareLink.objects.create(file=self.folder, created_by=self.owner)

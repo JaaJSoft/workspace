@@ -55,10 +55,7 @@ class HandedOutFixture:
         )
 
     def give(self, file_obj, by, permission="ro", **target):
-        share, _created, _changed = share_file(
-            file_obj, permission=permission, acting_user=by, **target
-        )
-        return share
+        return share_file(file_obj, permission=permission, acting_user=by, **target)[0]
 
     def link(self, file_obj, by, **options):
         return create_share_link(file_obj, acting_user=by, **options)

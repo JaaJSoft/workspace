@@ -22,12 +22,12 @@ class SharedByMeTests(PlaywrightTestCase):
         self.file = tree.create_file(
             self.owner, "report.txt", content=ContentFile(b"hello", name="report.txt")
         )
-        self.share, _created, _changed = share_file(
+        self.share = share_file(
             self.file,
             target_user=self.bob,
             permission=FileShare.Permission.READ_ONLY,
             acting_user=self.owner,
-        )
+        )[0]
         self.link = create_share_link(self.file, acting_user=self.owner)
         self.expired = create_share_link(
             self.file,

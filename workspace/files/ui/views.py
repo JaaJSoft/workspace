@@ -419,12 +419,16 @@ def _listing_readme(listing):
     return find_readme(listing.base())
 
 
-def _readme_box(request, readme, content_url=None):
+def _readme_box(request, readme, content_url=None, page_url=""):
     """What folder_readme.html shows of *readme*: the file as its own viewer
     renders it, read-only. Nothing of an empty one, and the box without its
-    text past ``README_MAX_BYTES``."""
+    text past ``README_MAX_BYTES``.
+
+    *page_url* is where a public link shows the file on its own; without one
+    the file opens in the viewer of the file browser."""
     box = {
         "readme": None,
+        "readme_url": page_url,
         "readme_html": "",
         "readme_version": readme_version(readme),
     }
@@ -1902,14 +1906,19 @@ def shared_file_view(request, token):
         # What a search or a later page shows is rows to go through.
         if not context["search_query"] and context["page"] == 1:
             readme = find_readme(_shared_children(link, target))
-            context.update(
-                _readme_box(
-                    request,
-                    readme,
-                    content_url=readme
-                    and _shared_action_url(token, "/content", file=readme.uuid),
+            if readme is not None:
+                context.update(
+                    _readme_box(
+                        request,
+                        readme,
+                        content_url=_shared_action_url(
+                            token, "/content", file=readme.uuid
+                        ),
+                        page_url=_shared_page_url(
+                            request.path, browse, node=readme.uuid
+                        ),
+                    )
                 )
-            )
 
     # A listing is entirely server-rendered here, so this is the only place
     # that would ever count it. A viewer target must not record here too:

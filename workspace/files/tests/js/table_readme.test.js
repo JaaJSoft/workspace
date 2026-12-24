@@ -50,3 +50,33 @@ test('a page without the box asks for nothing', () => {
   table._readSummary(footer('r1:aa'));
   assert.deepEqual(calls, []);
 });
+
+// The stream does not tell the page that saved a file: its listing, the
+// README included, follows once the viewer uncovers it.
+function makeSaving(covered) {
+  const document = { covered, querySelector() { return this.covered ? {} : null; } };
+  const ctx = loadScript('workspace/files/ui/static/files/ui/js/table.js', { _filePrefsCache: {}, document });
+  const table = ctx.fileTableWithView();
+  const refreshed = [];
+  table._savedFiles = new Set();
+  table.refreshItems = (uuids) => { if (uuids.length) refreshed.push(Array.from(uuids)); };
+  return { table, document, refreshed };
+}
+
+test('files saved in the viewer are rendered again once, when it closes', () => {
+  const { table, document, refreshed } = makeSaving(true);
+  table.onContentSaved('r1');
+  table.onContentSaved('r1');
+  table.onContentSaved('n2');
+  assert.deepEqual(refreshed, []);
+  document.covered = false;
+  table.refreshSaved();
+  table.refreshSaved();
+  assert.deepEqual(refreshed, [['r1', 'n2']]);
+});
+
+test('a save that lands after the viewer closed is not left out', () => {
+  const { table, refreshed } = makeSaving(false);
+  table.onContentSaved('r1');
+  assert.deepEqual(refreshed, [['r1']]);
+});

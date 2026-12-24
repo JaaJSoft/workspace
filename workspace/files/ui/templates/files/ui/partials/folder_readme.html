@@ -7,13 +7,20 @@
 
   Context: readme (its File row, None without one to show), readme_html (what
   the Markdown viewer renders of it, empty past the size shown here) and
-  readme_version. See views._readme_box.
+  readme_version. The button opens the file as a click on its row does: at
+  readme_url on a public link, else in the viewer, to be edited: the browser
+  only lists the folders of the user and of their groups. See
+  views._readme_box.
 {% endcomment %}
-<div id="folder-readme" data-version="{{ readme_version }}">
+<div
+  id="folder-readme"
+  class="relative"
+  data-version="{{ readme_version }}"
+>
   {% if readme %}
     <details open class="group/readme border-b border-base-300 bg-base-100">
       <summary
-        class="flex items-center gap-2 px-4 py-2 cursor-pointer select-none list-none text-sm font-medium hover:bg-base-200 [&::-webkit-details-marker]:hidden"
+        class="flex items-center gap-2 pl-4 pr-32 py-2 cursor-pointer select-none list-none text-sm font-medium hover:bg-base-200 [&::-webkit-details-marker]:hidden"
       >
         <i
           data-lucide="chevron-right"
@@ -38,5 +45,27 @@
         {% endif %}
       </div>
     </details>
+    {# Next to the summary rather than in it: a button there is read as part of its label. #}
+    {% if readme_url %}
+      <a
+        href="{{ readme_url }}"
+        x-target.push="shared-content"
+        class="btn btn-ghost btn-xs gap-1 absolute top-1.5 right-3"
+        data-readme-open
+      >
+        <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+        {% translate "Open" %}
+      </a>
+    {% else %}
+      <button
+        type="button"
+        class="btn btn-ghost btn-xs gap-1 absolute top-1.5 right-3"
+        data-readme-open
+        @click="$dispatch('open-file-viewer', { uuid: '{{ readme.uuid|escapejs }}', name: '{{ readme.name|escapejs }}', type: '{{ readme.type|escapejs }}' })"
+      >
+        <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+        {% translate "Edit" %}
+      </button>
+    {% endif %}
   {% endif %}
 </div>

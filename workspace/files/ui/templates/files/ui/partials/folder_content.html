@@ -27,6 +27,8 @@
   data-nodes-refresh-limit="{{ nodes_refresh_limit }}"
   @refresh-listing-items.window="refreshHeldItems($event.detail.uuids)"
   @refresh-listing.window="onListingChanged($event.detail)"
+  @file-content-saved.window="onContentSaved($event.detail.uuid)"
+  @viewer-closed.window="refreshSaved()"
   @ajax:merged="onListingMerged($event.target)"
 >
   {{ listing_state|json_script:"listing-state-data" }}

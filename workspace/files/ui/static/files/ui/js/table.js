@@ -244,6 +244,7 @@ window.fileTableControls = function fileTableControls() {
       this._itemsByUuid = new Map();
       this._paintedSelection = new Set();
       this._placing = new Set();
+      this._savedFiles = new Set();
       this._bindBody();
       this.ready = true;
       this._reindex();
@@ -796,6 +797,20 @@ window.fileTableControls = function fileTableControls() {
       this.refreshItems(uuids.filter((uuid) => this._itemsByUuid.has(uuid)));
     },
 
+    // An editor of this page saved a file. Nothing of the listing shows under
+    // the viewer, and an autosave lands every few seconds: what was saved is
+    // rendered again once the viewer closes.
+    onContentSaved(uuid) {
+      this._savedFiles.add(uuid);
+      if (!document.querySelector('[data-viewer-covered]')) this.refreshSaved();
+    },
+
+    refreshSaved() {
+      const uuids = Array.from(this._savedFiles);
+      this._savedFiles.clear();
+      this.refreshItems(uuids);
+    },
+
     async refreshItems(uuids) {
       if (!uuids || uuids.length === 0) return;
       // Asked again with every batch until one lands: a request on its way
@@ -841,6 +856,10 @@ window.fileTableControls = function fileTableControls() {
         if (arrived.length) renderAgain();
         return;
       }
+      // An item takes the focus away with it: closing the viewer gives it to
+      // the name of the file it showed, just before a save renders it again.
+      const focused = document.activeElement?.closest('[data-uuid]');
+      const focusedUuid = focused && items.contains(focused) ? focused.dataset.uuid : null;
       // Each item asked for leaves its place: it comes back in its new one,
       // or the listing no longer holds it.
       for (const uuid of asked) this._itemsByUuid.get(uuid)?.remove();
@@ -861,6 +880,7 @@ window.fileTableControls = function fileTableControls() {
         placed.set(item.dataset.uuid, item);
       }
       this._rowsChanged();
+      placed.get(focusedUuid)?.querySelector('[data-viewer-focus]')?.focus({ preventScroll: true });
       // The empty state, or the next page, is the body's to render.
       if (this._itemsByUuid.size === 0) this.reloadListing();
     },

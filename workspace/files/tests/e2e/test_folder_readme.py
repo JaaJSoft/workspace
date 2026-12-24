@@ -153,3 +153,58 @@ class FolderReadmeTests(PlaywrightTestCase):
         ).to_be_in_viewport()
         self.page.locator(f"{README} summary").click()
         expect(self.page.locator(f"{README} h1")).to_be_hidden()
+
+    def test_its_button_opens_the_editor_and_the_box_follows_what_was_saved(self):
+        self._write("README.md", "# Conventions")
+        self._open()
+        button = self.page.locator(f"{README} [data-readme-open]")
+        expect(button).to_have_text("Edit")
+        button.click()
+
+        viewer = self.page.locator("[data-file-viewer-inline]")
+        expect(viewer.locator("h3")).to_have_text("README.md")
+        typed = viewer.locator(".ProseMirror h1")
+        expect(viewer.locator(".ProseMirror")).to_have_attribute(
+            "contenteditable", "true"
+        )
+        typed.click()
+        self.page.keyboard.press("End")
+        self.page.keyboard.type(" of the house")
+        with self.page.expect_response(lambda r: r.request.method == "PUT"):
+            self.page.keyboard.press("Control+s")
+        self.page.keyboard.press("Escape")
+
+        expect(viewer).to_be_hidden()
+        expect(self.page.locator(f"{EDITOR} h1")).to_have_text(
+            "Conventions of the house"
+        )
+        # The button did not fold the box it sits on.
+        expect(self.page.locator(f"{README} details")).to_have_attribute("open", "")
+
+    def test_the_focus_stays_on_the_file_when_its_row_is_rendered_again(self):
+        readme = self._write("README.md", "# Conventions")
+        self._open()
+        row = self.page.locator(f'#listing-items [data-uuid="{readme.uuid}"]')
+        row.evaluate("(row) => { row.dataset.before = ''; }")
+        self.page.locator(f"{README} [data-readme-open]").click()
+        viewer = self.page.locator("[data-file-viewer-inline]")
+        viewer.locator(".ProseMirror h1").click()
+        self.page.keyboard.type("House ")
+        with self.page.expect_response(lambda r: r.request.method == "PUT"):
+            self.page.keyboard.press("Control+s")
+        self.page.keyboard.press("Escape")
+
+        expect(self.page.locator("#listing-items [data-before]")).to_have_count(0)
+        expect(row.locator("[data-viewer-focus]")).to_be_focused()
+
+    def test_a_visitor_of_the_public_link_opens_the_file_and_comes_back(self):
+        self._write("README.md", "# Conventions")
+        link = FileShareLink.objects.create(file=self.folder, created_by=self.owner)
+        self.page.goto(f"{self.live_server_url}/files/shared/{link.token}")
+        button = self.page.locator(f"{README} [data-readme-open]")
+        expect(button).to_have_text("Open")
+        button.click()
+        expect(self.page.locator("#shared-content h1").first).to_have_text("README.md")
+        expect(self.page.locator(README)).to_have_count(0)
+        self.page.go_back()
+        expect(self.page.locator(f"{EDITOR} h1")).to_have_text("Conventions")

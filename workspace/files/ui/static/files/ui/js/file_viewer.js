@@ -28,7 +28,7 @@
 // panel for the file on screen (a button, Ctrl+I): it raises
 // `open-properties`, which the page hosting propertiesPanelMixin() answers,
 // and `viewer-file-shown` on each file, so an open panel follows the
-// gallery (followViewer()).
+// gallery (followViewer()). `viewer-closed` says the page is back on screen.
 // How many files the filmstrip shows on each side of the one on screen.
 const FILMSTRIP_REACH = 12;
 // The icon of a file without a thumbnail whose row names no icon (a photo
@@ -378,6 +378,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       this.canShowProperties = false;
       this.canFavorite = false;
       this.isFavorite = false;
+      window.dispatchEvent(new CustomEvent('viewer-closed'));
     },
 
     _readNewTab(panel) {

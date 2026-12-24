@@ -588,6 +588,9 @@ class MarkdownViewer(BaseViewer):
 
         context = self.get_context(request)
         context["content"] = content
+        # Set by a page that shows the file among other things: the text
+        # alone, as tall as it is.
+        context["embedded"] = getattr(self, "_embedded", False)
 
         return render_to_string(
             "files/ui/viewers/markdown_viewer.html", context, request=request

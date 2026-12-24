@@ -15,6 +15,7 @@
   data-total="{{ listing_total }}"
   data-filtered="{{ filtered_count }}"
   data-has-tags="{{ listing_tags|yesno:'1,0' }}"
+  data-readme-version="{{ readme_version }}"
 >
   {{ listing_query|json_script:"listing-query-data" }}
   <div class="flex items-center justify-between gap-4 flex-wrap">

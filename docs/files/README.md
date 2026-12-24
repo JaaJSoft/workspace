@@ -16,6 +16,9 @@ view.
 - **List and mosaic views**, the mosaic with an adjustable tile size, and a
   compact list in the Preferences. The toolbar filters the open folder by
   name, type, tag or favorites, and sorts it.
+- **Folder README**: a folder that holds a `README.md` shows it above its
+  listing, in a box that folds, rendered as the Markdown viewer does. One
+  past 64 KB is only named there, to open on its own.
 - **Drag and drop**: drop files anywhere on the page to upload them, or drag
   items onto a folder, a breadcrumb or a sidebar entry to move them. *Upload
   Folder* in the *New* menu keeps the folder structure.
@@ -123,8 +126,9 @@ dimensions.
   number of uploads. The owner is notified once per batch of uploads. A
   visitor of a readable folder link browses it page by page, sorts it by
   name, date or size, searches it by name and downloads it whole as a ZIP; a
-  folder of mostly photos and videos opens as a grid. The page says when the
-  link expires. Each link can be shown as a QR code, to scan from a phone, put on a screen or
+  folder of mostly photos and videos opens as a grid. The folder's `README.md`
+  shows above the listing, never on an *Upload only* link. The page says when
+  the link expires. Each link can be shown as a QR code, to scan from a phone, put on a screen or
   download as a PNG and print. The code holds the link's address and never
   its password.
 - **Group folders** are shared spaces, one per group, created by any member

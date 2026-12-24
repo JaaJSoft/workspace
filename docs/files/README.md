@@ -110,7 +110,9 @@ dimensions.
 - **With people and groups**: a file can be shared read-only or read & write.
   A group share follows the group's membership: someone who joins sees the
   file, someone who leaves loses it. Shared files appear under *Shared with
-  me*. A group an administrator marked **hidden** in the Django admin (the
+  me*. Someone a file is shared with by name can drop it from there (*Remove
+  from my shares*): the owner keeps the file and its other shares, and sees it
+  in the file's activity. A group an administrator marked **hidden** in the Django admin (the
   group's own page) is offered and accepted only for its members, here as in
   albums, projects and group conversations; for everyone else it answers as
   if it did not exist.

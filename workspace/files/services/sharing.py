@@ -8,11 +8,13 @@ might want to skip notifications, a user request always sends them).
 """
 
 from django.contrib.auth.hashers import make_password
+from django.db.models import Exists, OuterRef
 from django.urls import reverse
 from django.utils.translation import gettext, gettext_lazy
 from rest_framework.exceptions import APIException
 
 from ..models import File, FileEvent, FileShare, FileShareLink
+from ..queries import get_permission
 from .events import record_event
 
 # Ceilings of the columns the caps land in. Above them PostgreSQL raises a
@@ -132,6 +134,34 @@ def unshare_file(
     if deleted:
         record_event(file_obj, acting_user, FileEvent.Action.UNSHARED, payload)
     return deleted
+
+
+def with_own_share(nodes, user):
+    """*nodes* annotated with ``has_own_share``: whether *user* is named by a
+    share of the node, theirs to give up (``leave_share``)."""
+    return nodes.annotate(
+        has_own_share=Exists(
+            FileShare.objects.filter(shared_with=user, file_id=OuterRef("pk"))
+        )
+    )
+
+
+def leave_share(file_obj, *, user):
+    """Give up *user*'s own share of *file_obj*; returns whether they had one
+    to give up.
+
+    That one share goes and nothing else: whoever also reaches the file
+    through a group or a project still does.
+    """
+    # The registry's action modules import the services package.
+    from workspace.files.actions import ActionRegistry
+
+    node = with_own_share(File.objects.filter(pk=file_obj.pk), user).first()
+    if node is None or not ActionRegistry.is_action_available(
+        "leave_share", user, node, permission=get_permission(user, node)
+    ):
+        return False
+    return bool(unshare_file(node, target_user=user, acting_user=user))
 
 
 def create_share_link(

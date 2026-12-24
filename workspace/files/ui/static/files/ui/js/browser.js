@@ -131,6 +131,9 @@ window.fileBrowser = function fileBrowser() {
           case 'delete':
             this.confirmDelete(uuid, name, nodeType, !!e.detail.isGroupFolder);
             break;
+          case 'leave_share':
+            this.confirmLeaveShare(uuid, name);
+            break;
           case 'restore':
             this.confirmRestore(uuid, name, nodeType);
             break;
@@ -324,6 +327,33 @@ window.fileBrowser = function fileBrowser() {
       await this.deleteItem(uuid);
       if (isGroupFolder) {
         window.dispatchEvent(new CustomEvent('group-folders-changed'));
+      }
+    },
+
+    // Give up the share that names the user. Always asked: only the owner can
+    // give the file back.
+    async confirmLeaveShare(uuid, name) {
+      const confirmed = await AppDialog.confirm({
+        title: gettext('Remove from my shares?'),
+        message: interpolate(
+          gettext('You give up the access you were given to "%(name)s". The owner keeps the file and can share it with you again.'),
+          { name },
+          true,
+        ),
+        okLabel: gettext('Remove'),
+        okClass: 'btn-error',
+        icon: 'user-minus',
+        iconClass: 'bg-error/10 text-error',
+      });
+      if (!confirmed) return;
+      this._startLoading(uuid);
+      try {
+        await window.fileActions.leaveShare(uuid);
+        this.refreshFolderBrowser([uuid]);
+      } catch (error) {
+        window.AppAlert.error(error.message);
+      } finally {
+        this._stopLoading(uuid);
       }
     },
 

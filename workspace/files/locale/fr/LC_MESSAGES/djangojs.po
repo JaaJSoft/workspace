@@ -30,6 +30,23 @@ msgid "Move \"%(name)s\" to trash?"
 msgstr "Déplacer « %(name)s » dans la corbeille ?"
 
 #: ui/static/files/ui/js/browser.js
+msgid "Remove from my shares?"
+msgstr "Retirer de mes partages ?"
+
+#: ui/static/files/ui/js/browser.js
+#, python-format
+msgid ""
+"You give up the access you were given to \"%(name)s\". The owner keeps the "
+"file and can share it with you again."
+msgstr ""
+"Vous renoncez à l’accès qui vous a été donné à « %(name)s ». Son "
+"propriétaire garde le fichier et peut le partager à nouveau avec vous."
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Failed to remove the file from your shares"
+msgstr "Impossible de retirer le fichier de vos partages"
+
+#: ui/static/files/ui/js/browser.js
 msgid "File name is required"
 msgstr "Le nom du fichier est obligatoire"
 

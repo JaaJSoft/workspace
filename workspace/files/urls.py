@@ -165,6 +165,7 @@ urlpatterns = [
     ),
     path(f"{NODE}/favorite", marks.FavoriteView.as_view(), name="file-favorite"),
     path(f"{NODE}/pin", marks.PinView.as_view(), name="file-pin"),
+    path(f"{NODE}/leave", shares.FileLeaveView.as_view(), name="file-leave"),
     path(f"{NODE}/lock", locks.FileLockView.as_view(), name="file-lock"),
     path(
         f"{NODE}/image-edit",

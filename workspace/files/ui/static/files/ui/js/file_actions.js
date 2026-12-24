@@ -269,6 +269,17 @@ window.fileActions = {
         return resp.json();
     },
 
+    // Gives up the share of the file that names the user.
+    leaveShare: async function(uuid) {
+        const resp = await window.fileActions._send('/api/v1/files/' + uuid + '/leave', {
+            method: 'POST',
+            headers: { 'X-CSRFToken': getCSRFToken() },
+        });
+        if (!resp || !resp.ok) {
+            throw new Error(await window.apiErrorFrom(resp, gettext('Failed to remove the file from your shares')));
+        }
+    },
+
     // Replaces the bytes of a file with `content` (a string or a Blob) and
     // resolves to the response: the file on success, 412 when it changed
     // since `baseHash` was read, 423 while someone else holds its lock.

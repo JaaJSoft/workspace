@@ -76,6 +76,8 @@ class FolderReadmeTests(PlaywrightTestCase):
         link = FileShareLink.objects.create(file=self.folder, created_by=self.owner)
         self.page.goto(f"{self.live_server_url}/files/shared/{link.token}")
         expect(self.page.locator(f"{README} h1")).to_be_visible()
-        expect(self.page.locator("#shared-listing li").first).to_be_in_viewport()
+        expect(
+            self.page.locator("#shared-listing ul.divide-y > li").first
+        ).to_be_in_viewport()
         self.page.locator(f"{README} summary").click()
         expect(self.page.locator(f"{README} h1")).to_be_hidden()

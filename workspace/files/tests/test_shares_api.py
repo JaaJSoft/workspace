@@ -5,6 +5,7 @@ What each kind of target answers is pinned with the target itself
 """
 
 import uuid
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -20,7 +21,7 @@ from workspace.files.queries import (
     shared_files_qs,
 )
 from workspace.files.services import trash, tree
-from workspace.files.services.sharing import remove_own_share
+from workspace.files.views.context import reachable_node
 from workspace.notifications.models import Notification
 from workspace.projects.models import Project, ProjectMember
 
@@ -208,10 +209,6 @@ class RemoveOwnShareTests(ShareResourceFixture):
         ).json()
         return "remove_own_share" in answer["files"][str(self.file.uuid)]
 
-    def assertRefused(self, user):
-        self.assertFalse(self.offered(user))
-        self.assertFalse(remove_own_share(self.file, user=user))
-
     def test_a_recipient_drops_the_file_whatever_the_share_allows(self):
         for user, share in (
             (self.sharee, self.share),
@@ -249,7 +246,7 @@ class RemoveOwnShareTests(ShareResourceFixture):
         self.assertEqual(html.count("'s access"), 1)
 
     def test_the_owner_has_no_share_of_their_own(self):
-        self.assertRefused(self.owner)
+        self.assertFalse(self.offered(self.owner))
         self.assertEqual(self.permissions(), {"sharee": "rw", "other": "ro"})
 
     def test_a_group_or_project_share_follows_membership(self):
@@ -266,7 +263,7 @@ class RemoveOwnShareTests(ShareResourceFixture):
                 )
                 self.assertTrue(can_access(self.stranger, self.file))
 
-                self.assertRefused(self.stranger)
+                self.assertFalse(self.offered(self.stranger))
                 self.assertEqual(self.listed(self.stranger), [])
                 self.assertEqual(self.remove(self.stranger, share).status_code, 404)
 
@@ -283,7 +280,7 @@ class RemoveOwnShareTests(ShareResourceFixture):
         self.assertEqual(self.remove(self.sharee, self.share).status_code, 204)
 
         self.assertEqual(get_permission(self.sharee, self.file), FilePermission.VIEW)
-        self.assertRefused(self.sharee)
+        self.assertFalse(self.offered(self.sharee))
 
     def test_a_share_removed_already_answers_like_an_unknown_one(self):
         self.remove(self.sharee, self.share)
@@ -318,9 +315,57 @@ class RemoveOwnShareTests(ShareResourceFixture):
 
         self.assertFalse(self.offered(self.sharee))
         self.assertEqual(self.remove(self.sharee, self.share).status_code, 404)
-        self.assertFalse(remove_own_share(self.file, user=self.sharee))
         # The share is there again once the owner restores the file.
         self.assertEqual(self.permissions(), {"sharee": "rw", "other": "ro"})
+
+
+class ShareChangedMeanwhileTests(ShareResourceFixture):
+    """A request acts on the share it names, never on what replaced it."""
+
+    def while_served(self, change):
+        """Run *change* once the view has read the share, before it acts."""
+
+        def reached(*args):
+            answer = reachable_node(*args)
+            change()
+            return answer
+
+        return patch("workspace.files.views.shares.reachable_node", reached)
+
+    def reissue(self):
+        self.share.delete()
+        self.reissued = self._share(self.sharee, FileShare.Permission.READ_ONLY)
+
+    def test_a_removal_spares_the_share_made_since(self):
+        for user in (self.sharee, self.owner):
+            with self.subTest(user=user.username):
+                self.client.force_authenticate(user)
+                with self.while_served(self.reissue):
+                    response = self.client.delete(self.share_url(self.share))
+
+                self.assertEqual(response.status_code, 404, response.content)
+                self.assertTrue(FileShare.objects.filter(pk=self.reissued.pk).exists())
+                self.share = self.reissued
+        self.assertFalse(FileEvent.objects.filter(action="unshared").exists())
+        self.assertFalse(Notification.objects.exists())
+
+    def test_a_share_removed_twice_at_once_is_gone_for_the_second(self):
+        self.client.force_authenticate(self.sharee)
+        with self.while_served(self.share.delete):
+            response = self.client.delete(self.share_url(self.share))
+
+        self.assertEqual(response.status_code, 404, response.content)
+
+    def test_a_permission_change_never_grants_a_removed_share_again(self):
+        self.client.force_authenticate(self.owner)
+        with self.while_served(self.share.delete):
+            response = self.client.patch(
+                self.share_url(self.share), {"permission": "ro"}, "json"
+            )
+
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(self.permissions(), {"other": "ro"})
+        self.assertFalse(Notification.objects.exists())
 
 
 class ShareOutOfReachTests(ShareResourceFixture):

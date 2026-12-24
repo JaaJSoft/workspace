@@ -9,9 +9,9 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 const { API_ERROR_SCRIPTS, reply } = require('./api');
 
 // The one share a recipient is listed: theirs.
-const OWN = reply(200, [{ uuid: 'share-1' }]);
+const OWN = reply(200, [{ uuid: 'share-1', user: { id: 7 } }]);
 
-function makeBrowser(answer, { confirmed = true } = {}) {
+function makeBrowser(answer, { confirmed = true, listed = OWN } = {}) {
   const requests = [];
   const alerts = [];
   const listeners = {};
@@ -22,7 +22,11 @@ function makeBrowser(answer, { confirmed = true } = {}) {
   ], {
     tagsMixin: () => ({}),
     propertiesPanelMixin: () => ({}),
-    document: { getElementById: () => null, querySelector: () => null },
+    document: {
+      body: { dataset: { userId: '7' } },
+      getElementById: () => null,
+      querySelector: () => null,
+    },
     addEventListener: (type, handler) => { listeners[type] = handler; },
     CSS: { escape: String },
     getCSRFToken: () => 'token',
@@ -31,12 +35,13 @@ function makeBrowser(answer, { confirmed = true } = {}) {
     fetch: async (url, options) => {
       const method = options.method || 'GET';
       requests.push(`${method} ${url}`);
-      return method === 'GET' ? OWN : answer;
+      return method === 'GET' ? listed : answer;
     },
   });
   const browser = ctx.fileBrowser();
   const refreshed = [];
   browser.refreshFolderBrowser = (uuids) => refreshed.push(...uuids);
+  browser.closePropertiesPanel = () => { browser.propertiesUuid = null; };
   return { browser, requests, alerts, refreshed, listeners };
 }
 
@@ -48,6 +53,32 @@ test('a confirmed removal deletes the share that names the user and places the r
   assert.deepEqual(requests, ['GET /api/v1/files/a/shares?user=me', 'DELETE /api/v1/files/shares/share-1']);
   assert.deepEqual(refreshed, ['a']);
   assert.deepEqual(alerts, []);
+});
+
+test('only the share that names the user is deleted, whatever the server lists', async () => {
+  const { browser, requests } = makeBrowser(reply(204), {
+    listed: reply(200, [
+      { uuid: 'share-group', user: null },
+      { uuid: 'share-other', user: { id: 8 } },
+      { uuid: 'share-1', user: { id: 7 } },
+    ]),
+  });
+
+  await browser.confirmRemoveOwnShare('a', 'report.pdf');
+
+  assert.deepEqual(requests.slice(1), ['DELETE /api/v1/files/shares/share-1']);
+});
+
+test('a properties panel on the removed file closes, one on another file stays', async () => {
+  const { browser } = makeBrowser(reply(204));
+
+  browser.propertiesUuid = 'b';
+  await browser.confirmRemoveOwnShare('a', 'report.pdf');
+  assert.equal(browser.propertiesUuid, 'b');
+
+  browser.propertiesUuid = 'a';
+  await browser.confirmRemoveOwnShare('a', 'report.pdf');
+  assert.equal(browser.propertiesUuid, null);
 });
 
 test('a removal not confirmed asks nothing of the server', async () => {

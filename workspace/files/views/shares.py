@@ -28,11 +28,11 @@ from ..serializers import (
 )
 from ..services.share_notifications import notify_share_targets
 from ..services.sharing import (
+    change_share_permission,
     create_share_link,
-    remove_own_share,
+    remove_share,
     revoke_share_link,
     share_file,
-    unshare_file,
 )
 from .context import NodeMixin, reachable_node
 
@@ -40,6 +40,14 @@ from .context import NodeMixin, reachable_node
 def _may_share(user, node, permission):
     return ActionRegistry.is_action_available(
         "share", user, node, permission=permission
+    )
+
+
+def _may_give_up(user, node, permission, share):
+    """Whether *share*, a share of *node*, is *user*'s own to remove."""
+    node.has_own_share = share.shared_with_id == user.pk
+    return ActionRegistry.is_action_available(
+        "remove_own_share", user, node, permission=permission
     )
 
 
@@ -175,12 +183,12 @@ class FileShareDetailView(GenericAPIView):
         serializer = self.get_serializer(share, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         permission = serializer.validated_data.get("permission", share.permission)
-        share, _created, changed = share_file(
-            share.file,
-            permission=permission,
-            acting_user=request.user,
-            **_targets(share),
-        )
+        try:
+            changed = change_share_permission(
+                share, permission=permission, acting_user=request.user
+            )
+        except FileShare.DoesNotExist:
+            raise NotFound() from None
         if changed:
 
             def title():
@@ -205,24 +213,23 @@ class FileShareDetailView(GenericAPIView):
     )
     def delete(self, request, uuid):
         share = self.get_object()
-        if share.shared_with_id == request.user.pk and remove_own_share(
-            self.node, user=request.user
-        ):
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        _require_sharing(request.user, self.node, self.permission)
-        file_obj = share.file
-        targets = _targets(share)
-        unshare_file(file_obj, acting_user=request.user, **targets)
-        notify_share_targets(
-            file_obj,
-            actor=request.user,
-            title=lambda: (
-                _('%(actor)s revoked your access to "%(name)s"')
-                % {"actor": request.user.username, "name": file_obj.name}
-            ),
-            url="",
-            **targets,
-        )
+        user = request.user
+        gives_up = _may_give_up(user, self.node, self.permission, share)
+        if not gives_up:
+            _require_sharing(user, self.node, self.permission)
+        if not remove_share(share, acting_user=user):
+            raise NotFound()
+        if not gives_up:
+            notify_share_targets(
+                share.file,
+                actor=user,
+                title=lambda: (
+                    _('%(actor)s revoked your access to "%(name)s"')
+                    % {"actor": user.username, "name": share.file.name}
+                ),
+                url="",
+                **_targets(share),
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

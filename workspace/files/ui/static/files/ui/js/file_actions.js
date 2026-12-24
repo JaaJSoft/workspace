@@ -277,13 +277,16 @@ window.fileActions = {
             headers: { Accept: 'application/json' },
         });
         if (!listed || !listed.ok) throw new Error(await window.apiErrorFrom(listed, failed));
-        for (const share of await listed.json()) {
-            const resp = await window.fileActions._send('/api/v1/files/shares/' + share.uuid, {
-                method: 'DELETE',
-                headers: { 'X-CSRFToken': getCSRFToken() },
-            });
-            if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, failed));
-        }
+        // Someone who also manages the file may delete every share of it:
+        // only the one that names them goes.
+        const own = (await listed.json())
+            .find((share) => share.user && String(share.user.id) === document.body.dataset.userId);
+        if (!own) return;
+        const resp = await window.fileActions._send('/api/v1/files/shares/' + own.uuid, {
+            method: 'DELETE',
+            headers: { 'X-CSRFToken': getCSRFToken() },
+        });
+        if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, failed));
     },
 
     // Replaces the bytes of a file with `content` (a string or a Blob) and

@@ -349,6 +349,7 @@ window.fileBrowser = function fileBrowser() {
       this._startLoading(uuid);
       try {
         await window.fileActions.removeOwnShare(uuid);
+        if (this.propertiesUuid === uuid) this.closePropertiesPanel();
         this.refreshFolderBrowser([uuid]);
       } catch (error) {
         window.AppAlert.error(error.message);

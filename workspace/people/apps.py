@@ -31,6 +31,9 @@ class PeopleConfig(AppConfig):
 
         # Registers the actions at boot; a broken import fails the boot
         # instead of a worker answering "no actions" forever.
+        from workspace.people.actions import (  # noqa: F401
+            contact as contact_actions,
+        )
         from workspace.people.actions import person as person_actions  # noqa: F401
         from workspace.people.search import search_persons
 

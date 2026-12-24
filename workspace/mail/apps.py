@@ -111,6 +111,7 @@ class MailConfig(AppConfig):
 
         message_count_registry.register(correspondent_counts)
 
+        import workspace.mail.person_actions  # noqa: F401 - registers the actions
         import workspace.mail.signals  # noqa: F401
         from workspace.core.today_registry import TodaySource, today_registry
         from workspace.mail.today import important_mail, is_urgent_mail

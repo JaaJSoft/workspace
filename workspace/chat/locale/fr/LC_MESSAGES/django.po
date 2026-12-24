@@ -1538,3 +1538,12 @@ msgstr "Conversation non lue précédente"
 #: ui/templates/chat/ui/partials/person_conversations_section.html
 msgid "No conversations together yet."
 msgstr "Aucune conversation en commun."
+
+#: person_actions.py
+msgid "Send a message"
+msgstr "Envoyer un message"
+
+#: person_actions.py
+msgctxt "contact action"
+msgid "Message"
+msgstr "Message"

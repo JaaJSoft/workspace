@@ -8,7 +8,7 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.text import capfirst
-from django.utils.translation import gettext, pgettext_lazy
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework.exceptions import ValidationError
@@ -17,6 +17,7 @@ from workspace.common.prefetch import prefetchable
 from workspace.common.text import fold_text
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.people.actions import actions_for
+from workspace.people.entry_types import ENTRY_TYPE_LABELS
 from workspace.people.message_counts import message_count_registry
 from workspace.people.models import ADDRESS_TYPES, EMAIL_TYPES, PHONE_TYPES
 from workspace.people.queries import (
@@ -35,14 +36,6 @@ from workspace.people.services.preferences import (
     SORTS,
     preferred_sort,
 )
-
-ENTRY_TYPE_LABELS = {
-    "home": pgettext_lazy("contact detail type", "Home"),
-    "work": pgettext_lazy("contact detail type", "Work"),
-    "cell": pgettext_lazy("contact detail type", "Cell"),
-    "fax": pgettext_lazy("contact detail type", "Fax"),
-    "other": pgettext_lazy("contact detail type", "Other"),
-}
 
 
 def _typed(types):

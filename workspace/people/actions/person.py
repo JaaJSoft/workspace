@@ -19,7 +19,7 @@ class UnlinkUserAction(BasePersonAction):
     icon = "unlink"
     category = ActionCategory.EDIT
 
-    def is_available(self, user, obj, *, has_groups):
+    def is_available(self, user, obj, **state):
         return obj.linked_user_id is not None
 
 
@@ -40,7 +40,10 @@ class MoveAction(BasePersonAction):
     category = ActionCategory.ORGANIZE
     supports_bulk = True
 
-    def is_available(self, user, obj, *, has_groups):
+    def resolve_state(self, user):
+        return {"has_groups": user.groups.exists()}
+
+    def is_available(self, user, obj, *, has_groups, **state):
         return has_groups
 
 

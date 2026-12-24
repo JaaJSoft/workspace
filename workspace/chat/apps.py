@@ -64,6 +64,7 @@ class ChatConfig(AppConfig):
             )
         )
 
+        import workspace.chat.person_actions  # noqa: F401 - registers the actions
         from workspace.chat import events
         from workspace.core.events import event_registry
 

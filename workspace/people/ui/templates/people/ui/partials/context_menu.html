@@ -19,7 +19,34 @@
     </span>
   </li>
   <template x-for="(action, idx) in ctxMenuRows()" :key="action.id">
-    {% include "ui/partials/context_menu_item.html" with li_class_expr="idx > 0 && action.category !== ctxMenuRows()[idx - 1].category ? 'mt-0.5 pt-0.5 border-t border-base-300' : ''" icon_expr="action.icon" label_expr="action.label" class_expr="action.css_class || ''" click="ctxPersonAction(action)" only %}
+    <li
+      x-show="!ctxMenu.picking"
+      :class="idx > 0 && action.category !== ctxMenuRows()[idx - 1].category ? 'mt-0.5 pt-0.5 border-t border-base-300' : ''"
+    >
+      {# One link to follow is a link; several are listed in place of the actions. #}
+      {% include "ui/partials/context_menu_item.html" with bare=True show="action.targets.length === 1" href_expr="action.targets[0]?.url" target_expr="peopleHelpers.linkFrame(action.targets[0]?.url)" icon_expr="action.icon" label_expr="action.label" click="closeCtxMenu()" only %}
+      {% include "ui/partials/context_menu_item.html" with bare=True show="action.targets.length !== 1" icon_expr="action.icon" label_expr="action.label" class_expr="action.css_class || ''" click="ctxPersonAction(action)" only %}
+    </li>
+  </template>
+  <template x-for="(target, idx) in ctxMenuTargets()" :key="idx">
+    <li>
+      <a
+        :href="target.url"
+        :target="peopleHelpers.linkFrame(target.url)"
+        class="gap-3 rounded-sm"
+        @click="closeCtxMenu()"
+      >
+        <i :data-lucide="ctxMenu.picking.icon" class="w-4 h-4"></i>
+        <span class="min-w-0">
+          <span class="block break-words" x-text="target.label"></span>
+          <span
+            class="block text-xs opacity-60"
+            x-show="target.hint"
+            x-text="target.hint"
+          ></span>
+        </span>
+      </a>
+    </li>
   </template>
   <li x-show="ctxMenu.actions !== null && ctxMenuRows().length === 0">
     <span class="opacity-50">{% translate "Nothing can be done with this contact" %}</span>

@@ -9,6 +9,7 @@ from workspace.common.uuids import UUID_PATTERN
 from workspace.common.views import (
     AvailableActionsView,
     BatchView,
+    available_actions_schema,
     taken_value_refused,
 )
 
@@ -17,6 +18,7 @@ from ..filters import PersonFilter
 from ..models import Person
 from ..queries import reachable_list, user_persons
 from ..serializers import (
+    ACTION_TARGETS_SCHEMA,
     CARD_NAME_TAKEN,
     LINKED_USER_TAKEN,
     ListDataSerializer,
@@ -144,7 +146,17 @@ class PersonBatchView(PersonRowsMixin, BatchView):
         return persons
 
 
-@extend_schema(tags=["People"], summary="Get the actions available on contacts")
+@extend_schema_view(
+    post=extend_schema(
+        tags=["People"],
+        summary="Get the actions available on contacts",
+        responses={
+            200: available_actions_schema(
+                short_label={"type": "string"}, targets=ACTION_TARGETS_SCHEMA
+            )
+        },
+    )
+)
 class PersonAvailableActionsView(PersonRowsMixin, AvailableActionsView):
     # The request names contacts; the mixin's serializer is a contact's.
     serializer_class = UuidListSerializer

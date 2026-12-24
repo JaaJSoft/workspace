@@ -197,14 +197,19 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       const pollId = params.get('poll');
       if (pollId) this.openPollDetail(pollId);
 
-      // ?action=new-event or ?action=new-poll - open create modal from command palette
+      // ?action=new-event or ?action=new-poll - open create modal from command
+      // palette. A contact's card adds ?person=, the one to invite.
       const action = params.get('action');
       if (action === 'new-event') {
         // Pass real instants: openCreateModal converts them to the user
         // zone itself (a preformatted wall-clock string would be shifted
         // a second time).
         const now = new Date().toISOString();
-        this.$nextTick(() => this.openCreateModal(now, this._addHour(now), false));
+        const person = params.get('person');
+        this.$nextTick(() => {
+          this.openCreateModal(now, this._addHour(now), false);
+          if (window.isValidUuid(person)) this._inviteFromAddressBook({ persons: [person] });
+        });
       } else if (action === 'new-poll') {
         this.$nextTick(() => { this.showPollListModal = true; this.openPollCreate(); });
       }
@@ -759,9 +764,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         recurrence_summary: '',
       };
       this._panelRaw = null;
-      this.selectedMembers = [];
-      this.selectedGuests = [];
-      this.inviteeNotice = '';
+      this._selectInviteesFrom([]);
       this.eventOwner = null;
       this.externalOrganizer = null;
       this.eventMembers = [];
@@ -892,7 +895,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
     // --- Save ---
     async saveEvent() {
-      if (!this.form.title.trim()) return;
+      // Saved now, the event would leave out the invitees being looked up.
+      if (!this.form.title.trim() || this.resolvingInvitees) return;
       if (this.form.end && this.form.start && this._formValueMs(this.form.end) < this._formValueMs(this.form.start)) {
         await AppDialog.error({ message: gettext('End date cannot be before start date.') });
         return;
@@ -1089,6 +1093,12 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       this.selectedGuests = (members || [])
         .filter(m => !m.user)
         .map(m => ({ email: m.email, name: m.name }));
+      this._dropInviteeLookups();
+    },
+    // An answer still on its way was asked for another opening of the form.
+    _dropInviteeLookups() {
+      this._inviteesFor += 1;
+      this.resolvingInvitees = 0;
       this.inviteeNotice = '';
     },
     _addMemberUser(user) {
@@ -1109,11 +1119,15 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         this._addMemberUser(item.user);
         return;
       }
-      // Persons and lists go through the server, which knows who is linked
-      // to an account: that account is invited, never a duplicate by email.
-      const body = item.kind === 'list'
+      await this._inviteFromAddressBook(item.kind === 'list'
         ? { lists: [item.list.uuid] }
-        : { persons: [item.person.uuid] };
+        : { persons: [item.person.uuid] });
+    },
+    // Persons and lists go through the server, which knows who is linked
+    // to an account: that account is invited, never a duplicate by email.
+    async _inviteFromAddressBook(body) {
+      const opening = this._inviteesFor;
+      this.resolvingInvitees += 1;
       try {
         const resp = await fetch('/api/v1/events/invitees', {
           method: 'POST',
@@ -1122,10 +1136,12 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           body: JSON.stringify(body),
         });
         if (!resp.ok) {
-          this.inviteeNotice = await window.apiErrorFrom(resp, gettext('Could not add these invitees. Please try again.'));
+          const reason = await window.apiErrorFrom(resp, gettext('Could not add these invitees. Please try again.'));
+          if (opening === this._inviteesFor) this.inviteeNotice = reason;
           return;
         }
         const data = await resp.json();
+        if (opening !== this._inviteesFor) return;
         const currentUserId = String(document.body.dataset.userId);
         data.users
           .filter(u => String(u.id) !== currentUserId)
@@ -1143,7 +1159,10 @@ window.calendarEventsMixin = function calendarEventsMixin() {
             ), { count, names }, true);
         }
       } catch (e) {
+        if (opening !== this._inviteesFor) return;
         this.inviteeNotice = gettext('Could not add these invitees. Please try again.');
+      } finally {
+        if (opening === this._inviteesFor) this.resolvingInvitees -= 1;
       }
     },
     removeMember(userId) {
@@ -1409,6 +1428,9 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       });
     },
 
-    closeModal() { this.showModal = false; },
+    closeModal() {
+      this.showModal = false;
+      this._dropInviteeLookups();
+    },
   };
 };

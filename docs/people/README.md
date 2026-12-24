@@ -39,6 +39,26 @@ Every field of a contact is edited in place in its panel:
   card then shows that account's picture and name. An account can be linked
   to only one contact per book.
 
+## Reaching a contact
+
+The *Get in touch* block of a contact's card, and the same rows in its Actions
+menu, use what the card holds. Each shows only when it can work:
+
+- **Write an email** opens the Mail composer on the contact's address. It
+  takes a mail account of your own.
+- **Call** hands the number to your phone or calling app. Fax numbers are
+  left out.
+- **Send a message** opens a direct message in Chat with the linked
+  workspace account.
+- **Invite to an event** opens a new event in Calendar with the contact as a
+  guest.
+- **Open on a map** searches the postal address on
+  [OpenStreetMap](https://www.openstreetmap.org), in a new tab. The address is
+  sent there only when you follow the link.
+
+A contact with several emails, phones or addresses lets you pick one, and the
+icon next to each value goes straight to it.
+
 ## Lists
 
 A list gathers contacts of one address book: family, clients, a team. Create
@@ -108,4 +128,7 @@ registry in `workspace/people/sections.py`, which is how Chat and Photos add
 theirs.
 The *Most contacted* order reads its counts through the registry in
 `workspace/people/message_counts.py`, where Mail registers its per-address
-counts (also listed at `GET /api/v1/mail/correspondents`).
+counts (also listed at `GET /api/v1/mail/correspondents`). The actions of a
+contact come from the registry in `workspace/people/actions/`, where Mail,
+Chat and Calendar each register theirs (`person_actions.py`). The API gives
+them, with their links, at `POST /api/v1/people/available-actions`.

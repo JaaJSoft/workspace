@@ -435,15 +435,15 @@ test('the kit is built from the account state and handed to the shared download 
       },
     },
     downloadBlob: (blob, filename) => { handedOff = { blob, filename }; },
-    userTzDayKey: () => '2026-08-22',
+    getUserLocale: () => 'en-US',
+    getUserTimeZone: () => 'UTC',
   });
   app.$root = { dataset: { email: 'owner@example.com' } };
   app.secretText = 'SECRET';
   app.downloadKit();
-  assert.equal(builtWith.email, 'owner@example.com');
-  assert.equal(builtWith.serverUrl, 'https://workspace.example');
-  assert.equal(builtWith.secretText, 'SECR-ET');
-  assert.equal(builtWith.createdAt, '2026-08-22');
+  assert.equal(builtWith.details[0], 'Account: owner@example.com');
+  assert.equal(builtWith.details[1], 'Server: https://workspace.example');
+  assert.equal(builtWith.key, 'SECR-ET');
   assert.deepEqual(handedOff, { blob: kitBlob, filename: 'vault-emergency-kit.pdf' });
 });
 

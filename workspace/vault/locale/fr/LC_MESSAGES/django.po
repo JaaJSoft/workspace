@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-12 16:34+0000\n"
+"POT-Creation-Date: 2026-12-24 13:37+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -13,7 +13,7 @@ msgstr ""
 
 #: actions/entry.py
 msgid "Copy username"
-msgstr "Copier l’identifiant"
+msgstr "Copier le nom d’utilisateur"
 
 #: actions/entry.py
 msgid "Copy password"
@@ -21,7 +21,7 @@ msgstr "Copier le mot de passe"
 
 #: actions/entry.py
 msgid "Copy authenticator code"
-msgstr "Copier le code d’authentification"
+msgstr "Copier le code de double authentification"
 
 #: actions/entry.py
 msgid "Open website"
@@ -29,7 +29,7 @@ msgstr "Ouvrir le site"
 
 #: actions/entry.py
 msgid "Edit tags"
-msgstr "Modifier les étiquettes"
+msgstr "Gérer les étiquettes"
 
 #: actions/entry.py actions/vault.py
 #: ui/templates/vault/ui/partials/create_vault_dialog.html
@@ -52,12 +52,11 @@ msgstr "Icône et couleur"
 
 #: actions/vault.py
 msgid "Delete vault"
-msgstr "Supprimer le coffre-fort"
+msgstr "Supprimer le coffre"
 
 #: apps.py
 msgid "Store passwords in an end-to-end encrypted vault."
-msgstr ""
-"Conservez vos mots de passe dans un coffre-fort chiffré de bout en bout."
+msgstr "Conservez vos mots de passe dans un coffre chiffré de bout en bout."
 
 #: apps.py
 msgctxt "command palette keyword"
@@ -76,7 +75,7 @@ msgstr "secrets"
 
 #: apps.py
 msgid "Lock vault"
-msgstr "Verrouiller le coffre-fort"
+msgstr "Verrouiller le coffre"
 
 #: apps.py
 msgctxt "command palette keyword"
@@ -85,7 +84,7 @@ msgstr "verrouiller"
 
 #: apps.py
 msgid "New entry"
-msgstr "Nouvelle entrée"
+msgstr "Nouvel élément du coffre"
 
 #: apps.py
 msgctxt "command palette keyword"
@@ -95,7 +94,7 @@ msgstr "nouveau"
 #: apps.py
 msgctxt "command palette keyword"
 msgid "entry"
-msgstr "entrée"
+msgstr "élément"
 
 #: apps.py
 msgctxt "command palette keyword"
@@ -112,23 +111,23 @@ msgstr "Ces paramètres de dérivation de clé ne sont pas pris en charge."
 
 #: serializers.py
 msgid "This must be base64url text."
-msgstr "Ce texte doit être encodé en base64url."
+msgstr "La valeur doit être encodée en base64url."
 
 #: serializers.py
 msgid "This ciphertext header is not supported."
-msgstr "L’en-tête de ce texte chiffré n’est pas pris en charge."
+msgstr "L’en-tête de ces données chiffrées n’est pas pris en charge."
 
 #: serializers.py
 msgid "This is not the current key derivation algorithm."
-msgstr "Ce n’est pas l’algorithme de dérivation de clé en vigueur."
+msgstr "Ce n’est pas l’algorithme de dérivation de clé actuel."
 
 #: serializers.py
 msgid "These are not the current key derivation parameters."
-msgstr "Ce ne sont pas les paramètres de dérivation de clé en vigueur."
+msgstr "Ce ne sont pas les paramètres de dérivation de clé actuels."
 
 #: serializers.py
 msgid "This is not sealed under the current suite."
-msgstr "Ce n’est pas scellé avec la suite en vigueur."
+msgstr "Cette clé n’est pas chiffrée avec la suite cryptographique actuelle."
 
 #: serializers.py
 msgid "This HPKE suite is not supported."
@@ -136,22 +135,22 @@ msgstr "Cette suite HPKE n’est pas prise en charge."
 
 #: serializers.py
 msgid "This must be an object."
-msgstr "Ce doit être un objet."
+msgstr "La valeur doit être un objet JSON."
 
 #: serializers.py
 msgid "An entry carries at most 64 fields."
-msgstr "Une entrée porte 64 champs au plus."
+msgstr "Un élément peut contenir 64 champs au maximum."
 
 #: serializers.py
 msgid ""
 "A field id must be a reserved identifier or a well-formed custom: label."
 msgstr ""
 "L’identifiant d’un champ doit être un identifiant réservé ou un libellé "
-"custom: bien formé."
+"valide précédé de « custom: »."
 
 #: serializers.py
 msgid "A field value must be base64url text."
-msgstr "La valeur d’un champ doit être un texte encodé en base64url."
+msgstr "La valeur d’un champ doit être encodée en base64url."
 
 #: serializers.py
 msgid "A field value is too long."
@@ -159,31 +158,31 @@ msgstr "La valeur d’un champ est trop longue."
 
 #: serializers.py
 msgid "The same entry is listed twice."
-msgstr "La même entrée est citée deux fois."
+msgstr "Le même élément apparaît deux fois."
 
 #: serializers.py
 msgid "This kind of item is unknown."
-msgstr "Ce type d’élément est inconnu."
+msgstr "Ce type d’objet est inconnu."
 
 #: serializers.py
 msgid "These are not the keys an item of this kind takes."
-msgstr "Ce ne sont pas les clés qu’attend un élément de ce type."
+msgstr "Les clés envoyées ne correspondent pas à ce type d’objet."
 
 #: serializers.py
 msgid "The same item is listed twice."
-msgstr "Le même élément est cité deux fois."
+msgstr "Le même objet apparaît deux fois."
 
 #: serializers.py
 msgid "This batch holds too many ciphertexts."
-msgstr "Ce lot contient trop de textes chiffrés."
+msgstr "Ce lot contient trop de données chiffrées."
 
 #: services/migration.py
 msgid "A ciphertext was emptied or filled."
-msgstr "Un texte chiffré a été vidé ou rempli."
+msgstr "Une migration ne peut ni vider ni remplir un champ chiffré."
 
 #: services/migration.py
 msgid "A ciphertext is not under the current suite."
-msgstr "Un texte chiffré n’est pas sous la suite en vigueur."
+msgstr "Une donnée n’est pas chiffrée avec la suite cryptographique actuelle."
 
 #: services/migration.py
 msgid "A signature does not verify."
@@ -191,11 +190,12 @@ msgstr "Une signature n’est pas valide."
 
 #: services/migration.py
 msgid "The key wrap is not under the current suite."
-msgstr "La clé scellée n’est pas sous la suite en vigueur."
+msgstr ""
+"La clé du coffre n’est pas chiffrée avec la suite cryptographique actuelle."
 
 #: services/migration.py
 msgid "A migration cannot add or remove a field."
-msgstr "Une migration ne peut ni ajouter ni retirer un champ."
+msgstr "Une migration ne peut ni ajouter ni supprimer un champ."
 
 #: types.py
 msgctxt "entry type"
@@ -214,7 +214,7 @@ msgstr "Nom d’utilisateur"
 #: types.py ui/templates/vault/ui/partials/browser_panel.html
 #: ui/templates/vault/ui/partials/entry_dialog.html
 msgid "Authenticator key"
-msgstr "Clé d’authentification"
+msgstr "Clé de double authentification"
 
 #: types.py ui/templates/vault/ui/partials/browser_panel.html
 msgid "Website"
@@ -222,41 +222,39 @@ msgstr "Site web"
 
 #: ui/templates/vault/ui/index.html
 msgid "Vault - Workspace"
-msgstr "Coffre-fort - Workspace"
+msgstr "Coffre - Workspace"
 
 #: ui/templates/vault/ui/index.html
 msgid "This vault is out of reach"
-msgstr "Ce coffre-fort est hors de portée"
+msgstr "Coffre inaccessible"
 
 #: ui/templates/vault/ui/index.html
 msgid "Nothing here holds a key for your account, or the vault does not exist."
-msgstr ""
-"Rien ici ne détient de clé pour votre compte, ou le coffre-fort n’existe pas."
+msgstr "Ce coffre n’existe pas, ou votre compte n’a pas la clé pour l’ouvrir."
 
 #: ui/templates/vault/ui/index.html
 msgid "No vault could be opened"
-msgstr "Aucun coffre-fort n’a pu être ouvert"
+msgstr "Aucun coffre n’a pu être ouvert"
 
 #: ui/templates/vault/ui/index.html
 msgid ""
 "Every vault on this account either failed to verify or holds no key for it. "
 "The switcher still lists them."
 msgstr ""
-"Chaque coffre-fort de ce compte a échoué à la vérification ou ne détient "
-"aucune clé pour lui. Le sélecteur les affiche toujours."
+"Pour chacun, soit la vérification a échoué, soit votre compte n’a pas la "
+"clé. Ils restent visibles dans la liste des coffres."
 
 #: ui/templates/vault/ui/index.html
 msgid "Your vaults need a newer version of the app"
-msgstr ""
-"Vos coffres-forts nécessitent une version plus récente de l’application"
+msgstr "Vos coffres nécessitent une version plus récente de l’application"
 
 #: ui/templates/vault/ui/index.html
 msgid ""
 "They were saved by a more recent version than the one this page is running. "
 "Reload the page to read them."
 msgstr ""
-"Ils ont été enregistrés par une version plus récente que celle de cette "
-"page. Rechargez la page pour les lire."
+"Ils ont été enregistrés avec une version plus récente que celle de cette "
+"page. Rechargez la page pour les ouvrir."
 
 #: ui/templates/vault/ui/index.html
 msgid ""
@@ -264,18 +262,19 @@ msgid ""
 "read them. The others failed to verify or hold no key for this account. The "
 "switcher still lists them all."
 msgstr ""
-"Certains coffres-forts ont été enregistrés par une version plus récente de "
-"l’application : rechargez la page pour les lire. Les autres ont échoué à la "
-"vérification ou ne détiennent aucune clé pour ce compte. Le sélecteur les "
-"affiche toujours tous."
+"Certains coffres ont été enregistrés avec une version plus récente de "
+"l’application : rechargez la page pour les ouvrir. Pour les autres, la "
+"vérification a échoué ou votre compte n’a pas la clé. Ils restent tous "
+"visibles dans la liste des coffres."
 
 #: ui/templates/vault/ui/index.html
 msgid ""
 "Some items could not be updated to the latest encryption. They still open "
 "normally; the app will try again next time."
 msgstr ""
-"Certains éléments n’ont pas pu passer au dernier chiffrement. Ils s’ouvrent "
-"toujours normalement ; l’application réessaiera la prochaine fois."
+"Certaines données n’ont pas pu passer au nouveau chiffrement. Elles restent "
+"accessibles normalement, et une nouvelle tentative aura lieu au prochain "
+"déverrouillage."
 
 #: ui/templates/vault/ui/index.html
 msgid ""
@@ -284,22 +283,24 @@ msgid ""
 "can repair this from here: the entry has to be written again by whoever "
 "holds the key."
 msgstr ""
-"La signature ne correspond pas à ce que votre compte a signé. Aucun champ "
-"n’a été déchiffré, et rien n’a été retenté dans un autre contexte. Personne "
-"ne peut réparer cela d’ici : l’entrée doit être réécrite par la personne qui "
-"détient la clé."
+"La signature ne correspond pas à celle de votre compte : aucun champ n’a été "
+"déchiffré, et aucune autre tentative n’a été faite. Impossible de réparer "
+"cela d’ici : chaque élément concerné doit être recréé par une personne qui a "
+"la clé du coffre."
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "Set up your vault - Workspace"
-msgstr "Configurer votre coffre-fort - Workspace"
+msgstr "Configurez votre coffre - Workspace"
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "Set up your vault"
-msgstr "Configurer votre coffre-fort"
+msgstr "Configurez votre coffre"
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "End-to-end encrypted: nobody but you can read what you store here."
-msgstr "Chiffré de bout en bout : personne d’autre que vous ne peut le lire."
+msgstr ""
+"Chiffré de bout en bout : personne d’autre que vous ne peut lire ce qu’il "
+"contient."
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "How it works"
@@ -320,16 +321,16 @@ msgstr "Clé de récupération"
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "Two keys protect your vaults"
-msgstr "Deux clés protègent vos coffres-forts"
+msgstr "Deux clés protègent vos coffres"
 
 #: ui/templates/vault/ui/onboarding.html
 msgid ""
 "Your data is encrypted in this browser before it is saved. The server only "
 "keeps what it cannot read, so unlocking takes two things that only you hold:"
 msgstr ""
-"Vos données sont chiffrées dans ce navigateur avant d’être enregistrées. Le "
-"serveur ne conserve que ce qu’il ne peut pas lire : pour les déverrouiller, "
-"il faut deux éléments qui ne sont qu’entre vos mains :"
+"Vos données sont chiffrées dans ce navigateur avant d’être enregistrées : le "
+"serveur ne peut pas les lire. Pour les déverrouiller, il faut deux choses "
+"que personne d’autre ne possède :"
 
 #: ui/templates/vault/ui/onboarding.html
 msgid ""
@@ -337,8 +338,8 @@ msgid ""
 "all your vaults and is separate from your Workspace password."
 msgstr ""
 "Vous le choisissez à l’étape suivante et le saisissez à chaque "
-"déverrouillage. Il ouvre tous vos coffres-forts et reste indépendant du mot "
-"de passe de votre compte Workspace."
+"déverrouillage. Il ouvre tous vos coffres et reste indépendant du mot de "
+"passe de votre compte Workspace."
 
 #: ui/templates/vault/ui/onboarding.html
 msgid ""
@@ -347,8 +348,8 @@ msgid ""
 "forgotten password."
 msgstr ""
 "Générée à la dernière étape et affichée une seule fois. Elle vous sera "
-"demandée, avec votre mot de passe, pour déverrouiller sur un nouvel "
-"appareil. Elle ne remplace pas un mot de passe oublié."
+"demandée, en plus de votre mot de passe, pour déverrouiller vos coffres sur "
+"un nouvel appareil. Elle ne remplace pas un mot de passe oublié."
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "Choose your master password"
@@ -359,7 +360,7 @@ msgid ""
 "A sentence of a few words works well: easy for you to remember, hard for "
 "anyone else to guess. It never leaves this browser."
 msgstr ""
-"Une phrase de quelques mots fait très bien l’affaire : facile à retenir pour "
+"Une phrase de quelques mots fait très bien l’affaire : facile à retenir pour "
 "vous, difficile à deviner pour les autres. Votre mot de passe ne quitte "
 "jamais ce navigateur."
 
@@ -369,7 +370,7 @@ msgstr "Confirmer le mot de passe principal"
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "Save your recovery key"
-msgstr "Conservez votre clé de récupération"
+msgstr "Mettez votre clé de récupération en lieu sûr"
 
 #: ui/templates/vault/ui/onboarding.html
 msgid ""
@@ -394,9 +395,8 @@ msgid ""
 "You will not have to enter it to unlock here. Leave this off on a shared "
 "computer: any code running on this page could read it."
 msgstr ""
-"Vous n’aurez pas à la saisir pour déverrouiller sur cet appareil. À éviter "
-"sur un ordinateur partagé : tout code exécuté sur cette page pourrait la "
-"lire."
+"Vous n’aurez plus à la saisir sur cet appareil. À éviter sur un ordinateur "
+"partagé : tout code exécuté sur cette page pourrait la lire."
 
 #: ui/templates/vault/ui/onboarding.html
 msgid ""
@@ -405,9 +405,8 @@ msgid ""
 "can still open them."
 msgstr ""
 "Aucune réinitialisation n’est possible. Si vous oubliez votre mot de passe "
-"principal, vos coffres-forts sont définitivement perdus. Si vous perdez "
-"votre clé de récupération, seul un appareil qui l’a mémorisée pourra encore "
-"les ouvrir."
+"principal, vos coffres sont définitivement perdus. Si vous perdez votre clé "
+"de récupération, seul un appareil qui l’a mémorisée pourra encore les ouvrir."
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "I have saved my recovery key somewhere safe"
@@ -423,7 +422,7 @@ msgstr "Définir mon mot de passe"
 
 #: ui/templates/vault/ui/onboarding.html
 msgid "Create my first vault"
-msgstr "Créer mon premier coffre-fort"
+msgstr "Créer mon premier coffre"
 
 #: ui/templates/vault/ui/partials/_preferences_content.html
 msgid "Lock after"
@@ -454,8 +453,8 @@ msgid ""
 "Your recovery key is remembered here. Anything that can run code on this "
 "page can read it."
 msgstr ""
-"Votre clé de récupération est mémorisée ici. Tout ce qui peut exécuter du "
-"code sur cette page peut la lire."
+"Votre clé de récupération est mémorisée sur cet appareil. Tout code exécuté "
+"sur cette page peut la lire."
 
 #: ui/templates/vault/ui/partials/_preferences_content.html
 msgid "Forget the key"
@@ -466,8 +465,9 @@ msgid ""
 "Unlocked with your previous password or recovery key. The new one takes over "
 "the first time you use it."
 msgstr ""
-"Déverrouillé avec votre ancien mot de passe ou votre ancienne clé de "
-"récupération. Leur remplaçant prend le relais dès que vous l’utilisez."
+"Vous avez déverrouillé votre coffre avec l’ancien mot de passe ou l’ancienne "
+"clé de récupération. Le changement prendra effet au premier déverrouillage "
+"avec le nouveau mot de passe ou la nouvelle clé."
 
 #: ui/templates/vault/ui/partials/browser_content.html
 #: ui/templates/vault/ui/partials/browser_mosaic.html
@@ -492,28 +492,28 @@ msgstr "Aucun favori pour l’instant"
 #: ui/templates/vault/ui/partials/browser_content.html
 msgctxt "vault column"
 msgid "Deleted"
-msgstr "Supprimée"
+msgstr "Supprimé"
 
 #: ui/templates/vault/ui/partials/browser_content.html
 msgctxt "vault column"
 msgid "Modified"
-msgstr "Modifiée"
+msgstr "Modifié"
 
 #: ui/templates/vault/ui/partials/browser_content.html
 msgid "Use <b>New</b> to add a folder or an entry."
-msgstr "Utilisez <b>Nouveau</b> pour ajouter un dossier ou une entrée."
+msgstr "Cliquez sur <b>Nouveau</b> pour ajouter un dossier ou un élément."
 
 #: ui/templates/vault/ui/partials/browser_content.html
 msgid "Nothing here matches the filter."
-msgstr "Rien ici ne correspond au filtre."
+msgstr "Aucun résultat avec ces filtres."
 
 #: ui/templates/vault/ui/partials/browser_content.html
 msgid "Clear it"
-msgstr "L’effacer"
+msgstr "Effacer les filtres"
 
 #: ui/templates/vault/ui/partials/browser_content.html
 msgid "Select every entry shown"
-msgstr "Sélectionner toutes les entrées affichées"
+msgstr "Sélectionner tous les éléments affichés"
 
 #: ui/templates/vault/ui/partials/browser_header.html
 msgid "Parent folder"
@@ -521,7 +521,7 @@ msgstr "Dossier parent"
 
 #: ui/templates/vault/ui/partials/browser_header.html
 msgid "Every field of this vault is encrypted before it leaves this page"
-msgstr "Chaque champ de ce coffre-fort est chiffré avant de quitter cette page"
+msgstr "Tout le contenu de ce coffre est chiffré avant de quitter cette page"
 
 #: ui/templates/vault/ui/partials/browser_header.html
 msgid "Everything encrypted"
@@ -533,7 +533,7 @@ msgstr "Nouveau"
 
 #: ui/templates/vault/ui/partials/browser_menu_items.html
 msgid "Nothing can be done with this entry"
-msgstr "Aucune action possible sur cette entrée"
+msgstr "Aucune action possible"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 msgid "Hide the password"
@@ -545,23 +545,29 @@ msgstr "Afficher le mot de passe"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 msgid "Hide the authenticator key"
-msgstr "Masquer la clé d’authentification"
+msgstr "Masquer la clé de double authentification"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 msgid "Reveal the authenticator key"
-msgstr "Afficher la clé d’authentification"
+msgstr "Afficher la clé de double authentification"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 #, python-format
 msgctxt "vault entry"
 msgid "Created %%(date)s"
-msgstr "Créée le %%(date)s"
+msgstr "Créé le %%(date)s"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 #, python-format
 msgctxt "vault entry"
 msgid "Modified %%(date)s"
-msgstr "Modifiée le %%(date)s"
+msgstr "Modifié le %%(date)s"
+
+#. Translators: how long an authenticator code is still valid, "12s".
+#: ui/templates/vault/ui/partials/browser_panel.html
+#, python-format
+msgid "%%(seconds)ss"
+msgstr "%%(seconds)s s"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 msgid "Close the panel"
@@ -577,7 +583,7 @@ msgstr "Copier le mot de passe"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 msgid "Authenticator code"
-msgstr "Code d’authentification"
+msgstr "Code de double authentification"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 msgid "This key cannot be read."
@@ -585,11 +591,11 @@ msgstr "Cette clé est illisible."
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 msgid "Copy the authenticator code"
-msgstr "Copier le code d’authentification"
+msgstr "Copier le code de double authentification"
 
 #: ui/templates/vault/ui/partials/browser_panel.html
 msgid "Opened from the menu, never rendered as a link here."
-msgstr "S’ouvre depuis le menu, jamais affiché ici comme un lien."
+msgstr "S’ouvre depuis le menu de l’élément."
 
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 #: ui/templates/vault/ui/partials/password_dialog.html
@@ -604,7 +610,7 @@ msgstr "Supprimer l’étiquette %%(name)s"
 
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 msgid "Sharing a vault with another account is not built yet"
-msgstr "Le partage d’un coffre-fort avec un autre compte n’existe pas encore"
+msgstr "Le partage de coffres n’est pas encore disponible"
 
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 msgid "Expand the sidebar"
@@ -616,7 +622,7 @@ msgstr "Accès rapide"
 
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 msgid "All entries"
-msgstr "Toutes les entrées"
+msgstr "Tous les éléments"
 
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 msgid "Soon"
@@ -634,7 +640,7 @@ msgstr "Générateur de mots de passe"
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Export this account"
-msgstr "Exporter ce compte"
+msgstr "Exporter vos coffres"
 
 #: ui/templates/vault/ui/partials/browser_sidebar.html
 msgid "Change your master password"
@@ -651,7 +657,7 @@ msgstr "Verrouiller"
 
 #: ui/templates/vault/ui/partials/browser_toolbar.html
 msgid "Entries"
-msgstr "Entrées"
+msgstr "Éléments"
 
 #: ui/templates/vault/ui/partials/browser_toolbar.html
 msgid "Reset filters and sorting"
@@ -660,21 +666,21 @@ msgstr "Réinitialiser les filtres et le tri"
 #: ui/templates/vault/ui/partials/clipboard_banner.html
 #, python-format
 msgid "%%(label)s copied."
-msgstr "%%(label)s : copié."
+msgstr "%%(label)s dans le presse-papiers."
 
 #: ui/templates/vault/ui/partials/clipboard_banner.html
 #, python-format
 msgid "Clears in %%(seconds)s s"
-msgstr "Effacé dans %%(seconds)s s"
+msgstr "Effacement dans %%(seconds)s s"
 
 #: ui/templates/vault/ui/partials/clipboard_banner.html
 msgid "Clear now"
-msgstr "Effacer"
+msgstr "Effacer maintenant"
 
 #: ui/templates/vault/ui/partials/create_vault_dialog.html
 #: ui/templates/vault/ui/partials/vault_switcher.html
 msgid "New vault"
-msgstr "Nouveau coffre-fort"
+msgstr "Nouveau coffre"
 
 #: ui/templates/vault/ui/partials/create_vault_dialog.html
 msgid "Personal, Work…"
@@ -687,21 +693,21 @@ msgstr "Une courte description…"
 
 #: ui/templates/vault/ui/partials/entry_dialog.html
 msgid "No authenticator key"
-msgstr "Aucune clé d’authentification"
+msgstr "Aucune clé enregistrée"
 
 #: ui/templates/vault/ui/partials/entry_dialog.html
 msgid "An authenticator key is set"
-msgstr "Une clé d’authentification est définie"
+msgstr "Clé enregistrée"
 
 #: ui/templates/vault/ui/partials/entry_dialog.html
 msgid "Key or otpauth:// address"
-msgstr "Clé ou adresse otpauth://"
+msgstr "Clé ou lien otpauth://"
 
 #: ui/templates/vault/ui/partials/entry_dialog.html
 msgid "These notes could not be opened. Saving keeps them as they are."
 msgstr ""
-"Ces notes n’ont pas pu être ouvertes. Enregistrer les conserve telles "
-"quelles."
+"Impossible d’ouvrir ces notes. Elles seront conservées telles quelles à "
+"l’enregistrement."
 
 #: ui/templates/vault/ui/partials/entry_dialog.html
 msgid "No folder"
@@ -721,9 +727,8 @@ msgid ""
 "A dash means some of them have the tag. Only the tags you click change; the "
 "rest stay as they are on each entry."
 msgstr ""
-"Un tiret signifie que certaines d’entre elles portent l’étiquette. Seules "
-"les étiquettes sur lesquelles vous cliquez changent ; les autres restent "
-"telles quelles sur chaque entrée."
+"Un tiret indique que seuls certains éléments ont l’étiquette. Les étiquettes "
+"sur lesquelles vous ne cliquez pas restent inchangées."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Hide the archive passphrase"
@@ -735,15 +740,15 @@ msgstr "Afficher la phrase de passe de l’archive"
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "This file is not protected"
-msgstr "Ce fichier n’est pas protégé"
+msgstr "Ce fichier ne sera pas protégé"
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
 "It contains every password in this account in plain text. Anyone who opens "
 "the file can read them. Nothing encrypts it."
 msgstr ""
-"Il contient tous les mots de passe de ce compte en clair. Quiconque ouvre le "
-"fichier peut les lire. Rien ne le chiffre."
+"Il contiendra tous vos mots de passe en clair. Toute personne qui l’ouvre "
+"pourra les lire : il n’est pas chiffré."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
@@ -751,8 +756,7 @@ msgid ""
 "you want is a backup, go back and take the encrypted archive."
 msgstr ""
 "Importez-le dans l’autre gestionnaire de mots de passe, puis supprimez-le. "
-"Si vous voulez une sauvegarde, revenez en arrière et choisissez l’archive "
-"chiffrée."
+"Pour une sauvegarde, revenez en arrière et choisissez l’archive chiffrée."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Encrypted archive"
@@ -761,25 +765,27 @@ msgstr "Archive chiffrée"
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Everything this account holds, sealed with a passphrase you choose."
 msgstr ""
-"Tout le contenu de ce compte, scellé par une phrase de passe de votre choix."
+"Tout le contenu de vos coffres, protégé par une phrase de passe de votre "
+"choix."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Readable by another password manager"
-msgstr "Lisible par un autre gestionnaire de mots de passe"
+msgstr "Fichier pour un autre gestionnaire de mots de passe"
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
 "Plain text. Every password in the file can be read by anyone who opens it."
 msgstr ""
-"En clair. Quiconque ouvre le fichier peut lire chacun de ses mots de passe."
+"Non chiffré : toute personne qui ouvre le fichier peut lire vos mots de "
+"passe."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
 "Nothing but this passphrase protects the file. Lose it and the archive is "
 "lost with it - keep it with your emergency kit."
 msgstr ""
-"Seule cette phrase de passe protège le fichier. Perdez-la et l’archive est "
-"perdue avec elle - conservez-la avec votre kit de secours."
+"Seule cette phrase de passe protège le fichier. Conservez-la avec votre kit "
+"de secours : sans elle, l’archive sera irrécupérable."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Archive passphrase"
@@ -797,56 +803,53 @@ msgstr "Générer une phrase de passe"
 msgid ""
 "A generated passphrase is recommended: press the dice, or type your own."
 msgstr ""
-"Une phrase de passe générée est recommandée : cliquez sur les dés, ou "
-"saisissez la vôtre."
+"Cliquez sur les dés pour en générer une (recommandé), ou saisissez la vôtre."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
 "Generated passphrase applied. Show or copy it, and keep it with your "
 "emergency kit."
 msgstr ""
-"Phrase de passe générée appliquée. Affichez-la ou copiez-la, et conservez-la "
-"avec votre kit de secours."
+"Phrase de passe générée. Affichez-la ou copiez-la, puis conservez-la avec "
+"votre kit de secours."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
 "The field follows the generator: the passphrase shown below is the one that "
 "will seal the archive."
-msgstr ""
-"Le champ suit le générateur : la phrase de passe affichée ci-dessous est "
-"celle qui scellera l’archive."
+msgstr "C’est la phrase de passe affichée ci-dessous qui protégera l’archive."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Your own passphrase: confirm it below."
-msgstr "Votre propre phrase de passe : confirmez-la ci-dessous."
+msgstr "Confirmez votre phrase de passe ci-dessous."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Checking this passphrase..."
-msgstr "Vérification de cette phrase de passe..."
+msgstr "Vérification de la phrase de passe..."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
 "At least 12 characters, and strong enough to resist guessing: nothing else "
 "protects this file."
 msgstr ""
-"Au moins 12 caractères, et assez robuste pour résister aux tentatives : rien "
-"d’autre ne protège ce fichier."
+"Au moins 12 caractères et difficile à deviner : rien d’autre ne protège ce "
+"fichier."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
 "This passphrase appears in known data breaches, so it is among the first an "
 "attacker tries. Choose another."
 msgstr ""
-"Cette phrase de passe figure dans des fuites de données connues : c’est "
-"l’une des premières qu’un attaquant essaie. Choisissez-en une autre."
+"Cette phrase de passe figure dans des fuites de données connues : c’est "
+"l’une des premières qu’un pirate essaiera. Choisissez-en une autre."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid ""
 "Too weak to protect an archive on its own: raise it to Strong in the "
 "generator."
 msgstr ""
-"Trop faible pour protéger une archive à elle seule : montez-la à Robuste "
-"dans le générateur."
+"Trop faible pour protéger une archive à elle seule : allongez-la dans le "
+"générateur jusqu’au niveau « Robuste »."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Passphrases match"
@@ -859,8 +862,8 @@ msgstr "Les phrases de passe ne correspondent pas"
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "I chose this passphrase and understand it alone protects the file."
 msgstr ""
-"J’ai choisi cette phrase de passe et je comprends qu’elle seule protège le "
-"fichier."
+"J’ai choisi cette phrase de passe et je comprends qu’elle est la seule "
+"protection du fichier."
 
 #: ui/templates/vault/ui/partials/export_dialog.html
 msgid "Export anyway"
@@ -868,7 +871,7 @@ msgstr "Exporter quand même"
 
 #: ui/templates/vault/ui/partials/help_dialog.html
 msgid "About your vault"
-msgstr "À propos de votre coffre-fort"
+msgstr "À propos de votre coffre"
 
 #: ui/templates/vault/ui/partials/help_dialog.html
 msgid "Everything is encrypted here"
@@ -880,10 +883,10 @@ msgid ""
 "The server stores ciphertext it cannot read, and every record carries a "
 "signature from your account that it cannot forge."
 msgstr ""
-"Noms, mots de passe et notes sont scellés dans cette page avant tout envoi. "
-"Le serveur stocke un texte chiffré qu’il ne peut pas lire, et chaque "
-"enregistrement porte une signature de votre compte qu’il ne peut pas "
-"falsifier."
+"Les noms, mots de passe et notes sont chiffrés dans cette page avant tout "
+"envoi. Le serveur ne stocke que des données qu’il ne peut pas lire, et "
+"chaque élément porte la signature de votre compte, que le serveur ne peut "
+"pas falsifier."
 
 #: ui/templates/vault/ui/partials/help_dialog.html
 msgid "Your master password cannot be reset"
@@ -897,16 +900,16 @@ msgid ""
 "device that does not remember the key, losing either one locks you out for "
 "good. Keep the key somewhere you would still have if you lost this device."
 msgstr ""
-"Il ne quitte jamais cette page, donc personne - ni un administrateur, ni le "
-"serveur - ne peut le récupérer, ni les coffres-forts qu’il ouvre. Votre clé "
-"de récupération n’est pas un contournement mais l’autre moitié du verrou : "
-"le déverrouillage demande les deux, donc sur un appareil qui ne mémorise pas "
-"la clé, perdre l’un ou l’autre vous enferme dehors pour de bon. Gardez la "
-"clé là où vous l’auriez encore si vous perdiez cet appareil."
+"Il ne quitte jamais cette page : personne, ni un administrateur ni le "
+"serveur, ne peut le retrouver ni ouvrir vos coffres à votre place. Votre clé "
+"de récupération ne permet pas de s’en passer : il faut les deux pour "
+"déverrouiller. Sur un appareil qui n’a pas mémorisé la clé, perdre l’un ou "
+"l’autre vous prive définitivement de vos coffres. Gardez donc la clé dans un "
+"endroit accessible même si vous perdez cet appareil."
 
 #: ui/templates/vault/ui/partials/help_dialog.html
 msgid "The vault locks itself"
-msgstr "Le coffre-fort se verrouille tout seul"
+msgstr "Le coffre se verrouille tout seul"
 
 #: ui/templates/vault/ui/partials/help_dialog.html
 msgid ""
@@ -915,36 +918,36 @@ msgid ""
 "the sidebar."
 msgstr ""
 "Après quelques minutes d’inactivité, les clés sont effacées de la mémoire et "
-"l’écran se vide. Le délai se règle dans les Préférences, à côté du compte à "
-"rebours de la barre latérale."
+"l’écran se vide. Ce délai se règle dans les préférences de la barre "
+"latérale, et le temps restant s’affiche à côté de « Verrouiller »."
 
 #: ui/templates/vault/ui/partials/move_dialog.html
 msgid "no folder"
-msgstr "aucun dossier"
+msgstr "sans dossier"
 
 #: ui/templates/vault/ui/partials/move_dialog.html
 msgid "here now"
-msgstr "ici actuellement"
+msgstr "actuel"
 
 #: ui/templates/vault/ui/partials/no_vault.html
 msgid "No vault yet"
-msgstr "Aucun coffre-fort pour l’instant"
+msgstr "Aucun coffre pour l’instant"
 
 #: ui/templates/vault/ui/partials/no_vault.html
 msgid ""
 "A vault gathers your passwords under its own key, sealed to your account."
 msgstr ""
-"Un coffre-fort rassemble vos mots de passe sous sa propre clé, scellée à "
-"votre compte."
+"Un coffre regroupe vos mots de passe et les protège avec sa propre clé, liée "
+"à votre compte."
 
 #: ui/templates/vault/ui/partials/no_vault.html
 msgid "Create a vault"
-msgstr "Créer un coffre-fort"
+msgstr "Créer un coffre"
 
 #: ui/templates/vault/ui/partials/opening_key_field.html
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "From your emergency kit. Dashes and case are ignored."
-msgstr "Depuis votre kit de secours. Tirets et casse ignorés."
+msgstr "Voir votre kit de secours. Tirets et majuscules facultatifs."
 
 #: ui/templates/vault/ui/partials/opening_key_field.html
 msgid "Recovery key remembered on this device. It is used without being shown."
@@ -954,7 +957,7 @@ msgstr ""
 
 #: ui/templates/vault/ui/partials/opening_key_field.html
 msgid "Use another key"
-msgstr "Autre clé"
+msgstr "Utiliser une autre clé"
 
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "Change master password"
@@ -965,8 +968,8 @@ msgid ""
 "Your vaults are not re-encrypted. Your current password keeps working until "
 "you unlock with the new one."
 msgstr ""
-"Vos coffres-forts ne sont pas rechiffrés. Votre mot de passe actuel reste "
-"valable jusqu’à ce que vous déverrouilliez avec le nouveau."
+"Vos coffres ne seront pas rechiffrés. Votre mot de passe actuel reste "
+"valable jusqu’au premier déverrouillage avec le nouveau."
 
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "Current master password"
@@ -978,7 +981,7 @@ msgstr "Nouveau mot de passe principal"
 
 #: ui/templates/vault/ui/partials/password_dialog.html
 msgid "Confirm it"
-msgstr "Confirmez-le"
+msgstr "Confirmer le nouveau mot de passe"
 
 #: ui/templates/vault/ui/partials/password_floor_checklist.html
 msgid "At least 12 characters"
@@ -994,28 +997,28 @@ msgstr "Les deux saisies sont identiques"
 
 #: ui/templates/vault/ui/partials/password_floor_checklist.html
 msgid "Not found in any known data breach"
-msgstr "Absent de toute fuite de données connue"
+msgstr "Absent des fuites de données connues"
 
 #: ui/templates/vault/ui/partials/password_floor_checklist.html
 msgid "Checking known data breaches..."
-msgstr "Vérification des fuites de données connues..."
+msgstr "Recherche dans les fuites de données connues..."
 
 #: ui/templates/vault/ui/partials/password_floor_checklist.html
 msgid "Found in a public data breach: choose another password"
-msgstr "Présent dans une fuite de données publique : choisissez-en un autre"
+msgstr "Présent dans une fuite de données : choisissez un autre mot de passe"
 
 #: ui/templates/vault/ui/partials/password_floor_checklist.html
 msgid "Breach check unavailable: you can still continue"
 msgstr ""
-"Vérification des fuites indisponible : vous pouvez tout de même continuer"
+"Vérification des fuites indisponible : vous pouvez quand même continuer"
 
 #: ui/templates/vault/ui/partials/recovery_key_dialog.html
 msgid ""
 "Your vaults are not re-encrypted. Your current key keeps working until you "
 "unlock with the new one."
 msgstr ""
-"Vos coffres-forts ne sont pas rechiffrés. Votre clé actuelle reste valable "
-"jusqu’à ce que vous déverrouilliez avec la nouvelle."
+"Vos coffres ne seront pas rechiffrés. Votre clé actuelle reste valable "
+"jusqu’au premier déverrouillage avec la nouvelle."
 
 #: ui/templates/vault/ui/partials/recovery_key_dialog.html
 msgid ""
@@ -1023,9 +1026,9 @@ msgid ""
 "photo of it, a shared computer that remembered it. A new one is created on "
 "this device and shown once."
 msgstr ""
-"Remplacez votre clé quand quelqu’un d’autre a pu la voir : un kit de secours "
-"perdu, une photo de ce kit, un ordinateur partagé qui l’a mémorisée. Une "
-"nouvelle clé est créée sur cet appareil et affichée une seule fois."
+"Remplacez votre clé si quelqu’un d’autre a pu la voir : kit de secours perdu "
+"ou pris en photo, ordinateur partagé qui l’avait mémorisée. Une nouvelle clé "
+"est créée sur cet appareil et ne s’affiche qu’une fois."
 
 #: ui/templates/vault/ui/partials/recovery_key_dialog.html
 msgid "Current recovery key"
@@ -1041,10 +1044,10 @@ msgid ""
 "below; your vault then locks and asks for it. Confirm before leaving this "
 "page: a vault that locks first discards this key."
 msgstr ""
-"Rien n’a encore changé. Cette clé remplace l’actuelle quand vous confirmez "
-"ci-dessous ; votre coffre-fort se verrouille alors et vous la demande. "
-"Confirmez avant de quitter cette page : si le coffre-fort se verrouille "
-"avant, cette clé est abandonnée."
+"Rien n’a encore changé. Cette clé remplacera l’actuelle quand vous "
+"confirmerez ci-dessous ; votre coffre se verrouillera alors et vous la "
+"demandera. Confirmez avant de quitter cette page : si le coffre se "
+"verrouille avant, cette clé sera annulée."
 
 #: ui/templates/vault/ui/partials/recovery_key_dialog.html
 msgid ""
@@ -1052,14 +1055,14 @@ msgid ""
 "only way into your vaults."
 msgstr ""
 "Conservez-la en lieu sûr, hors ligne. Avec votre mot de passe principal, "
-"c’est le seul moyen d’ouvrir vos coffres-forts."
+"c’est le seul moyen d’ouvrir vos coffres."
 
 #: ui/templates/vault/ui/partials/recovery_key_dialog.html
 msgid ""
 "I have saved my new recovery key. Without it, nobody can open my vaults."
 msgstr ""
-"J’ai conservé ma nouvelle clé de récupération. Sans elle, personne ne peut "
-"ouvrir mes coffres-forts."
+"J’ai mis ma nouvelle clé de récupération en lieu sûr. Sans elle, personne ne "
+"peut ouvrir mes coffres."
 
 #: ui/templates/vault/ui/partials/recovery_key_dialog.html
 #: ui/templates/vault/ui/partials/unlock_form.html
@@ -1072,8 +1075,8 @@ msgid ""
 "Anything that can run code on this page can then read it, so leave it off on "
 "a shared computer."
 msgstr ""
-"Tout ce qui peut exécuter du code sur cette page pourra alors la lire : "
-"laissez cette option désactivée sur un ordinateur partagé."
+"Tout code exécuté sur cette page pourra alors la lire : ne cochez pas cette "
+"case sur un ordinateur partagé."
 
 #: ui/templates/vault/ui/partials/recovery_key_dialog.html
 msgid "Replace my recovery key"
@@ -1081,7 +1084,7 @@ msgstr "Remplacer ma clé"
 
 #: ui/templates/vault/ui/partials/switcher_menu.html
 msgid "Nothing can be done with this vault"
-msgstr "Aucune action possible sur ce coffre-fort"
+msgstr "Aucune action possible"
 
 #: ui/templates/vault/ui/partials/tag_dialog.html
 msgctxt "tag preview"
@@ -1090,34 +1093,35 @@ msgstr "Aperçu"
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Remembered on this device"
-msgstr "Mémorisée sur cet appareil"
+msgstr "Déjà mémorisée"
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Needed on this device, alongside your password"
-msgstr "Requise sur cet appareil, avec votre mot de passe"
+msgstr "Également requise"
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Unlock your vaults"
-msgstr "Déverrouiller vos coffres-forts"
+msgstr "Déverrouillez vos coffres"
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid ""
 "Encrypted on this device. Your master password never leaves this browser."
 msgstr ""
-"Chiffré sur cet appareil. Votre mot de passe principal ne quitte jamais ce "
-"navigateur."
+"Vos données sont chiffrées sur cet appareil. Votre mot de passe principal ne "
+"quitte jamais ce navigateur."
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Password changed - unlock with your new password."
-msgstr "Mot de passe changé - déverrouillez avec le nouveau."
+msgstr "Mot de passe modifié. Utilisez le nouveau pour déverrouiller."
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Recovery key replaced - unlock with your new key."
-msgstr "Clé de récupération remplacée - déverrouillez avec la nouvelle."
+msgstr ""
+"Clé de récupération remplacée. Utilisez la nouvelle pour déverrouiller."
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Kept in this browser. It is used without being shown."
-msgstr "Conservée dans ce navigateur. Elle est utilisée sans être affichée."
+msgstr "Enregistrée dans ce navigateur et utilisée sans être affichée."
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Forget"
@@ -1129,7 +1133,7 @@ msgstr "Déverrouiller"
 
 #: ui/templates/vault/ui/partials/unlock_form.html
 msgid "Unlocking - the wait is deliberate"
-msgstr "Déverrouillage - l’attente est voulue"
+msgstr "Déverrouillage… ce délai est normal"
 
 #: ui/templates/vault/ui/partials/vault_switcher.html
 msgid "member"
@@ -1137,7 +1141,7 @@ msgstr "membre"
 
 #: ui/templates/vault/ui/partials/vault_switcher.html
 msgid "Find a vault"
-msgstr "Trouver un coffre-fort"
+msgstr "Rechercher un coffre"
 
 #: ui/templates/vault/ui/partials/vault_switcher.html
 msgid "tampered"
@@ -1145,11 +1149,11 @@ msgstr "altéré"
 
 #: ui/templates/vault/ui/partials/vault_switcher.html
 msgid "Vault options"
-msgstr "Options du coffre-fort"
+msgstr "Options du coffre"
 
 #: ui/templates/vault/ui/partials/vault_switcher.html
 msgid "No vault matches"
-msgstr "Aucun coffre-fort ne correspond"
+msgstr "Aucun coffre trouvé"
 
 #: user_settings.py
 msgctxt "vault sort"
@@ -1178,15 +1182,15 @@ msgstr "Modification"
 
 #: views/account.py
 msgid "You have no vault account."
-msgstr "Vous n’avez pas de compte de coffre-fort."
+msgstr "Votre coffre n’est pas encore configuré."
 
 #: views/account.py views/context.py
 msgid "Set up your vault account first."
-msgstr "Configurez d’abord votre compte de coffre-fort."
+msgstr "Configurez d’abord votre coffre."
 
 #: views/account.py
 msgid "Your vault account is already set up."
-msgstr "Votre compte de coffre-fort est déjà configuré."
+msgstr "Votre coffre est déjà configuré."
 
 #: views/account.py
 msgid "The account attestation does not verify."
@@ -1194,11 +1198,11 @@ msgstr "L’attestation du compte n’est pas valide."
 
 #: views/account.py
 msgid "The account envelope changed since it was read."
-msgstr "L’enveloppe du compte a changé depuis sa lecture."
+msgstr "L’enveloppe du compte a changé entre-temps."
 
 #: views/context.py
 msgid "Only the owner of the vault can do this."
-msgstr "Seul le propriétaire du coffre-fort peut faire cela."
+msgstr "Seul le propriétaire du coffre peut faire cela."
 
 #: views/context.py
 msgid "The signature does not verify."
@@ -1206,11 +1210,11 @@ msgstr "La signature n’est pas valide."
 
 #: views/context.py
 msgid "This changed since it was read. Read it again."
-msgstr "Cet élément a changé depuis sa lecture. Relisez-le."
+msgstr "Ces données ont changé entre-temps. Rechargez-les."
 
 #: views/context.py
 msgid "A row with this uuid already exists."
-msgstr "Une ligne porte déjà cet uuid."
+msgstr "Cet uuid est déjà utilisé."
 
 #: views/context.py
 msgid "A folder cannot sit inside itself."
@@ -1218,52 +1222,53 @@ msgstr "Un dossier ne peut pas se contenir lui-même."
 
 #: views/context.py
 msgid "The entry could not be validated."
-msgstr "L’entrée n’a pas pu être validée."
+msgstr "L’élément n’a pas pu être validé."
 
 #: views/context.py views/entries.py
 msgid "This entry is not in the trash."
-msgstr "Cette entrée n’est pas dans la corbeille."
+msgstr "Cet élément n’est pas dans la corbeille."
 
 #: views/context.py views/entries.py
 msgid "This entry is in the trash."
-msgstr "Cette entrée est dans la corbeille."
+msgstr "Cet élément est dans la corbeille."
 
 #: views/context.py
 msgid "An entry signature does not verify."
-msgstr "La signature d’une entrée n’est pas valide."
+msgstr "La signature d’un élément n’est pas valide."
 
 #: views/context.py
 msgid "Name every subfolder of the folders to delete."
-msgstr "Citez chaque sous-dossier des dossiers à supprimer."
+msgstr "Indiquez aussi tous les sous-dossiers des dossiers à supprimer."
 
 #: views/context.py
 msgid "An entry changed while the deletion was running."
-msgstr "Une entrée a changé pendant la suppression."
+msgstr "Un élément a changé pendant la suppression."
 
 #: views/entries.py
 msgid "An entry left the trash while it was being emptied."
-msgstr "Une entrée a quitté la corbeille pendant qu’elle se vidait."
+msgstr "Un élément a quitté la corbeille pendant que vous la vidiez."
 
 #: views/folders.py
 msgid "The folder still holds entries."
-msgstr "Le dossier contient encore des entrées."
+msgstr "Le dossier contient encore des éléments."
 
 #: views/folders.py
 msgid "The entries sent are not those of these folders."
-msgstr "Les entrées envoyées ne sont pas celles de ces dossiers."
+msgstr "Les éléments envoyés ne correspondent pas à ceux de ces dossiers."
 
 #: views/migration.py
 msgid "An item names a row that is not in this vault."
-msgstr "Un élément désigne une ligne absente de ce coffre-fort."
+msgstr "L’un des objets n’appartient pas à ce coffre."
 
 #: views/migration.py
 msgid "A row changed since it was read."
-msgstr "Une ligne a changé depuis sa lecture."
+msgstr "Une donnée a changé entre-temps."
 
 #: views/tags.py
 msgid "Entries still carry this tag."
-msgstr "Des entrées portent encore cette étiquette."
+msgstr "Cette étiquette est encore utilisée."
 
 #: views/tags.py
 msgid "The entries sent are not those that carry these tags."
-msgstr "Les entrées envoyées ne sont pas celles qui portent ces étiquettes."
+msgstr ""
+"Les éléments envoyés ne correspondent pas à ceux qui portent ces étiquettes."

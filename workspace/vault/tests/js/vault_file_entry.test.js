@@ -49,7 +49,9 @@ function browser(rows, options = {}) {
       URLSearchParams: globalThis.URLSearchParams,
       document: {
         getElementById: (id) =>
-          id === 'vault-uuid' ? { textContent: JSON.stringify(VAULT_UUID) } : null,
+          id === 'vault-uuid'
+            ? { textContent: JSON.stringify(VAULT_UUID) }
+            : (options.elements || {})[id] || null,
         addEventListener() {},
       },
       location: { search: '' },
@@ -69,6 +71,7 @@ function browser(rows, options = {}) {
           value === RESIGNABLE ? Uint8Array.of(1) : value === BROKEN ? Uint8Array.of(9) : value,
         mayResign: (id) => id !== 9,
       },
+      ...options.globals,
     },
   );
 
@@ -643,6 +646,23 @@ test('a selected row drags the whole selection', () => {
   assert.deepStrictEqual(Array.from(component.draggedUuids), ['e-1', 'e-3']);
   assert.equal(event.dataTransfer.effectAllowed, 'move');
   assert.equal(event.data['application/x-vault-entries'], 'e-1,e-3');
+});
+
+test('a dragged selection says how many entries follow, in the language of the page', () => {
+  const ghost = { textContent: '' };
+  const { component } = browser([{ uuid: 'e-1' }, { uuid: 'e-2' }], {
+    elements: { 'drag-ghost': ghost },
+    globals: { ngettext: (one, many, count) => (count === 1 ? '%(count)s élément' : '%(count)s éléments') },
+  });
+  component.selected = ['e-1', 'e-2'];
+  const event = dragEvent();
+  let picture = null;
+  event.dataTransfer.setDragImage = (element) => { picture = element; };
+
+  component.onEntryDragStart(event, component.entries[0]);
+
+  assert.equal(ghost.textContent, '2 éléments');
+  assert.equal(picture, ghost);
 });
 
 test('an unselected row drags alone', () => {

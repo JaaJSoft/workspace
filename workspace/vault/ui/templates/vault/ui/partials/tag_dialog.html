@@ -7,6 +7,7 @@
   The colour comes from the shared palette every other tag in the application
   uses, through the picker those tags already have.
 {% endcomment %}
+{% translate "Tag" as unnamed_tag %}
 <template x-if="tagDraft">
   <div class="modal modal-open">
     <div class="modal-box max-w-sm">
@@ -29,7 +30,7 @@
 
         <div class="flex items-center gap-2 text-sm">
           <span class="opacity-60">{% translate "Preview" context "tag preview" %}</span>
-          <tag-chip :name="tagDraft.name || 'Tag'" :color="tagDraft.color" size="sm"></tag-chip>
+          <tag-chip :name="tagDraft.name || '{{ unnamed_tag|escapejs }}'" :color="tagDraft.color" size="sm"></tag-chip>
         </div>
 
         <div class="modal-action">

@@ -7,6 +7,8 @@
 {% translate "Reveal the authenticator key" as reveal_totp %}
 {% translate "Created %(date)s" context "vault entry" as created_on %}
 {% translate "Modified %(date)s" context "vault entry" as modified_on %}
+{# Translators: how long an authenticator code is still valid, "12s". #}
+{% translate "%(seconds)ss" as seconds_left %}
 {% comment %}
   What a row is, without opening what it keeps.
 
@@ -113,7 +115,7 @@
             <span
               class="text-xs opacity-50 tabular-nums"
               x-show="totp && !totp.unreadable"
-              x-text="totp ? totp.secondsLeft + 's' : ''"
+              x-text="totp ? interpolate('{{ seconds_left|escapejs }}', { seconds: totp.secondsLeft }, true) : ''"
             ></span>
             <button
               type="button"

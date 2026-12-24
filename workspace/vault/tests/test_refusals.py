@@ -269,7 +269,7 @@ class RefusalLanguageTests(RefusalCase):
         forbidden = self.client.delete(f"{V}/vaults/{self.shared.uuid}")
         self.assertEqual(
             forbidden.json(),
-            {"detail": "Seul le propriétaire du coffre-fort peut faire cela."},
+            {"detail": "Seul le propriétaire du coffre peut faire cela."},
         )
         unsigned = self.client.patch(
             f"{V}/vaults/{self.vault.uuid}",
@@ -290,7 +290,7 @@ class RefusalLanguageTests(RefusalCase):
         )
         self.assertEqual(
             stale.json(),
-            {"detail": "Cet élément a changé depuis sa lecture. Relisez-le."},
+            {"detail": "Ces données ont changé entre-temps. Rechargez-les."},
         )
         AccountIdentity.objects.filter(pk=self.identity.pk).update(
             state=AccountIdentity.State.PENDING
@@ -298,5 +298,5 @@ class RefusalLanguageTests(RefusalCase):
         no_account = self.client.post(f"{V}/vaults", {}, JSON)
         self.assertEqual(
             no_account.json(),
-            {"detail": "Configurez d’abord votre compte de coffre-fort."},
+            {"detail": "Configurez d’abord votre coffre."},
         )

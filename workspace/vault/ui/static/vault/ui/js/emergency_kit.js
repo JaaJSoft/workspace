@@ -39,18 +39,33 @@ window.vaultEmergencyKit = (function () {
     return (secretText.match(/.{1,4}/g) || []).join('-');
   }
 
+  // What the sheet says, in the words of the page.
+  function sheet(kit) {
+    // The date tells two kits of one account apart, so it is the day its
+    // owner saved it on, not the day it was in UTC.
+    const date = new Date().toLocaleDateString(window.getUserLocale(), {
+      dateStyle: 'long',
+      timeZone: window.getUserTimeZone(),
+    });
+    return {
+      title: gettext('Vault emergency kit'),
+      details: [
+        interpolate(gettext('Account: %(email)s'), { email: kit.email }, true),
+        interpolate(gettext('Server: %(url)s'), { url: window.location.origin }, true),
+        interpolate(gettext('Created: %(date)s'), { date }, true),
+      ],
+      keyLabel: gettext('Recovery key:'),
+      key: grouped(kit.secretText),
+      warning: gettext('Store this sheet offline. Together with your vault password it is the only way into your vault. Without it, nobody - not you, not the server operator - can recover what is inside.'),
+    };
+  }
+
   // Synchronous on purpose: the bundle has to be there already, so a click
   // either saves a file or throws where the caller can say so.
   function download(kit) {
-    const blob = window.vaultOnboardingTools.buildEmergencyKitPdf({
-      email: kit.email,
-      serverUrl: window.location.origin,
-      secretText: grouped(kit.secretText),
-      // The date tells two kits of one account apart, so it is the day its
-      // owner saved it on, not the day it was in UTC.
-      createdAt: window.userTzDayKey(new Date()),
-    });
-    window.downloadBlob(blob, 'vault-emergency-kit.pdf');
+    const blob = window.vaultOnboardingTools.buildEmergencyKitPdf(sheet(kit));
+    // Translators: the name of the PDF file, in lowercase ASCII letters and dashes.
+    window.downloadBlob(blob, `${gettext('vault-emergency-kit')}.pdf`);
   }
 
   return { load: load, grouped: grouped, download: download };

@@ -4,47 +4,34 @@
 // screens also need is the shared password-strength bundle under common.
 import { jsPDF } from 'jspdf';
 
-// What the kit prints, as text. Exported so the contents can be asserted
-// without parsing a PDF - and used by the builder below, so the two cannot
-// drift apart.
-export function emergencyKitFields({ email, serverUrl, secretText, createdAt }) {
-  return [
-    'Vault emergency kit',
-    `Account: ${email}`,
-    `Server: ${serverUrl}`,
-    `Created: ${createdAt}`,
-    'Recovery key:',
-    secretText,
-    'Store this sheet offline. Together with your vault password it is the',
-    'only way into your vault. Without it, nobody - not you, not the server',
-    'operator - can recover what is inside.',
-  ];
-}
-
 // The emergency kit is the only recovery path: lose the recovery key and the
 // vault is unrecoverable by design. It is built here, in the page, so the
 // value never reaches the server - a server-side PDF pipeline would break the
 // whole promise, which is why test_secret_never_posted.py exists.
-export function buildEmergencyKitPdf(kit) {
+//
+// Every word of the sheet comes from the caller (emergency_kit.js): no
+// translation is extracted from this file. The built-in PDF fonts only hold
+// the characters of Windows-1252, so a language written with others needs a
+// font embedded here first.
+export function buildEmergencyKitPdf({ title, details, keyLabel, key, warning }) {
   const doc = new jsPDF();
-  const lines = emergencyKitFields(kit);
   doc.setFontSize(18);
-  doc.text(lines[0], 20, 25);
+  doc.text(title, 20, 25);
   doc.setFontSize(11);
   let y = 40;
-  for (const line of lines.slice(1, 5)) {
+  for (const line of [...details, keyLabel]) {
     doc.text(line, 20, y);
     y += 8;
   }
   doc.setFont('courier', 'normal');
-  doc.text(lines[5], 20, y + 4);
+  doc.text(key, 20, y + 4);
   doc.setFont('helvetica', 'normal');
   y += 20;
-  for (const line of lines.slice(6)) {
+  for (const line of doc.splitTextToSize(warning, 170)) {
     doc.text(line, 20, y);
     y += 8;
   }
   return doc.output('blob');
 }
 
-window.vaultOnboardingTools = { emergencyKitFields, buildEmergencyKitPdf };
+window.vaultOnboardingTools = { buildEmergencyKitPdf };

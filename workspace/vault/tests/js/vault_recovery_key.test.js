@@ -112,7 +112,8 @@ function harness(overrides = {}) {
         : overrides.vaultOnboardingTools,
       document: overrides.document,
       downloadBlob: (blob, filename) => { kits.push({ blob, filename }); },
-      userTzDayKey: () => '2026-11-26',
+      getUserLocale: () => 'en-US',
+      getUserTimeZone: () => 'UTC',
       location: { origin: 'https://workspace.example' },
       CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
       dispatchEvent: (event) => {
@@ -373,12 +374,8 @@ test('the first step can be left while it prepares, the second not while a rotat
 test('the kit carries the new key and the account it belongs to', async () => {
   const h = await shown();
   await h.component.downloadKit();
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(h.kits[0])), {
-    email: 'owner@example.com',
-    serverUrl: 'https://workspace.example',
-    secretText: NEW_KEY_GROUPED,
-    createdAt: '2026-11-26',
-  });
+  assert.equal(h.kits[0].details[0], 'Account: owner@example.com');
+  assert.equal(h.kits[0].key, NEW_KEY_GROUPED);
   assert.equal(h.kits[1].filename, 'vault-emergency-kit.pdf');
   assert.deepStrictEqual(h.order, [], 'saving the kit sent something');
 });

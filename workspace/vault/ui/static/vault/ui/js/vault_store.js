@@ -236,7 +236,7 @@ window.vaultStore = function vaultStore() {
       const folders = this.visibleFolders().length;
       const entries = this.visibleEntries().length;
       const items = folders + entries;
-      const parts = [interpolate(ngettext('%(count)s item', '%(count)s items', items), { count: items }, true)];
+      const parts = [interpolate(npgettext('vault listing', '%(count)s item', '%(count)s items', items), { count: items }, true)];
       if (folders) {
         parts.push(interpolate(ngettext('%(count)s folder', '%(count)s folders', folders), { count: folders }, true));
       }

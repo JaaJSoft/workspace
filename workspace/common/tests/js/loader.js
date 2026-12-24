@@ -13,6 +13,7 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
  */
 const I18N_STUBS = {
   gettext: (msgid) => msgid,
+  gettext_noop: (msgid) => msgid,
   ngettext: (singular, plural, count) => (count === 1 ? singular : plural),
   pgettext: (context, msgid) => msgid,
   npgettext: (context, singular, plural, count) => (count === 1 ? singular : plural),

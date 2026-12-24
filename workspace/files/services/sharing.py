@@ -263,19 +263,28 @@ def revoke_share_link(file_obj, *, link_uuid, acting_user):
 
 def _revoke_links(links, *, acting_user):
     """Delete *links*, their file loaded, each with its line in the file's
-    history. Returns how many there were."""
+    history. Returns how many went: one revoked since they were read already
+    has its line."""
     if not links:
         return 0
     with transaction.atomic():
-        FileShareLink.objects.filter(pk__in=[link.pk for link in links]).delete()
+        held = set(
+            FileShareLink.objects.select_for_update()
+            .filter(pk__in=[link.pk for link in links])
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        FileShareLink.objects.filter(pk__in=held).delete()
         for link in links:
+            if link.pk not in held:
+                continue
             record_event(
                 link.file,
                 acting_user,
                 FileEvent.Action.LINK_REVOKED,
                 {"link_uuid": str(link.uuid)},
             )
-    return len(links)
+    return len(held)
 
 
 def revoke_expired_share_links(user):

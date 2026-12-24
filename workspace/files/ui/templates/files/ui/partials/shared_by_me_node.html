@@ -24,7 +24,7 @@
         title="{{ node.name }}"
         x-target.push="folder-browser"
       >{{ node.name }}</a>
-    {% elif node.viewable %}
+    {% elif node.viewable and not node.is_quarantined %}
       <a
         href="{% url 'files_ui:view_file' uuid=node.uuid %}"
         class="block truncate text-sm font-medium hover:text-module hover:underline"
@@ -32,7 +32,7 @@
         @click="openFile($event, { uuid: '{{ node.uuid|escapejs }}', name: '{{ node.name|escapejs }}', type: '{{ node.type|escapejs }}' })"
       >{{ node.name }}</a>
     {% else %}
-      <span class="block truncate text-sm font-medium" title="{{ node.name }}">{{ node.name }}</span>
+      {% include "files/ui/partials/node_name.html" with name=node.name is_quarantined=node.is_quarantined only %}
     {% endif %}
     {% if node.group_id and not node.parent_id %}
       <span class="block truncate text-xs text-base-content/60">{{ node.group.name }}</span>

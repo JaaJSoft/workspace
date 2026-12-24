@@ -3,24 +3,34 @@ they own, listed across their files and revoked from there."""
 
 import uuid
 from datetime import timedelta
+from unittest import skipUnless
 from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from workspace.files.models import File, FileEvent, FileShare, FileShareLink
-from workspace.files.queries import owned_share_links, sent_shares
+from workspace.files.actions import ActionRegistry
+from workspace.files.models import (
+    File,
+    FileEvent,
+    FileScan,
+    FileShare,
+    FileShareLink,
+)
+from workspace.files.queries import get_permission, owned_share_links, sent_shares
 from workspace.files.services import trash, tree
 from workspace.files.services.sharing import (
+    _revoke_links,
     create_share_link,
     revoke_expired_share_links,
+    revoke_share_link,
     share_file,
 )
 from workspace.files.tests.plans import instance_walks
@@ -99,6 +109,26 @@ class SentSharesTests(HandedOutFixture, TestCase):
         self.assertFalse(sent_shares(self.alice).exists())
         self.assertFalse(owned_share_links(self.alice).exists())
 
+    def test_every_file_listed_offers_the_share_action(self):
+        """The page puts its controls on every row without asking the registry."""
+        teams = self.file(self.bob, "teams.txt", parent=self.team_root)
+        for file_obj in (self.report, teams):
+            self.give(file_obj, self.alice, target_user=self.carol)
+
+        shares = list(sent_shares(self.alice))
+
+        self.assertEqual(len(shares), 2)
+        for share in shares:
+            self.assertTrue(
+                ActionRegistry.is_action_available(
+                    "share",
+                    self.alice,
+                    share.file,
+                    permission=get_permission(self.alice, share.file),
+                )
+            )
+
+    @skipUnless(connection.vendor == "sqlite", "SQLite query plans")
     def test_no_live_file_of_the_instance_is_walked(self):
         self.give(self.report, self.alice, target_user=self.carol)
         self.link(self.report, self.alice)
@@ -286,6 +316,19 @@ class RevokeExpiredLinksTests(HandedOutFixture, APITestCase):
             {(self.alice, str(link.uuid)) for link in expired},
         )
 
+    def test_a_link_revoked_since_it_was_read_is_not_revoked_twice(self):
+        gone, held = (self.expired_link(self.report, self.alice) for _ in range(2))
+        read = list(owned_share_links(self.alice).select_related("file"))
+        revoke_share_link(self.report, link_uuid=gone.uuid, acting_user=self.alice)
+
+        self.assertEqual(_revoke_links(read, acting_user=self.alice), 1)
+
+        revoked = FileEvent.objects.filter(action=FileEvent.Action.LINK_REVOKED)
+        self.assertCountEqual(
+            [event.metadata["link_uuid"] for event in revoked],
+            [str(gone.uuid), str(held.uuid)],
+        )
+
     def test_nothing_expired_writes_nothing(self):
         self.link(self.report, self.alice)
 
@@ -393,6 +436,7 @@ class SharedByMePageTests(HandedOutFixture, TestCase):
             self.client.get(f"{PAGE}?q=report"), "Revoke expired links"
         )
 
+    @skipUnless(connection.vendor == "sqlite", "SQLite query plans")
     def test_the_filtered_lists_walk_no_live_file_of_the_instance(self):
         self.give(self.report, self.alice, target_user=self.carol)
         self.link(self.report, self.alice)
@@ -464,6 +508,25 @@ class SharedByMePageTests(HandedOutFixture, TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertNotContains(self.client.get(PAGE), link.uuid)
         self.assertEqual(self.client.get(public).status_code, 404)
+
+    @override_settings(
+        FILES_MALWARE_SCAN_ENABLED=True, FILES_MALWARE_ON_DETECTION="block"
+    )
+    def test_a_quarantined_file_is_marked_and_does_not_open(self):
+        self.give(self.report, self.alice, target_user=self.carol)
+        opens = reverse("files_ui:view_file", args=[self.report.uuid])
+        self.assertContains(self.client.get(PAGE), opens)
+
+        FileScan.objects.create(
+            file=self.report,
+            status=FileScan.Status.INFECTED,
+            scanned_at=timezone.now(),
+        )
+
+        response = self.client.get(PAGE)
+        self.assertContains(response, "report.txt")
+        self.assertContains(response, "Quarantined: the malware scanner")
+        self.assertNotContains(response, opens)
 
     def test_the_page_needs_a_user(self):
         self.client.logout()

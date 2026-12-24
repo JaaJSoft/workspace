@@ -22,17 +22,19 @@ window.sharedByMe = function sharedByMe() {
     async changePermission(select, uuid) {
       const permission = select.value;
       select.disabled = true;
-      const done = await this._send(`/api/v1/files/shares/${uuid}`, {
+      const resp = await this._send(`/api/v1/files/shares/${uuid}`, {
         method: 'PATCH',
         body: { permission },
         failure: gettext('The permission could not be changed.'),
       });
       select.disabled = false;
-      if (!done) {
+      if (!resp?.ok) {
         select.value = select.dataset.permission;
         return;
       }
       select.dataset.permission = permission;
+      // The lists rendered again meanwhile may still show the former one.
+      if (!select.isConnected) this.refresh();
       AppAlert.success(gettext('Sharing updated'));
       window.dispatchEvent(new CustomEvent('shares-changed'));
     },
@@ -83,11 +85,12 @@ window.sharedByMe = function sharedByMe() {
       });
       if (!confirmed) return;
       this.busy = true;
-      const done = await this._send(url, { method, failure });
+      const resp = await this._send(url, { method, failure });
       this.busy = false;
-      if (!done) return;
+      if (!resp) return;
+      // Refused as well: the row may be about something no longer there.
       this.refresh();
-      window.dispatchEvent(new CustomEvent('shares-changed'));
+      if (resp.ok) window.dispatchEvent(new CustomEvent('shares-changed'));
     },
 
     // Narrows both lists to what is typed, each from its first rows.
@@ -108,7 +111,7 @@ window.sharedByMe = function sharedByMe() {
       this.$ajax(window.location.pathname + window.location.search, { target: 'shared-by-me-lists', focus: false });
     },
 
-    // Whether the request went through, the refusal shown when it did not.
+    // The answer, null without any. A refusal is shown to the user.
     async _send(url, { method, body, failure }) {
       let resp = null;
       try {
@@ -119,10 +122,12 @@ window.sharedByMe = function sharedByMe() {
           body: body ? JSON.stringify(body) : undefined,
         });
       } catch (_) {}
-      // Already gone is what a revocation asks for.
-      if (resp && (resp.ok || (method === 'DELETE' && resp.status === 404))) return true;
-      AppAlert.error(await window.apiErrorFrom(resp, failure));
-      return false;
+      if (!resp?.ok) {
+        // A 404 only says "Not found.", never what the user asked for.
+        const readable = resp?.status === 404 ? null : resp;
+        AppAlert.error(await window.apiErrorFrom(readable, failure));
+      }
+      return resp;
     },
   };
 };

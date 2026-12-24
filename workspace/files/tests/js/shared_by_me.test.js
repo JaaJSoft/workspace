@@ -54,7 +54,7 @@ function page({
 }
 
 function select(value, saved) {
-  return { value, disabled: false, dataset: { permission: saved } };
+  return { value, disabled: false, isConnected: true, dataset: { permission: saved } };
 }
 
 test('a permission is saved as soon as it is picked', async () => {
@@ -66,9 +66,18 @@ test('a permission is saved as soon as it is picked', async () => {
   assert.deepStrictEqual(seen.requests, [
     ['PATCH', '/api/v1/files/shares/s1', '{"permission":"rw"}'],
   ]);
-  assert.deepStrictEqual({ ...field }, { value: 'rw', disabled: false, dataset: field.dataset });
+  assert.deepStrictEqual([field.value, field.disabled], ['rw', false]);
+  assert.deepStrictEqual(seen.swaps, []);
   assert.equal(field.dataset.permission, 'rw');
   assert.deepStrictEqual(seen.events, ['shares-changed']);
+});
+
+test('a permission saved while the lists were rendered again shows in the new ones', async () => {
+  const { app, seen } = page({ answer: () => reply(200, {}) });
+
+  await app.changePermission({ ...select('rw', 'ro'), isConnected: false }, 's1');
+
+  assert.equal(seen.swaps.length, 1);
 });
 
 test('a refused permission goes back to the one that holds, and says why', async () => {
@@ -108,12 +117,15 @@ test('a revocation the user backs out of sends nothing', async () => {
   assert.deepStrictEqual(seen.requests, []);
 });
 
-test('a share someone else already revoked counts as revoked', async () => {
+// 404 is also what a share answers once its file is in the trash, and a
+// restored file is shared again.
+test('a share that cannot be found is not said to be revoked, and leaves the list', async () => {
   const { app, seen } = page({ answer: () => reply(404, { detail: 'Not found.' }) });
 
   await app.revokeShare('s1', 'a.txt');
 
-  assert.deepStrictEqual(seen.errors, []);
+  assert.deepStrictEqual(seen.errors, ['The access could not be revoked.']);
+  assert.deepStrictEqual(seen.events, []);
   assert.equal(seen.swaps.length, 1);
 });
 

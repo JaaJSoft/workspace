@@ -3,7 +3,7 @@
 A share and a link are each a resource: listed and created under the file,
 changed and removed at their own address. Sharing is the file's `share`
 action, so only who manages the file gets past a 403, save for the share that
-names the caller: it is theirs to give up.
+names the caller: it is theirs to read and to give up.
 """
 
 from django.utils.translation import gettext as _
@@ -16,9 +16,9 @@ from rest_framework.generics import (
     RetrieveDestroyAPIView,
 )
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from ..actions import ActionRegistry
+from ..filters import FileShareFilter
 from ..models import File, FileShare, FileShareLink
 from ..queries import FilePermission, owned_files_qs, owned_share_links
 from ..serializers import (
@@ -29,7 +29,7 @@ from ..serializers import (
 from ..services.share_notifications import notify_share_targets
 from ..services.sharing import (
     create_share_link,
-    leave_share,
+    remove_own_share,
     revoke_share_link,
     share_file,
     unshare_file,
@@ -72,7 +72,11 @@ def _shares(file_obj):
 @extend_schema_view(
     get=extend_schema(
         summary="List who a file is shared with",
-        description="The users, groups and projects, oldest share first.",
+        description=(
+            "The users, groups and projects, oldest share first. Someone who "
+            "only reads the file, or only writes its content, is listed the "
+            "share that names them and no other."
+        ),
     ),
     post=extend_schema(
         summary="Share a file",
@@ -86,8 +90,8 @@ class FileShareListView(NodeMixin, ListCreateAPIView):
     queryset = FileShare.objects.none()
     serializer_class = FileShareSerializer
     pagination_class = None
+    filterset_class = FileShareFilter
     node_kwarg = "file_uuid"
-    needs = {"GET": FilePermission.EDIT}
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -96,7 +100,10 @@ class FileShareListView(NodeMixin, ListCreateAPIView):
             _require_sharing(request.user, self.node, self.permission)
 
     def get_queryset(self):
-        return _shares(self.node)
+        shares = _shares(self.node)
+        if self.permission < FilePermission.EDIT:
+            return shares.filter(shared_with=self.request.user)
+        return shares
 
     def get_serializer_context(self):
         return {**super().get_serializer_context(), "file": getattr(self, "node", None)}
@@ -198,7 +205,7 @@ class FileShareDetailView(GenericAPIView):
     )
     def delete(self, request, uuid):
         share = self.get_object()
-        if share.shared_with_id == request.user.pk and leave_share(
+        if share.shared_with_id == request.user.pk and remove_own_share(
             self.node, user=request.user
         ):
             return Response(status=status.HTTP_204_NO_CONTENT)
@@ -216,24 +223,6 @@ class FileShareDetailView(GenericAPIView):
             url="",
             **targets,
         )
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-@extend_schema(tags=["Files - Sharing"])
-class FileLeaveView(NodeMixin, APIView):
-    @extend_schema(
-        summary="Leave a file shared with the caller",
-        description=(
-            "Give up the share that names the caller. The file, and its other "
-            "shares, stay as they are. A file that reaches the caller through "
-            "a group or a project follows their membership: 403."
-        ),
-        request=None,
-        responses={204: None},
-    )
-    def post(self, request, uuid):
-        if not leave_share(self.node, user=request.user):
-            raise PermissionDenied()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

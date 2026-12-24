@@ -77,7 +77,7 @@ class ActionRegistryTests(TestCase):
             "optimize",
             "properties",
             "analyze_storage",
-            "leave_share",
+            "remove_own_share",
             "delete",
             "restore",
             "purge",

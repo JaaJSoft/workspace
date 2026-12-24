@@ -20,7 +20,7 @@ from workspace.files.queries import (
     shared_files_qs,
 )
 from workspace.files.services import trash, tree
-from workspace.files.services.sharing import leave_share
+from workspace.files.services.sharing import remove_own_share
 from workspace.notifications.models import Notification
 from workspace.projects.models import Project, ProjectMember
 
@@ -126,8 +126,20 @@ class ShareeTests(ShareResourceFixture):
         # The refusal names nobody the file is shared with.
         self.assertNotIn("other", response.content.decode())
 
-    def test_they_cannot_list_who_it_is_shared_with(self):
-        self.assertRefused(self.client.get(self.shares_url))
+    def test_they_are_listed_their_own_share_alone(self):
+        response = self.client.get(self.shares_url)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            [row["uuid"] for row in response.json()], [str(self.share.uuid)]
+        )
+        self.assertNotIn("other", response.content.decode())
+
+    def test_asking_for_the_share_of_someone_else_finds_nothing(self):
+        for params in ({"user": self.other.pk}, {"user_username": "other"}):
+            with self.subTest(params=params):
+                response = self.client.get(self.shares_url, params)
+                self.assertEqual((response.status_code, response.json()), (200, []))
 
     def test_they_cannot_share_it_further(self):
         for body in (
@@ -174,12 +186,18 @@ class ShareeTests(ShareResourceFixture):
         self.assertFalse(Notification.objects.exists())
 
 
-class LeaveShareTests(ShareResourceFixture):
+class RemoveOwnShareTests(ShareResourceFixture):
     """A recipient gives up the share that names them, and nothing else."""
 
-    def leave(self, user, file_uuid=None):
+    def remove(self, user, share):
         self.client.force_authenticate(user)
-        return self.client.post(f"/api/v1/files/{file_uuid or self.file.uuid}/leave")
+        return self.client.delete(self.share_url(share))
+
+    def listed(self, caller, **params):
+        self.client.force_authenticate(caller)
+        response = self.client.get(self.shares_url, params)
+        self.assertEqual(response.status_code, 200, response.content)
+        return [row["uuid"] for row in response.json()]
 
     def offered(self, user):
         self.client.force_authenticate(user)
@@ -188,28 +206,30 @@ class LeaveShareTests(ShareResourceFixture):
             {"uuids": [str(self.file.uuid)]},
             format="json",
         ).json()
-        return "leave_share" in answer["files"][str(self.file.uuid)]
+        return "remove_own_share" in answer["files"][str(self.file.uuid)]
 
     def assertRefused(self, user):
         self.assertFalse(self.offered(user))
-        self.assertEqual(self.leave(user).status_code, 403)
-        self.assertFalse(leave_share(self.file, user=user))
+        self.assertFalse(remove_own_share(self.file, user=user))
 
     def test_a_recipient_drops_the_file_whatever_the_share_allows(self):
-        for user in (self.sharee, self.other):
+        for user, share in (
+            (self.sharee, self.share),
+            (self.other, self.others_share),
+        ):
             with self.subTest(user=user.username):
                 self.assertTrue(self.offered(user))
                 self.assertIn(self.file, shared_files_qs(user))
 
-                response = self.leave(user)
+                response = self.remove(user, share)
 
                 self.assertEqual(response.status_code, 204, response.content)
                 self.assertNotIn(self.file, shared_files_qs(user))
                 self.assertFalse(can_access(user, self.file))
         self.assertTrue(can_access(self.owner, self.file))
 
-    def test_the_other_shares_stay_and_the_history_says_who_left(self):
-        self.leave(self.sharee)
+    def test_the_other_shares_stay_and_the_history_says_who_did_it(self):
+        self.remove(self.sharee, self.share)
 
         self.assertEqual(self.permissions(), {"other": "ro"})
         event = FileEvent.objects.get(file=self.file, action="unshared")
@@ -217,8 +237,8 @@ class LeaveShareTests(ShareResourceFixture):
         self.assertEqual(event.metadata["shared_with_id"], self.sharee.pk)
         self.assertFalse(Notification.objects.exists())
 
-    def test_the_timeline_tells_leaving_from_being_removed(self):
-        self.leave(self.sharee)
+    def test_the_timeline_tells_it_from_a_revoked_access(self):
+        self.remove(self.sharee, self.share)
         self.client.force_authenticate(self.owner)
         self.client.delete(self.share_url(self.others_share))
         self.client.force_login(self.owner)
@@ -228,7 +248,7 @@ class LeaveShareTests(ShareResourceFixture):
         self.assertEqual(html.count("removed this from their shares"), 1)
         self.assertEqual(html.count("'s access"), 1)
 
-    def test_the_owner_has_nothing_to_leave(self):
+    def test_the_owner_has_no_share_of_their_own(self):
         self.assertRefused(self.owner)
         self.assertEqual(self.permissions(), {"sharee": "rw", "other": "ro"})
 
@@ -247,45 +267,58 @@ class LeaveShareTests(ShareResourceFixture):
                 self.assertTrue(can_access(self.stranger, self.file))
 
                 self.assertRefused(self.stranger)
-                self.assertEqual(
-                    self.client.delete(self.share_url(share)).status_code, 404
-                )
+                self.assertEqual(self.listed(self.stranger), [])
+                self.assertEqual(self.remove(self.stranger, share).status_code, 404)
 
                 self.assertTrue(FileShare.objects.filter(pk=share.pk).exists())
                 share.delete()
 
-    def test_leaving_keeps_the_share_of_a_group(self):
+    def test_the_share_of_a_group_stays(self):
         team = Group.objects.create(name="Team")
         self.sharee.groups.add(team)
         FileShare.objects.create(
             file=self.file, shared_by=self.owner, shared_with_group=team
         )
 
-        self.assertEqual(self.leave(self.sharee).status_code, 204)
+        self.assertEqual(self.remove(self.sharee, self.share).status_code, 204)
 
         self.assertEqual(get_permission(self.sharee, self.file), FilePermission.VIEW)
         self.assertRefused(self.sharee)
 
-    def test_a_file_out_of_reach_answers_like_an_unknown_one(self):
-        self.leave(self.sharee)
+    def test_a_share_removed_already_answers_like_an_unknown_one(self):
+        self.remove(self.sharee, self.share)
 
-        for user in (self.stranger, self.sharee):
-            with self.subTest(user=user.username):
-                self.assertFalse(self.offered(user))
-                hidden = self.leave(user)
-                absent = self.leave(user, uuid.uuid4())
-                self.assertEqual(hidden.status_code, 404)
-                self.assertEqual(
-                    (hidden.status_code, hidden.content),
-                    (absent.status_code, absent.content),
-                )
+        self.assertFalse(self.offered(self.sharee))
+        again = self.remove(self.sharee, self.share)
+        absent = self.remove(self.sharee, uuid.uuid4())
+        self.assertEqual(again.status_code, 404)
+        self.assertEqual(
+            (again.status_code, again.content), (absent.status_code, absent.content)
+        )
 
-    def test_a_trashed_file_is_not_left(self):
+    def test_someone_who_manages_the_file_finds_their_own_share(self):
+        """A group's member, also named by a share: theirs is told apart."""
+        team = Group.objects.create(name="Team")
+        self.owner.groups.add(team)
+        self.sharee.groups.add(team)
+        root = tree.create_folder(self.owner, "Team", group=team)
+        self.file = tree.create_file(self.owner, "plan.md", parent=root)
+        self.shares_url = f"/api/v1/files/{self.file.uuid}/shares"
+        own = self._share(self.sharee, FileShare.Permission.READ_ONLY)
+        others = self._share(self.other, FileShare.Permission.READ_ONLY)
+
+        self.assertEqual(self.listed(self.sharee), [str(own.uuid), str(others.uuid)])
+        self.assertEqual(self.listed(self.sharee, user="me"), [str(own.uuid)])
+        self.assertEqual(self.remove(self.sharee, own).status_code, 204)
+        self.assertEqual(self.permissions(), {"other": "ro"})
+        self.assertFalse(Notification.objects.exists())
+
+    def test_a_trashed_file_keeps_its_shares(self):
         trash.soft_delete(self.file, acting_user=self.owner)
 
         self.assertFalse(self.offered(self.sharee))
-        self.assertEqual(self.leave(self.sharee).status_code, 404)
-        self.assertFalse(leave_share(self.file, user=self.sharee))
+        self.assertEqual(self.remove(self.sharee, self.share).status_code, 404)
+        self.assertFalse(remove_own_share(self.file, user=self.sharee))
         # The share is there again once the owner restores the file.
         self.assertEqual(self.permissions(), {"sharee": "rw", "other": "ro"})
 

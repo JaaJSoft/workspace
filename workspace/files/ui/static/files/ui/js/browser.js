@@ -131,8 +131,8 @@ window.fileBrowser = function fileBrowser() {
           case 'delete':
             this.confirmDelete(uuid, name, nodeType, !!e.detail.isGroupFolder);
             break;
-          case 'leave_share':
-            this.confirmLeaveShare(uuid, name);
+          case 'remove_own_share':
+            this.confirmRemoveOwnShare(uuid, name);
             break;
           case 'restore':
             this.confirmRestore(uuid, name, nodeType);
@@ -332,7 +332,7 @@ window.fileBrowser = function fileBrowser() {
 
     // Give up the share that names the user. Always asked: only the owner can
     // give the file back.
-    async confirmLeaveShare(uuid, name) {
+    async confirmRemoveOwnShare(uuid, name) {
       const confirmed = await AppDialog.confirm({
         title: gettext('Remove from my shares?'),
         message: interpolate(
@@ -348,7 +348,7 @@ window.fileBrowser = function fileBrowser() {
       if (!confirmed) return;
       this._startLoading(uuid);
       try {
-        await window.fileActions.leaveShare(uuid);
+        await window.fileActions.removeOwnShare(uuid);
         this.refreshFolderBrowser([uuid]);
       } catch (error) {
         window.AppAlert.error(error.message);

@@ -8,6 +8,9 @@ const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
 const { API_ERROR_SCRIPTS, reply } = require('./api');
 
+// The one share a recipient is listed: theirs.
+const OWN = reply(200, [{ uuid: 'share-1' }]);
+
 function makeBrowser(answer, { confirmed = true } = {}) {
   const requests = [];
   const alerts = [];
@@ -26,8 +29,9 @@ function makeBrowser(answer, { confirmed = true } = {}) {
     AppAlert: { error: (message) => alerts.push(message) },
     AppDialog: { confirm: async () => confirmed },
     fetch: async (url, options) => {
-      requests.push(`${options.method} ${url}`);
-      return answer;
+      const method = options.method || 'GET';
+      requests.push(`${method} ${url}`);
+      return method === 'GET' ? OWN : answer;
     },
   });
   const browser = ctx.fileBrowser();
@@ -36,12 +40,12 @@ function makeBrowser(answer, { confirmed = true } = {}) {
   return { browser, requests, alerts, refreshed, listeners };
 }
 
-test('a confirmed removal leaves the share and places the row again', async () => {
+test('a confirmed removal deletes the share that names the user and places the row again', async () => {
   const { browser, requests, alerts, refreshed } = makeBrowser(reply(204));
 
-  await browser.confirmLeaveShare('a', 'report.pdf');
+  await browser.confirmRemoveOwnShare('a', 'report.pdf');
 
-  assert.deepEqual(requests, ['POST /api/v1/files/a/leave']);
+  assert.deepEqual(requests, ['GET /api/v1/files/a/shares?user=me', 'DELETE /api/v1/files/shares/share-1']);
   assert.deepEqual(refreshed, ['a']);
   assert.deepEqual(alerts, []);
 });
@@ -49,28 +53,28 @@ test('a confirmed removal leaves the share and places the row again', async () =
 test('a removal not confirmed asks nothing of the server', async () => {
   const { browser, requests, refreshed } = makeBrowser(reply(204), { confirmed: false });
 
-  await browser.confirmLeaveShare('a', 'report.pdf');
+  await browser.confirmRemoveOwnShare('a', 'report.pdf');
 
   assert.deepEqual(requests, []);
   assert.deepEqual(refreshed, []);
 });
 
 test('a refused removal says why and leaves the listing alone', async () => {
-  const { browser, alerts, refreshed } = makeBrowser(reply(403, { detail: 'Not yours to leave.' }));
+  const { browser, alerts, refreshed } = makeBrowser(reply(403, { detail: 'Not yours to remove.' }));
 
-  await browser.confirmLeaveShare('a', 'report.pdf');
+  await browser.confirmRemoveOwnShare('a', 'report.pdf');
 
-  assert.deepEqual(alerts, ['Not yours to leave.']);
+  assert.deepEqual(alerts, ['Not yours to remove.']);
   assert.deepEqual(refreshed, []);
 });
 
 test('the menu action reaches the removal', () => {
   const { browser, listeners } = makeBrowser(reply(204));
   const asked = [];
-  browser.confirmLeaveShare = (uuid, name) => asked.push([uuid, name]);
+  browser.confirmRemoveOwnShare = (uuid, name) => asked.push([uuid, name]);
 
   browser._initFileActions();
-  listeners['file-action']({ detail: { action: 'leave_share', uuid: 'a', name: 'report.pdf' } });
+  listeners['file-action']({ detail: { action: 'remove_own_share', uuid: 'a', name: 'report.pdf' } });
 
   assert.deepEqual(asked, [['a', 'report.pdf']]);
 });

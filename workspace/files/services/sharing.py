@@ -138,7 +138,7 @@ def unshare_file(
 
 def with_own_share(nodes, user):
     """*nodes* annotated with ``has_own_share``: whether *user* is named by a
-    share of the node, theirs to give up (``leave_share``)."""
+    share of the node, theirs to give up (``remove_own_share``)."""
     return nodes.annotate(
         has_own_share=Exists(
             FileShare.objects.filter(shared_with=user, file_id=OuterRef("pk"))
@@ -146,7 +146,7 @@ def with_own_share(nodes, user):
     )
 
 
-def leave_share(file_obj, *, user):
+def remove_own_share(file_obj, *, user):
     """Give up *user*'s own share of *file_obj*; returns whether they had one
     to give up.
 
@@ -158,7 +158,7 @@ def leave_share(file_obj, *, user):
 
     node = with_own_share(File.objects.filter(pk=file_obj.pk), user).first()
     if node is None or not ActionRegistry.is_action_available(
-        "leave_share", user, node, permission=get_permission(user, node)
+        "remove_own_share", user, node, permission=get_permission(user, node)
     ):
         return False
     return bool(unshare_file(node, target_user=user, acting_user=user))

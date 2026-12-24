@@ -269,14 +269,20 @@ window.fileActions = {
         return resp.json();
     },
 
-    // Gives up the share of the file that names the user.
-    leaveShare: async function(uuid) {
-        const resp = await window.fileActions._send('/api/v1/files/' + uuid + '/leave', {
-            method: 'POST',
-            headers: { 'X-CSRFToken': getCSRFToken() },
+    // Removes the share of the file that names the user, which they may
+    // read and give up without managing the file.
+    removeOwnShare: async function(uuid) {
+        const failed = gettext('Failed to remove the file from your shares');
+        const listed = await window.fileActions._send('/api/v1/files/' + uuid + '/shares?user=me', {
+            headers: { Accept: 'application/json' },
         });
-        if (!resp || !resp.ok) {
-            throw new Error(await window.apiErrorFrom(resp, gettext('Failed to remove the file from your shares')));
+        if (!listed || !listed.ok) throw new Error(await window.apiErrorFrom(listed, failed));
+        for (const share of await listed.json()) {
+            const resp = await window.fileActions._send('/api/v1/files/shares/' + share.uuid, {
+                method: 'DELETE',
+                headers: { 'X-CSRFToken': getCSRFToken() },
+            });
+            if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, failed));
         }
     },
 

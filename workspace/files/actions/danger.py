@@ -8,16 +8,16 @@ from .base import UNRESOLVED, ActionCategory, BaseFileAction
 
 
 @ActionRegistry.register
-class LeaveShareAction(BaseFileAction):
+class RemoveOwnShareAction(BaseFileAction):
     """Give up a share addressed to the user by name.
 
     Reads ``has_own_share`` (files.services.sharing.with_own_share): a caller
     that did not annotate it is offered nothing. A share with one of the
     user's groups or projects is not theirs to give up, it is every member's,
-    and an owner has no share to leave.
+    and an owner has none.
     """
 
-    id = "leave_share"
+    id = "remove_own_share"
     label = _("Remove from my shares")
     icon = "user-minus"
     category = ActionCategory.DANGER

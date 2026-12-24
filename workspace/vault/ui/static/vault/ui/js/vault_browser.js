@@ -54,16 +54,17 @@ window.VAULT_PURGE_BATCH_SIZE = 1000;
 
 // The swatches the vault offers. Not ICON_PICKER_COLORS: that list is written
 // in full CSS classes, two of which the vault's colour column refuses, and the
-// signed metadata holds a bare daisyUI role rather than a class.
+// signed metadata holds a bare daisyUI role rather than a class. A role whose
+// hue is the same in every theme goes by that hue, as in ICON_PICKER_COLORS.
 window.VAULT_COLOR_SWATCHES = [
-  { name: 'Primary', class: 'text-primary' },
-  { name: 'Secondary', class: 'text-secondary' },
-  { name: 'Accent', class: 'text-accent' },
-  { name: 'Info', class: 'text-info' },
-  { name: 'Success', class: 'text-success' },
-  { name: 'Warning', class: 'text-warning' },
-  { name: 'Error', class: 'text-error' },
-  { name: 'Neutral', class: 'text-neutral' },
+  { name: pgettext('theme colour', 'Primary'), class: 'text-primary' },
+  { name: pgettext('theme colour', 'Secondary'), class: 'text-secondary' },
+  { name: pgettext('theme colour', 'Accent'), class: 'text-accent' },
+  { name: gettext('Blue'), class: 'text-info' },
+  { name: gettext('Green'), class: 'text-success' },
+  { name: gettext('Yellow'), class: 'text-warning' },
+  { name: gettext('Red'), class: 'text-error' },
+  { name: pgettext('theme colour', 'Neutral'), class: 'text-neutral' },
 ];
 
 window.vaultBrowser = (function () {

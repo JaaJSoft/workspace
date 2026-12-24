@@ -179,6 +179,7 @@ msgid "Icon"
 msgstr "Icône"
 
 #: templates/ui/partials/icon_picker.html
+#: templates/ui/partials/tag_color_picker.html
 msgid "Color"
 msgstr "Couleur"
 

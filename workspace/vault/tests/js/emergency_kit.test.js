@@ -27,42 +27,40 @@ const ctx = loadScript(
   }
 );
 
-const KIT = {
-  email: 'demo@example.com',
-  serverUrl: 'https://workspace.example.com',
-  secretText: 'ABCD-EFGH-JKMN',
-  createdAt: '2026-08-22',
+const SHEET = {
+  title: 'Vault emergency kit',
+  details: ['Account: demo@example.com', 'Server: https://workspace.example.com', 'Created: August 22, 2026'],
+  keyLabel: 'Recovery key:',
+  key: 'ABCD-EFGH-JKMN',
+  warning: 'Nobody can recover what is inside. '.repeat(8).trim(),
 };
 
-test('the kit carries every field the norm requires', () => {
-  const printed = ctx.vaultOnboardingTools.emergencyKitFields(KIT).join('\n');
-  for (const value of Object.values(KIT)) {
-    assert.ok(printed.includes(value), `missing ${value}`);
-  }
-});
-
-test('the kit says out loud that nobody can recover the vault', () => {
-  const printed = ctx.vaultOnboardingTools.emergencyKitFields(KIT).join('\n');
-  assert.match(printed, /recover/i);
-  assert.match(printed, /nobody|no one/i);
-});
+// The lines the builder draws, read back from the page's content stream:
+// jsPDF writes one `(text) Tj` per line, in Windows-1252, uncompressed.
+async function printed(sheet) {
+  const blob = ctx.vaultOnboardingTools.buildEmergencyKitPdf(sheet);
+  const text = new TextDecoder('windows-1252').decode(await blob.arrayBuffer());
+  return [...text.matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map((match) => match[1].replace(/\\(.)/g, '$1'));
+}
 
 test('the pdf is produced offline, and it is a pdf', () => {
-  const blob = ctx.vaultOnboardingTools.buildEmergencyKitPdf(KIT);
+  const blob = ctx.vaultOnboardingTools.buildEmergencyKitPdf(SHEET);
   assert.ok(blob.size > 0);
   assert.equal(blob.type, 'application/pdf');
 });
 
-test('the recovery key actually reaches the pdf', async () => {
-  // Asserting the contents through emergencyKitFields is only honest if the
-  // builder really prints them. Two kits differing by one field must not
-  // produce the same bytes.
-  const other = { ...KIT, secretText: 'ZZZZ-ZZZZ-ZZZZ' };
-  const bytes = async (kit) =>
-    Buffer.from(await ctx.vaultOnboardingTools.buildEmergencyKitPdf(kit).arrayBuffer());
-  // Same length either way, so the sizes match: it is the content that has
-  // to differ.
-  assert.notDeepEqual(await bytes(KIT), await bytes(other));
+test('every line of the sheet reaches the pdf, the recovery key included', async () => {
+  const lines = await printed(SHEET);
+  const above = [SHEET.title, ...SHEET.details, SHEET.keyLabel, SHEET.key];
+  assert.deepStrictEqual(lines.slice(0, above.length), above);
+  const warning = lines.slice(above.length);
+  assert.ok(warning.length > 1, 'the warning runs off the page');
+  assert.equal(warning.join(' '), SHEET.warning);
+});
+
+test('a sheet in French keeps its accents and its apostrophes', async () => {
+  const title = 'Clé de récupération créée à l’étape précédente';
+  assert.equal((await printed({ ...SHEET, title }))[0], title);
 });
 
 // --- the helper around the bundle: emergency_kit.js -------------------------
@@ -77,7 +75,8 @@ function helper(globals = {}) {
     },
     location: { origin: 'https://workspace.example.com' },
     downloadBlob: (blob, filename) => built.push({ blob, filename }),
-    userTzDayKey: () => '2026-08-22',
+    getUserLocale: () => 'en-US',
+    getUserTimeZone: () => 'UTC',
     ...globals,
   });
   return { kit: helperCtx.vaultEmergencyKit, helperCtx, appended, built };
@@ -89,23 +88,52 @@ test('the key is grouped in blocks of four, the short last one included', () => 
   assert.equal(kit.grouped(''), '');
 });
 
+// What download() hands to the builder, at 06:30 UTC on August 22.
+function saved(globals = {}) {
+  const sheets = [];
+  const { kit, built } = helper({
+    vaultOnboardingTools: { buildEmergencyKitPdf: (sheet) => { sheets.push(sheet); return 'pdf'; } },
+    Date: class extends Date { constructor() { super('2026-08-22T06:30:00Z'); } },
+    ...globals,
+  });
+  kit.download({ email: 'demo@example.com', secretText: 'ABCDEFGHJKMN' });
+  return { sheet: JSON.parse(JSON.stringify(sheets[0])), built };
+}
+
+test('the kit carries every field the norm requires', () => {
+  const { sheet, built } = saved();
+  assert.deepStrictEqual(sheet.details, [
+    'Account: demo@example.com',
+    'Server: https://workspace.example.com',
+    'Created: August 22, 2026',
+  ]);
+  assert.equal(sheet.key, 'ABCD-EFGH-JKMN');
+  assert.deepStrictEqual(built, [{ blob: 'pdf', filename: 'vault-emergency-kit.pdf' }]);
+});
+
+test('the kit says out loud that nobody can recover the vault', () => {
+  const { sheet } = saved();
+  assert.match(sheet.warning, /recover/i);
+  assert.match(sheet.warning, /nobody|no one/i);
+});
+
 test('a kit is dated by its owner\'s day, not by the day it is in UTC', () => {
   // The date is what tells two kits of one account apart. At 23:30 in Los
   // Angeles the UTC date is already tomorrow's.
-  const seen = [];
-  const { kit, built } = helper({
-    vaultOnboardingTools: { buildEmergencyKitPdf: (fields) => { seen.push(fields); return 'pdf'; } },
-    // Not instanceof: the date is built in the script's realm.
-    userTzDayKey: (date) => { assert.equal(typeof date.getTime(), 'number'); return '2026-08-21'; },
+  const { sheet } = saved({ getUserTimeZone: () => 'America/Los_Angeles' });
+  assert.equal(sheet.details[2], 'Created: August 21, 2026');
+});
+
+test('the date is written in the language of the page', () => {
+  const { sheet } = saved({ getUserLocale: () => 'fr' });
+  assert.equal(sheet.details[2], 'Created: 22 août 2026');
+});
+
+test('the file is named in the language of the page', () => {
+  const { built } = saved({
+    gettext: (msgid) => ({ 'vault-emergency-kit': 'kit-de-secours-coffre' }[msgid] || msgid),
   });
-  kit.download({ email: 'demo@example.com', secretText: 'ABCDEFGHJKMN' });
-  assert.deepStrictEqual({ ...seen[0] }, {
-    email: 'demo@example.com',
-    serverUrl: 'https://workspace.example.com',
-    secretText: 'ABCD-EFGH-JKMN',
-    createdAt: '2026-08-21',
-  });
-  assert.deepStrictEqual(built, [{ blob: 'pdf', filename: 'vault-emergency-kit.pdf' }]);
+  assert.equal(built[0].filename, 'kit-de-secours-coffre.pdf');
 });
 
 test('a page that already carries the bundle loads nothing', async () => {

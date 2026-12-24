@@ -160,6 +160,50 @@ msgid "Very strong"
 msgstr "Très robuste"
 
 #: static/ui/js/password_strength.js
+msgid "This is a heavily used password."
+msgstr "Ce mot de passe est l’un des plus utilisés."
+
+#: static/ui/js/password_strength.js
+msgid "This is a frequently used password."
+msgstr "Ce mot de passe est très utilisé."
+
+#: static/ui/js/password_strength.js
+msgid "This is a commonly used password."
+msgstr "Ce mot de passe est trop courant."
+
+#: static/ui/js/password_strength.js
+msgid "This is similar to a commonly used password."
+msgstr "Ce mot de passe ressemble à un mot de passe courant."
+
+#: static/ui/js/password_strength.js
+msgid "Straight rows of keys on your keyboard are easy to guess."
+msgstr "Les touches qui se suivent sur le clavier sont faciles à deviner."
+
+#: static/ui/js/password_strength.js
+msgid "Short keyboard patterns are easy to guess."
+msgstr "Les suites de touches voisines sont faciles à deviner."
+
+#: static/ui/js/password_strength.js
+msgid "Repeated characters like \"aaa\" are easy to guess."
+msgstr "Les caractères répétés, comme « aaa », sont faciles à deviner."
+
+#: static/ui/js/password_strength.js
+msgid "Repeated character patterns like \"abcabcabc\" are easy to guess."
+msgstr "Les répétitions, comme « abcabcabc », sont faciles à deviner."
+
+#: static/ui/js/password_strength.js
+msgid "Common character sequences like \"abc\" are easy to guess."
+msgstr "Les suites logiques, comme « abc », sont faciles à deviner."
+
+#: static/ui/js/password_strength.js
+msgid "Recent years are easy to guess."
+msgstr "Les années récentes sont faciles à deviner."
+
+#: static/ui/js/password_strength.js
+msgid "Dates are easy to guess."
+msgstr "Les dates sont faciles à deviner."
+
+#: static/ui/js/password_strength.js
 msgid "Checking…"
 msgstr "Vérification…"
 

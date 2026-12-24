@@ -58,6 +58,26 @@ test('a keyboard walk is named as one', async () => {
   assert.match(result.warning, /keyboard/i);
 });
 
+test('every sentence the estimator warns with is marked for translation', async () => {
+  // One password per kind of warning. The meter passes the sentence it got to
+  // gettext(): one the bundle words differently, or that the meter does not
+  // list, would show in English on a French page.
+  const samples = [
+    'password', 'sunshine', 'azerty', 'P@ssw0rd', 'qsdfghjklm', 'tgbnhy',
+    'aaaaaaa', 'abcabcabc', 'zyxwvuts', '1997', '19970714',
+  ];
+  const listed = [];
+  loadScript('workspace/common/static/ui/js/password_strength.js', {
+    gettext_noop: (msgid) => { listed.push(msgid); return msgid; },
+  });
+  const tools = estimator();
+  const warnings = [];
+  for (const password of samples) {
+    warnings.push((await tools.estimateStrength(password)).warning);
+  }
+  assert.deepEqual(warnings.sort(), listed.sort());
+});
+
 test('a long random passphrase reaches the top band with nothing to warn about', async () => {
   const result = await estimator().estimateStrength('correct-horse-battery-staple-42');
   assert.equal(result.score, 4);

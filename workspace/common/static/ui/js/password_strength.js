@@ -20,6 +20,23 @@ const PASSWORD_STRENGTH_VERDICTS = [
   { label: gettext('Very strong'), css: 'progress-success', text: 'text-success' },
 ];
 
+// All the estimator warns about, with the dictionaries its bundle carries. It
+// answers in English and evaluate() translates the sentence it got: extraction
+// does not see a msgid passed in a variable, so each one is marked here.
+const PASSWORD_STRENGTH_WARNINGS = [
+  gettext_noop('This is a heavily used password.'),
+  gettext_noop('This is a frequently used password.'),
+  gettext_noop('This is a commonly used password.'),
+  gettext_noop('This is similar to a commonly used password.'),
+  gettext_noop('Straight rows of keys on your keyboard are easy to guess.'),
+  gettext_noop('Short keyboard patterns are easy to guess.'),
+  gettext_noop('Repeated characters like "aaa" are easy to guess.'),
+  gettext_noop('Repeated character patterns like "abcabcabc" are easy to guess.'),
+  gettext_noop('Common character sequences like "abc" are easy to guess.'),
+  gettext_noop('Recent years are easy to guess.'),
+  gettext_noop('Dates are easy to guess.'),
+];
+
 // How long a pause counts as "done typing". zxcvbn takes a few milliseconds
 // per call, so this is about not flickering the verdict mid-word, not cost.
 const PASSWORD_STRENGTH_DEBOUNCE_MS = 250;
@@ -108,7 +125,7 @@ window.passwordStrengthMeter = function passwordStrengthMeter(bundleUrl) {
         const result = await tools.estimateStrength(password);
         if (token !== generation) return;
         this.score = result.score;
-        this.warning = result.warning || '';
+        this.warning = result.warning ? gettext(result.warning) : '';
         this.suggestions = result.suggestions || [];
         this.status = 'ready';
         this.announce('ready', result.score);

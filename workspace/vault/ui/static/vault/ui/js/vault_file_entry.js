@@ -262,7 +262,8 @@ window.vaultFileEntryMixin = function vaultFileEntryMixin() {
       if (this.draggedUuids.length > 1) {
         const ghost = document.getElementById('drag-ghost');
         if (ghost) {
-          ghost.textContent = this.draggedUuids.length + ' entries';
+          const count = this.draggedUuids.length;
+          ghost.textContent = interpolate(ngettext('%(count)s entry', '%(count)s entries', count), { count }, true);
           event.dataTransfer.setDragImage(ghost, 12, 12);
         }
       }

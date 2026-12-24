@@ -10,9 +10,10 @@ const BUNDLE_URL = '/static/ui/js/vendor/password-strength/password-strength.js'
 
 // A page whose <script> tags load through a hook the test controls: `land`
 // registers the bundle's global and fires onload, `fail` fires onerror.
-function page(tools) {
+function page(tools, globals = {}) {
   const scripts = [];
   const ctx = loadScript(SCRIPT, {
+    ...globals,
     document: {
       createElement: () => ({}),
       head: { appendChild: (script) => scripts.push(script) },
@@ -126,6 +127,20 @@ test('the warning is passed through for the user to read', async () => {
   m.track('password123', true);
   await settle();
   assert.equal(m.warning, 'This is a heavily used password.');
+});
+
+test('the warning reads in the language of the page', async () => {
+  const french = {
+    'This is a heavily used password.': 'Ce mot de passe est l’un des plus utilisés.',
+  };
+  const { meter, land } = page(scoreBy({ password123: 0 }), {
+    gettext: (msgid) => french[msgid] || msgid,
+  });
+  land();
+  const m = meter();
+  m.track('password123', true);
+  await settle();
+  assert.equal(m.warning, 'Ce mot de passe est l’un des plus utilisés.');
 });
 
 test('a bundle that fails to load reports it instead of pretending', async () => {

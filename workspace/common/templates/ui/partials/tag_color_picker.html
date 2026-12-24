@@ -10,8 +10,9 @@ Params (Alpine expression fragments, evaluated in the caller's scope):
                 (e.g. "tagModal.color", "addForm.color")
   - label:      optional heading, defaults to "Color"
 {% endcomment %}
+{% load i18n %}
 <div class="mb-4">
-  <label class="text-xs text-base-content/60 mb-1.5 block">{{ label|default:"Color" }}</label>
+  <label class="text-xs text-base-content/60 mb-1.5 block">{{ label|default:_("Color") }}</label>
   <div
     class="flex flex-wrap gap-1.5"
     x-data="{ palette: window.TAG_CHIP_COLORS }"

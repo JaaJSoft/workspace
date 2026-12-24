@@ -3,6 +3,7 @@
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.shortcuts import redirect
+from django.utils.translation import gettext
 from django.views.decorators.http import require_POST
 
 from workspace.core.services import admin_dashboard
@@ -22,8 +23,12 @@ def send_test_email(request):
     if delivery.status == delivery.Status.QUEUED:
         messages.success(
             request,
-            f"Test email queued for {delivery.to_address}. Reload to see the outcome.",
+            gettext("Test email queued for %(address)s. Reload to see the outcome.")
+            % {"address": delivery.to_address},
         )
     else:
-        messages.warning(request, f"Test email not sent: {delivery.error}")
+        messages.warning(
+            request,
+            gettext("Test email not sent: %(reason)s") % {"reason": delivery.error},
+        )
     return redirect("admin:index")

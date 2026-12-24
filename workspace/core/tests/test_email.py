@@ -1,6 +1,7 @@
 """The instance's own mail: rendering, headers, limits, delivery."""
 
 import smtplib
+from contextlib import suppress
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.test import TestCase, override_settings
 from django.utils import timezone, translation
+from kombu.exceptions import OperationalError
 
 from workspace.core.models import EmailDelivery
 from workspace.core.services import email as email_service
@@ -17,6 +19,7 @@ from workspace.core.services.email import (
     MAX_DELIVERY_ATTEMPTS,
     deliver,
     email_unavailable_reason,
+    fail_abandoned_deliveries,
     purge_deliveries,
     send_email,
 )
@@ -210,6 +213,27 @@ class DeliveryFailureTests(_EmailTestCase):
             )
         return delivery
 
+    def send_without_refresh(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            return send_email(
+                "alice@example.com",
+                TEMPLATE,
+                feature="test",
+                context={"requested_by": self.user},
+            )
+
+    def deliver(self, delivery):
+        retry = deliver(
+            str(delivery.uuid),
+            subject="s",
+            text="t",
+            html="<p>h</p>",
+            headers={},
+            final_attempt=False,
+        )
+        delivery.refresh_from_db()
+        return retry
+
     def attempt(self, delivery, error, *, final_attempt=False):
         with patch.object(EmailMultiAlternatives, "send", side_effect=error):
             with self.assertLogs("workspace.core.services.email", "WARNING"):
@@ -270,6 +294,37 @@ class DeliveryFailureTests(_EmailTestCase):
         self.assertEqual(delivery.status, EmailDelivery.Status.FAILED)
         self.assertIn("550 5.1.1 no such user", delivery.error)
 
+    def test_a_broker_that_refuses_the_task_fails_the_mail(self):
+        """No task exists for the row, so nothing would ever settle it."""
+        with (
+            patch.object(
+                deliver_email, "apply_async", side_effect=OperationalError("no broker")
+            ),
+            self.assertLogs("workspace.core.services.email", "ERROR"),
+        ):
+            delivery = self.send_without_refresh()
+
+        self.assertEqual(delivery.status, EmailDelivery.Status.FAILED)
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, EmailDelivery.Status.FAILED)
+        self.assertIn("no broker", delivery.error)
+
+    def test_a_mail_queued_before_sending_was_turned_off_stays_here(self):
+        delivery = self.queue()
+        with override_settings(EMAIL_ENABLED=False):
+            retry = self.deliver(delivery)
+
+        self.assertFalse(retry)
+        self.assertEqual(delivery.status, EmailDelivery.Status.FAILED)
+        self.assertIn("not configured", delivery.error)
+        self.assertEqual(mail.outbox, [])
+
+    def test_a_backend_that_sent_nothing_is_not_a_success(self):
+        delivery = self.queue()
+        with patch.object(EmailMultiAlternatives, "send", return_value=0):
+            self.assertFalse(self.deliver(delivery))
+        self.assertEqual(delivery.status, EmailDelivery.Status.FAILED)
+
     def test_a_settled_mail_is_not_sent_again(self):
         delivery = self.queue()
         EmailDelivery.objects.update(status=EmailDelivery.Status.SENT)
@@ -297,7 +352,7 @@ class DeliveryTaskTests(TestCase):
                     deliver_email, "retry", side_effect=lambda countdown: Retry()
                 ) as retry_,
             ):
-                try:
+                with suppress(Retry):
                     deliver_email.run(
                         "00000000-0000-0000-0000-000000000000",
                         subject="s",
@@ -305,8 +360,6 @@ class DeliveryTaskTests(TestCase):
                         html="h",
                         headers={},
                     )
-                except Retry:
-                    pass
         finally:
             deliver_email.pop_request()
         countdown = retry_.call_args.kwargs["countdown"] if retry_.called else None
@@ -369,3 +422,27 @@ class PurgeTests(_EmailTestCase):
 
         self.assertEqual(deleted, 1)
         self.assertEqual(list(EmailDelivery.objects.all()), [recent])
+
+    def test_a_mail_whose_task_was_lost_does_not_stay_queued(self):
+        lost, waiting, sent = (
+            EmailDelivery.objects.create(
+                to_address="a@example.com",
+                feature="t",
+                template="t",
+                subject="s",
+                status=status,
+            )
+            for status in ("queued", "queued", "sent")
+        )
+        EmailDelivery.objects.filter(pk__in=[lost.pk, sent.pk]).update(
+            created_at=timezone.now() - timedelta(days=2)
+        )
+
+        self.assertEqual(fail_abandoned_deliveries(), 1)
+
+        for delivery in (lost, waiting, sent):
+            delivery.refresh_from_db()
+        self.assertEqual(lost.status, EmailDelivery.Status.FAILED)
+        self.assertIn("interrupted", lost.error)
+        self.assertEqual(waiting.status, EmailDelivery.Status.QUEUED)
+        self.assertEqual(sent.status, EmailDelivery.Status.SENT)

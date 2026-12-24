@@ -1,13 +1,18 @@
 """The admin's test mail."""
 
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
 from django.core import mail
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from kombu.exceptions import OperationalError
 
 from workspace.core.models import EmailDelivery
 from workspace.core.services.admin_dashboard import ADMIN_TEST_FEATURE, email_panel
+from workspace.core.tasks import deliver_email
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -71,6 +76,36 @@ class AdminTestEmailTests(TestCase):
         self.assertEqual(delivery.feature, ADMIN_TEST_FEATURE)
         self.assertEqual(delivery.user, self.admin)
         self.assertEqual(delivery.status, EmailDelivery.Status.SENT)
+
+    @ENABLED
+    def test_says_so_when_the_broker_is_down(self):
+        with (
+            patch.object(
+                deliver_email, "apply_async", side_effect=OperationalError("no broker")
+            ),
+            self.assertLogs("workspace.core.services.email", "ERROR"),
+            # The view runs outside any transaction, where on_commit is immediate.
+            patch("django.db.transaction.on_commit", side_effect=lambda f, **kw: f()),
+        ):
+            response = self.client.post(self.url)
+
+        self.assertRedirects(response, reverse("admin:index"))
+        self.assertIn("no broker", self.messages(response)[0])
+
+    def test_speaks_the_language_of_the_administrator(self):
+        set_setting(self.admin, "core", "language", "fr")
+        response = self.client.post(self.url)
+        self.assertIn("n’est pas configuré", self.messages(response)[0])
+
+    @ENABLED
+    def test_a_send_record_is_not_deleted_by_hand(self):
+        """Deleting a queued one would cancel the mail without a trace."""
+        delivery = EmailDelivery.objects.create(
+            to_address="a@example.com", feature="t", template="t", subject="s"
+        )
+        url = reverse("admin:core_emaildelivery_delete", args=[delivery.pk])
+        self.assertEqual(self.client.post(url, {"post": "yes"}).status_code, 403)
+        self.assertTrue(EmailDelivery.objects.exists())
 
     @ENABLED
     def test_the_dashboard_shows_the_outcome(self):

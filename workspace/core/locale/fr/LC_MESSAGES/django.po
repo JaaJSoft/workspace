@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:25+0000\n"
+"POT-Creation-Date: 2026-12-24 12:21+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -18,6 +18,14 @@ msgstr "Ce nom est trop long pour être enregistré."
 #: serializers.py
 msgid "The window ends before it starts."
 msgstr "La fenêtre se termine avant de commencer."
+
+#: services/admin_dashboard.py
+msgid "Your account has no email address to send the test to."
+msgstr "Votre compte n’a pas d’adresse e-mail où envoyer le test."
+
+#: services/email.py
+msgid "Outgoing email is not configured on this instance."
+msgstr "L’envoi d’e-mails n’est pas configuré sur cette instance."
 
 #: templates/400.html
 msgid "Bad Request"
@@ -509,3 +517,15 @@ msgstr "Le fil se lit sur %(depth)s événements au plus."
 #: views/csp_report.py
 msgid "The report is too large."
 msgstr "Le rapport est trop volumineux."
+
+#: views/email.py
+#, python-format
+msgid "Test email queued for %(address)s. Reload to see the outcome."
+msgstr ""
+"E-mail de test en file d’attente pour %(address)s. Rechargez pour voir le "
+"résultat."
+
+#: views/email.py
+#, python-format
+msgid "Test email not sent: %(reason)s"
+msgstr "E-mail de test non envoyé : %(reason)s"

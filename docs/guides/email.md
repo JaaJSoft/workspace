@@ -21,7 +21,6 @@ blocklisted for direct delivery anyway.
 EMAIL_HOST=smtp.relay.example           # Setting it turns sending on
 EMAIL_PORT=587                          # Default; 465 when EMAIL_USE_SSL is on
 EMAIL_USE_TLS=true                      # STARTTLS, the default
-# EMAIL_USE_SSL=true                    # Implicit TLS instead (port 465)
 EMAIL_HOST_USER=workspace
 EMAIL_HOST_PASSWORD=...
 EMAIL_TIMEOUT=15                        # Seconds per SMTP operation
@@ -30,6 +29,14 @@ DEFAULT_FROM_EMAIL="Workspace <noreply@notify.example.com>"
 SERVER_EMAIL="Workspace ops <ops@example.com>"   # Django's own error mails
 EMAIL_REPLY_TO=support@example.com      # Optional, comma-separated
 EMAIL_BASE_URL=https://workspace.example.com     # Public origin, for links in mails
+```
+
+For a relay that expects implicit TLS, replace the port and `EMAIL_USE_TLS`
+lines - the instance refuses to start with both modes on:
+
+```bash
+EMAIL_PORT=465
+EMAIL_USE_SSL=true
 ```
 
 | Variable | Default | Meaning |
@@ -45,10 +52,14 @@ EMAIL_BASE_URL=https://workspace.example.com     # Public origin, for links in m
 The SMTP password is redacted from logs and from error reports. Keep it in your
 secret store like any other credential.
 
-Delivery always happens in a Celery worker: a slow or unreachable relay never
-holds up a page. A mail the relay refuses temporarily (a 4xx reply, a timeout,
+Delivery happens in a Celery worker: a slow or unreachable relay never holds
+up a page. A mail the relay refuses temporarily (a 4xx reply, a timeout,
 a dropped connection) is retried five times over about half an hour; a
-permanent refusal (5xx) is recorded as failed at once.
+permanent refusal (5xx) is recorded as failed at once. The worker reads the
+same `EMAIL_*` variables as the web process, so set them on both.
+
+In development (`DEBUG` on) there is no worker: the mail goes out inside the
+request that sent it, with a single attempt.
 
 ### Check it works
 

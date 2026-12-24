@@ -11,6 +11,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.translation import gettext
 
 
 def environment_callback(request):
@@ -344,7 +345,7 @@ def test_email_unavailable_reason(user):
 
     reason = email_unavailable_reason()
     if reason is None and not user.email:
-        reason = "Your account has no email address to send the test to."
+        reason = gettext("Your account has no email address to send the test to.")
     return reason
 
 

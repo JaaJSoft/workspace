@@ -156,9 +156,15 @@ def deliver_email(self, delivery_id, *, subject, text, html, headers):
 
 @shared_task(name="core.purge_email_deliveries", priority=BACKGROUND_PRIORITY)
 def purge_email_deliveries():
-    from workspace.core.services.email import purge_deliveries
+    from workspace.core.services.email import (
+        fail_abandoned_deliveries,
+        purge_deliveries,
+    )
 
     cutoff = timezone.now() - timedelta(days=settings.EMAIL_DELIVERY_RETENTION_DAYS)
     deleted = purge_deliveries(cutoff)
     logger.info("Purged %s email delivery records", deleted)
+    abandoned = fail_abandoned_deliveries()
+    if abandoned:
+        logger.warning("%s emails were never delivered nor refused", abandoned)
     return deleted

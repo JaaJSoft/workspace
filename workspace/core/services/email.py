@@ -34,6 +34,7 @@ from django.db.models import F
 from django.template import Context
 from django.template.loader import get_template, render_to_string
 from django.utils import timezone, translation
+from django.utils.translation import gettext
 
 from workspace.common.logging import scrub
 from workspace.common.task_priority import NORMAL_PRIORITY
@@ -50,6 +51,9 @@ _RATE_WINDOW = timedelta(hours=1)
 MAX_DELIVERY_ATTEMPTS = 6
 _RETRY_BASE_SECONDS = 60
 
+# Far past the last retry: a mail still queued by then has lost its task.
+_ABANDONED_AFTER = timedelta(days=1)
+
 
 def normalize_address(address):
     return str(address).strip().lower()
@@ -62,7 +66,7 @@ def email_unavailable_reason():
     shows this instead of queueing a mail that goes nowhere.
     """
     if not settings.EMAIL_ENABLED:
-        return "Outgoing email is not configured on this instance."
+        return gettext("Outgoing email is not configured on this instance.")
     return None
 
 
@@ -129,17 +133,28 @@ def send_email(
         "X-Auto-Response-Suppress": "All",
     }
 
+    content = {"subject": subject, "text": text, "html": html, "headers": headers}
+    transaction.on_commit(lambda: _enqueue(delivery, content, priority))
+    return delivery
+
+
+def _enqueue(delivery, content, priority):
+    """Queue the delivery task, or fail the mail when the broker refuses it.
+
+    The caller's own work is committed by now, so an unreachable broker is
+    not raised at them; ``delivery`` is updated too, for a caller that looks.
+    """
     from ..tasks import deliver_email
 
-    delivery_id = str(delivery.uuid)
-    transaction.on_commit(
-        lambda: deliver_email.apply_async(
-            args=[delivery_id],
-            kwargs={"subject": subject, "text": text, "html": html, "headers": headers},
-            priority=priority,
+    try:
+        deliver_email.apply_async(
+            args=[str(delivery.uuid)], kwargs=content, priority=priority
         )
-    )
-    return delivery
+    except Exception as exc:
+        logger.exception("Email %s could not be queued", delivery.uuid)
+        delivery.status = EmailDelivery.Status.FAILED
+        delivery.error = f"Could not be queued: {_describe(exc)}"
+        _settle(delivery, delivery.status, delivery.error)
 
 
 def render_email(template, context, *, user=None):
@@ -171,6 +186,13 @@ def deliver(delivery_id, *, subject, text, html, headers, final_attempt):
         # Already settled: a duplicate delivery of the task.
         return False
 
+    # Sending may have been turned off since the mail was queued, or be off in
+    # this worker's own environment.
+    reason = email_unavailable_reason()
+    if reason is not None:
+        _fail(delivery, reason)
+        return False
+
     EmailDelivery.objects.filter(uuid=delivery.uuid).update(attempts=F("attempts") + 1)
     message = EmailMultiAlternatives(
         subject=subject,
@@ -183,7 +205,7 @@ def deliver(delivery_id, *, subject, text, html, headers, final_attempt):
     message.attach_alternative(html, "text/html")
 
     try:
-        message.send(fail_silently=False)
+        sent = message.send(fail_silently=False)
     except Exception as exc:
         error = _describe(exc)
         if _is_transient(exc) and not final_attempt:
@@ -197,13 +219,11 @@ def deliver(delivery_id, *, subject, text, html, headers, final_attempt):
                 scrub(error),
             )
             return True
-        _settle(delivery, EmailDelivery.Status.FAILED, error)
-        logger.error(
-            "Email %s to %s failed: %s",
-            delivery.uuid,
-            scrub(delivery.to_address),
-            scrub(error),
-        )
+        _fail(delivery, error)
+        return False
+
+    if not sent:
+        _fail(delivery, "The email backend sent nothing")
         return False
 
     EmailDelivery.objects.filter(uuid=delivery.uuid).update(
@@ -225,6 +245,23 @@ def purge_deliveries(older_than):
     """Delete send records created before ``older_than``; returns the count."""
     deleted, _ = EmailDelivery.objects.filter(created_at__lt=older_than).delete()
     return deleted
+
+
+def fail_abandoned_deliveries():
+    """Settle the mails whose task was lost (a worker killed mid-delivery, a
+    broker emptied), which would read "queued" forever; returns the count.
+
+    They are not sent again: the body is not kept, and the relay may have
+    accepted the mail before the worker died.
+    """
+    return EmailDelivery.objects.filter(
+        status=EmailDelivery.Status.QUEUED,
+        created_at__lt=timezone.now() - _ABANDONED_AFTER,
+    ).update(
+        status=EmailDelivery.Status.FAILED,
+        error="Delivery was interrupted, the mail may or may not have been sent",
+        updated_at=timezone.now(),
+    )
 
 
 def _exceeded_rate_limit(address):
@@ -274,6 +311,16 @@ def _sender_domain():
 
 def _site_name():
     return parseaddr(settings.DEFAULT_FROM_EMAIL)[0] or "Workspace"
+
+
+def _fail(delivery, error):
+    _settle(delivery, EmailDelivery.Status.FAILED, error)
+    logger.error(
+        "Email %s to %s failed: %s",
+        delivery.uuid,
+        scrub(delivery.to_address),
+        scrub(error),
+    )
 
 
 def _settle(delivery, status, error):

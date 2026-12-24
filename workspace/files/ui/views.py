@@ -10,6 +10,7 @@ from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
@@ -26,7 +27,9 @@ from workspace.files.queries import (
     FilePermission,
     can_access,
     get_permission,
+    owned_share_links,
     reads_full_path,
+    sent_shares,
     trash_permission,
     user_group_files_qs,
     visible_ancestors,
@@ -99,6 +102,8 @@ from .viewers import (
 
 RECENT_FILES_LIMIT = settings.RECENT_FILES_LIMIT
 INITIAL_EVENTS_LIMIT = 15
+# How many rows each list of "Shared by me" opens with and grows by.
+SENT_PAGE_SIZE = 25
 MAX_EVENTS_LIMIT = 200
 # A public share link has no authentication behind it, so an unbounded
 # listing would let anyone turn one link into a folder-dump DoS.
@@ -506,6 +511,38 @@ def _listing_nodes_response(request, folder=None, is_trash_view=False):
     )
 
 
+def _sidebar_context(user):
+    """What the sidebar and the page's dialogs list, whatever the page shows."""
+    group_folders = (
+        user_group_files_qs(user)
+        .filter(
+            parent__isnull=True,
+            node_type=File.NodeType.FOLDER,
+        )
+        .select_related("group")
+        .name_ordered()
+    )
+    # Groups without a folder yet (for "Create group folder" action)
+    groups_with_folders = group_folders.values_list("group_id", flat=True)
+    return {
+        "group_folders": group_folders,
+        "available_groups": user.groups.exclude(id__in=groups_with_folders).order_by(
+            Lower("name")
+        ),
+        "pinned_folders": visible_pins(user),
+        "webdav_folders": {
+            "personal": webdav_namespace.PERSONAL,
+            "groups": webdav_namespace.GROUPS,
+            "shared": webdav_namespace.SHARED,
+        },
+    }
+
+
+def _table_controls(files_settings):
+    table_controls = files_settings.get("table_controls")
+    return table_controls if isinstance(table_controls, dict) else None
+
+
 def _build_context(request, folder=None, is_trash_view=False):
     listing, files_settings, file_prefs = _open_listing(
         request, folder=folder, is_trash_view=is_trash_view
@@ -574,26 +611,8 @@ def _build_context(request, folder=None, is_trash_view=False):
         empty_title = None
         empty_message = None
 
-    # Group folders the user has access to
-    group_folders = (
-        user_group_files_qs(request.user)
-        .filter(
-            parent__isnull=True,
-            node_type=File.NodeType.FOLDER,
-        )
-        .select_related("group")
-        .name_ordered()
-    )
-
-    # Groups without a folder yet (for "Create group folder" action)
-    groups_with_folders = group_folders.values_list("group_id", flat=True)
-    available_groups = request.user.groups.exclude(id__in=groups_with_folders).order_by(
-        Lower("name")
-    )
-
-    pinned_folders_qs = visible_pins(request.user)
-
-    pinned_folder_ids = [p.folder_id for p in pinned_folders_qs]
+    sidebar = _sidebar_context(request.user)
+    pinned_folder_ids = [p.folder_id for p in sidebar["pinned_folders"]]
 
     parent_url = breadcrumbs[-2].get("url", "/files") if len(breadcrumbs) >= 2 else None
 
@@ -622,11 +641,9 @@ def _build_context(request, folder=None, is_trash_view=False):
 
     breadcrumb_collapse = file_prefs.get("breadcrumbCollapse", 4)
     view_mode = _listing_view_mode(file_prefs)
-    table_controls = files_settings.get("table_controls")
-    if not isinstance(table_controls, dict):
-        table_controls = None
 
     return {
+        **sidebar,
         **_first_rows(request, listing),
         **_listing_summary(listing),
         "listing_state": _listing_state(request, listing),
@@ -650,19 +667,11 @@ def _build_context(request, folder=None, is_trash_view=False):
         "empty_message": empty_message,
         "parent_url": parent_url,
         "sidebar_active": sidebar_active,
-        "pinned_folders": pinned_folders_qs,
         "breadcrumb_collapse": breadcrumb_collapse,
         "view_mode": view_mode,
         "nodes_refresh_limit": LISTING_NODES_LIMIT,
         "file_prefs": file_prefs,
-        "table_controls": table_controls,
-        "group_folders": group_folders,
-        "available_groups": available_groups,
-        "webdav_folders": {
-            "personal": webdav_namespace.PERSONAL,
-            "groups": webdav_namespace.GROUPS,
-            "shared": webdav_namespace.SHARED,
-        },
+        "table_controls": _table_controls(files_settings),
     }
 
 
@@ -736,6 +745,86 @@ def index(request, folder=None):
 def trash(request):
     """Trash view for deleted files and folders."""
     return _browser_response(request, is_trash_view=True)
+
+
+def _sent_page(request, queryset, param):
+    """The first rows of *queryset*, as many as the *param* of the address
+    asks for, and what the list needs to show more of them."""
+    try:
+        limit = max(int(request.GET.get(param, "")), SENT_PAGE_SIZE)
+    except ValueError:
+        limit = SENT_PAGE_SIZE
+    total = queryset.count()
+    more = request.GET.copy()
+    more.pop("open", None)
+    more[param] = min(limit, total) + SENT_PAGE_SIZE
+    return {
+        "rows": list(queryset[: min(limit, total)]),
+        "total": total,
+        "more_url": f"{request.path}?{more.urlencode()}" if total > limit else "",
+    }
+
+
+def _shared_by_me_lists(request):
+    """The shares the user made and the public links on what they own, each
+    row with its file prepared as a listing prepares it."""
+    user = request.user
+    links = owned_share_links(user)
+    share_page = _sent_page(
+        request,
+        sent_shares(user)
+        .select_related("shared_with", "shared_with_group", "shared_with_project")
+        .order_by("-created_at", "-pk"),
+        "shares",
+    )
+    link_page = _sent_page(request, links.order_by("-created_at", "-pk"), "links")
+    rows = [*share_page["rows"], *link_page["rows"]]
+    nodes = {
+        node.pk: node
+        for node in _present_nodes(
+            user,
+            File.objects.filter(pk__in={row.file_id for row in rows}).select_related(
+                "parent", "group"
+            ),
+        )
+    }
+    for page in (share_page, link_page):
+        # A file deleted since its row was read took the row with it.
+        page["rows"] = [row for row in page["rows"] if row.file_id in nodes]
+        for row in page["rows"]:
+            row.file = nodes[row.file_id]
+    return {
+        "sent_shares": share_page,
+        "sent_links": link_page,
+        "expired_link_count": links.filter(expires_at__lte=timezone.now()).count(),
+    }
+
+
+@login_required
+@ensure_csrf_cookie
+def shared_by_me(request):
+    """Everything the user handed out: the shares they made and the public
+    links on their files, each to change or revoke."""
+    files_settings = get_module_settings(request.user, "files")
+    file_prefs = _file_prefs(files_settings)
+    title = _("Shared by me")
+    context = {
+        **_shared_by_me_lists(request),
+        **_sidebar_context(request.user),
+        "is_shared_by_me_view": True,
+        "page_title": title,
+        "breadcrumbs": [_root_crumb(), {"label": title, "icon": "share"}],
+        "breadcrumb_collapse": file_prefs.get("breadcrumbCollapse", 4),
+        "current_view_url": request.path,
+        "parent_url": reverse("files_ui:index"),
+        "sidebar_active": "shared_by_me",
+        "file_prefs": file_prefs,
+        "table_controls": _table_controls(files_settings),
+    }
+    if request.headers.get("X-Alpine-Request"):
+        return render(request, "files/ui/index.html#folder-browser", context)
+    context["storage_gauge"] = personal_gauge(request.user)
+    return render(request, "files/ui/index.html", context)
 
 
 @login_required

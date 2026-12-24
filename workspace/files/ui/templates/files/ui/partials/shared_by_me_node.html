@@ -1,0 +1,48 @@
+{% load file_filters i18n %}
+{% comment %}
+  The file or the folder a row of "Shared by me" is about: its icon, its name,
+  which opens it, and the folder it is in.
+  Params: node, prepared by views._present_nodes, its parent and group loaded.
+{% endcomment %}
+<div class="flex items-center gap-3 min-w-0">
+  {% if node.node_type == "folder" %}
+    <i
+      data-lucide="{{ node.icon|default:'folder' }}"
+      class="w-5 h-5 shrink-0 {{ node.color|default:'text-warning' }}"
+    ></i>
+  {% else %}
+    <i
+      data-lucide="{{ node.type|type_to_icon }}"
+      class="w-5 h-5 shrink-0 {{ node.type|type_to_color }}"
+    ></i>
+  {% endif %}
+  <div class="min-w-0">
+    {% if node.node_type == "folder" %}
+      <a
+        href="{% url 'files_ui:folder' folder=node.uuid %}"
+        class="block truncate text-sm font-medium hover:text-module hover:underline"
+        title="{{ node.name }}"
+        x-target.push="folder-browser"
+      >{{ node.name }}</a>
+    {% elif node.viewable %}
+      <a
+        href="{% url 'files_ui:view_file' uuid=node.uuid %}"
+        class="block truncate text-sm font-medium hover:text-module hover:underline"
+        title="{{ node.name }}"
+        @click="openFile($event, { uuid: '{{ node.uuid|escapejs }}', name: '{{ node.name|escapejs }}', type: '{{ node.type|escapejs }}' })"
+      >{{ node.name }}</a>
+    {% else %}
+      <span class="block truncate text-sm font-medium" title="{{ node.name }}">{{ node.name }}</span>
+    {% endif %}
+    {% if node.group_id and not node.parent_id %}
+      <span class="block truncate text-xs text-base-content/60">{{ node.group.name }}</span>
+    {% else %}
+      <a
+        href="{% if node.parent_id %}{% url 'files_ui:folder' folder=node.parent_id %}{% else %}{% url 'files_ui:index' %}{% endif %}"
+        class="block truncate text-xs text-base-content/60 hover:text-module hover:underline"
+        title="{% translate 'Open the folder' %}"
+        x-target.push="folder-browser"
+      >{% if node.parent_id %}{{ node.parent.name }}{% else %}{% translate "My Files" %}{% endif %}</a>
+    {% endif %}
+  </div>
+</div>

@@ -1,0 +1,115 @@
+// "Shared by me": the shares the user made and the public links on their
+// files, each changed or revoked in place (shared_by_me.html).
+window.sharedByMe = function sharedByMe() {
+  return {
+    // A revocation is on its way: the other ones wait for it.
+    busy: false,
+
+    // Opens the file in the viewer over the page. A click asking for a new
+    // tab keeps the link's own address.
+    openFile(event, file) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      window.dispatchEvent(new CustomEvent('open-file-viewer', { detail: file }));
+    },
+
+    copyLink(path) {
+      return navigator.clipboard.writeText(window.location.origin + path)
+        .then(() => AppAlert.success(gettext('Link copied to clipboard'), { duration: 2000 }))
+        .catch(() => AppAlert.error(gettext('The link could not be copied.')));
+    },
+
+    async changePermission(select, uuid) {
+      const permission = select.value;
+      select.disabled = true;
+      const done = await this._send(`/api/v1/files/shares/${uuid}`, {
+        method: 'PATCH',
+        body: { permission },
+        failure: gettext('The permission could not be changed.'),
+      });
+      select.disabled = false;
+      if (!done) {
+        select.value = select.dataset.permission;
+        return;
+      }
+      select.dataset.permission = permission;
+      AppAlert.success(gettext('Sharing updated'));
+      window.dispatchEvent(new CustomEvent('shares-changed'));
+    },
+
+    revokeShare(uuid, name) {
+      return this._revoke({
+        title: gettext('Revoke access?'),
+        message: interpolate(gettext('"%(name)s" will no longer be shared with them.'), { name }, true),
+        url: `/api/v1/files/shares/${uuid}`,
+        method: 'DELETE',
+        failure: gettext('The access could not be revoked.'),
+      });
+    },
+
+    revokeLink(uuid, name) {
+      return this._revoke({
+        title: gettext('Revoke link?'),
+        message: interpolate(gettext('This public link to "%(name)s" will stop working.'), { name }, true),
+        url: `/api/v1/files/share-links/${uuid}`,
+        method: 'DELETE',
+        failure: gettext('The link could not be revoked.'),
+      });
+    },
+
+    revokeExpired(count) {
+      return this._revoke({
+        title: gettext('Revoke expired links?'),
+        message: interpolate(ngettext(
+          '%(count)s expired link will be removed.',
+          '%(count)s expired links will be removed.',
+          count,
+        ), { count }, true),
+        url: '/api/v1/files/share-links/revoke-expired',
+        method: 'POST',
+        failure: gettext('The expired links could not be revoked.'),
+      });
+    },
+
+    async _revoke({ title, message, url, method, failure }) {
+      if (this.busy) return;
+      const confirmed = await AppDialog.confirm({
+        title,
+        message,
+        okLabel: gettext('Revoke'),
+        okClass: 'btn-error',
+        icon: 'link-2-off',
+        iconClass: 'bg-error/10 text-error',
+      });
+      if (!confirmed) return;
+      this.busy = true;
+      const done = await this._send(url, { method, failure });
+      this.busy = false;
+      if (!done) return;
+      this.refresh();
+      window.dispatchEvent(new CustomEvent('shares-changed'));
+    },
+
+    // Renders both lists again, with as many rows as the address asks for.
+    refresh() {
+      this.$ajax(window.location.pathname + window.location.search, { target: 'shared-by-me-lists' });
+    },
+
+    // Whether the request went through, the refusal shown when it did not.
+    async _send(url, { method, body, failure }) {
+      let resp = null;
+      try {
+        resp = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+          credentials: 'same-origin',
+          body: body ? JSON.stringify(body) : undefined,
+        });
+      } catch (_) {}
+      // Already gone is what a revocation asks for.
+      if (resp && (resp.ok || (method === 'DELETE' && resp.status === 404))) return true;
+      AppAlert.error(await window.apiErrorFrom(resp, failure));
+      return false;
+    },
+  };
+};

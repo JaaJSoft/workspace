@@ -322,6 +322,18 @@ def owned_share_links(user):
     )
 
 
+def sent_shares(user):
+    """The shares *user* made and may still change: those of the live files
+    of their trees, where they hold EDIT.
+
+    Read from the shares they made, each asked about its file by key: the
+    files of a tree are never listed to find the few that are shared.
+    """
+    return FileShare.objects.filter(
+        Exists(tree_files_qs(user).filter(pk=OuterRef("file_id"))), shared_by=user
+    )
+
+
 def restorable_files_qs(user):
     """The nodes *user* may restore or purge once trashed, ``deleted_at``
     not filtered.

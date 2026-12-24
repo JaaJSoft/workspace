@@ -1,0 +1,34 @@
+{% load i18n ui_filters %}
+{% comment %}
+  A share the user made: its file, who it is with, what it allows, its date.
+  Params: share, its target loaded, and node, its file.
+{% endcomment %}
+{% translate "Revoke access" as revoke_label %}
+<li
+  class="grid items-center gap-x-4 gap-y-2 px-4 py-2.5 grid-cols-[auto_minmax(0,1fr)_auto] @3xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)_9rem_6rem_1.5rem]"
+  data-share="{{ share.uuid }}"
+>
+  <div class="min-w-0 @max-3xl:col-span-3">{% include "files/ui/partials/shared_by_me_node.html" %}</div>
+  <div class="flex min-w-0 @max-3xl:pl-8 @max-3xl:col-span-3">{% include "files/ui/partials/share_target.html" %}</div>
+  <select
+    class="select select-xs w-36 @max-3xl:ml-8"
+    aria-label="{% translate 'Permission' %}"
+    data-permission="{{ share.permission }}"
+    autocomplete="off"
+    @change="changePermission($event.target, '{{ share.uuid|escapejs }}')"
+  >
+    <option value="ro" {% if share.permission == "ro" %}selected{% endif %}>{% translate "Read only" %}</option>
+    <option value="rw" {% if share.permission == "rw" %}selected{% endif %}>{% translate "Read & write" %}</option>
+  </select>
+  <span class="text-sm text-base-content/60">{{ share.created_at|localtime_tag:"date" }}</span>
+  <button
+    type="button"
+    class="btn btn-ghost btn-xs btn-square text-error"
+    title="{{ revoke_label }}"
+    aria-label="{{ revoke_label }}"
+    :disabled="busy"
+    @click="revokeShare('{{ share.uuid|escapejs }}', '{{ node.name|escapejs }}')"
+  >
+    <i data-lucide="x" class="w-4 h-4"></i>
+  </button>
+</li>

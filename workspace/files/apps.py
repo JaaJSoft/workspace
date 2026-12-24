@@ -138,6 +138,19 @@ class FilesConfig(AppConfig):
                     module_slug="files",
                     order=14,
                 ),
+                CommandInfo(
+                    name=gettext_lazy("Shared by me"),
+                    keywords=[
+                        pgettext_lazy("command palette keyword", "shared"),
+                        pgettext_lazy("command palette keyword", "sharing"),
+                        pgettext_lazy("command palette keyword", "public links"),
+                    ],
+                    icon="share",
+                    url="/files/shared-by-me",
+                    kind="navigate",
+                    module_slug="files",
+                    order=15,
+                ),
             ]
         )
 

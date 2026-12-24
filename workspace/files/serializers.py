@@ -1580,26 +1580,37 @@ class ShareLinkCreateSerializer(serializers.Serializer):
     )
 
 
+class SharedNodeSerializer(serializers.Serializer):
+    """The file or the folder a share or a public link is about."""
+
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+    node_type = serializers.ChoiceField(choices=File.NodeType.choices)
+    type = serializers.CharField()
+
+
 class ShareLinkSerializer(ApiModelSerializer):
+    file = SummaryField(SharedNodeSerializer, read_only=True)
     url = serializers.SerializerMethodField()
     qrcode_url = serializers.SerializerMethodField()
-    node_type = serializers.CharField(source="file.node_type", read_only=True)
     has_password = serializers.BooleanField(read_only=True)
+    is_expired = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = FileShareLink
         fields = [
             "uuid",
+            "file",
             "token",
             "url",
             "qrcode_url",
-            "node_type",
             "mode",
             "max_file_bytes",
             "max_file_count",
             "upload_count",
             "has_password",
             "expires_at",
+            "is_expired",
             "view_count",
             "last_accessed_at",
             "created_at",
@@ -1703,6 +1714,7 @@ SHARE_TARGETS = {
 
 
 class FileShareSerializer(ApiModelSerializer):
+    file = SummaryField(SharedNodeSerializer, read_only=True)
     user = SummaryField(
         UserSummarySerializer,
         source="shared_with",
@@ -1730,7 +1742,15 @@ class FileShareSerializer(ApiModelSerializer):
 
     class Meta:
         model = FileShare
-        fields = ["uuid", "user", "group", "project", "permission", "created_at"]
+        fields = [
+            "uuid",
+            "file",
+            "user",
+            "group",
+            "project",
+            "permission",
+            "created_at",
+        ]
         read_only_fields = ["uuid", "created_at"]
         # The model's own checks would name the columns, not the fields.
         validators = []

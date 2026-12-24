@@ -1,0 +1,75 @@
+{% load file_filters i18n ui_filters %}
+{% comment %}
+  Everything the user handed out, in place of the listing: the shares they
+  made, then the public links on what they own. Scripted by shared_by_me.js.
+
+  #shared-by-me-lists is rendered again after each change, at the address the
+  page is on: "Load more" writes how many rows are shown there.
+
+  Context: views._shared_by_me_lists.
+{% endcomment %}
+<div class="flex-1 overflow-y-auto" x-data="sharedByMe()">
+  <div
+    id="shared-by-me-lists"
+    class="@container p-4 lg:p-6 space-y-6{% if not sent_shares.total and not sent_links.total %} h-full{% endif %}"
+  >
+    {% if not sent_shares.total and not sent_links.total %}
+      {% translate "Nothing shared yet" as nothing_title %}
+      {% translate "The files you share and the public links you create will appear here." as nothing_message %}
+      {% include "ui/partials/empty_state.html" with icon="share" title=nothing_title message=nothing_message class="h-full" %}
+    {% else %}
+      <section aria-labelledby="sent-shares-title" data-testid="sent-shares">
+        <h2
+          id="sent-shares-title"
+          class="flex items-center gap-2 mb-2 min-h-8 font-semibold"
+        >
+          {% translate "People, groups and projects" %}
+          <span class="badge badge-ghost badge-sm">{{ sent_shares.total }}</span>
+        </h2>
+        <div class="bg-base-100 border border-base-300 rounded-box">
+          {% if sent_shares.rows %}
+            <ul class="divide-y divide-base-300">
+              {% for share in sent_shares.rows %}
+                {% include "files/ui/partials/shared_by_me_share.html" with node=share.file %}
+              {% endfor %}
+            </ul>
+            {% include "files/ui/partials/shared_by_me_more.html" with url=sent_shares.more_url %}
+          {% else %}
+            <p class="p-4 text-sm text-base-content/60">{% translate "You are not sharing any file with anyone." %}</p>
+          {% endif %}
+        </div>
+      </section>
+
+      <section aria-labelledby="sent-links-title" data-testid="sent-links">
+        <div class="flex items-center gap-2 mb-2 min-h-8">
+          <h2 id="sent-links-title" class="flex items-center gap-2 font-semibold">
+            {% translate "Public links" %}
+            <span class="badge badge-ghost badge-sm">{{ sent_links.total }}</span>
+          </h2>
+          {% if expired_link_count %}
+            <button
+              type="button"
+              class="btn btn-sm btn-outline btn-error ml-auto"
+              :disabled="busy"
+              @click="revokeExpired({{ expired_link_count|stringformat:'d' }})"
+            >
+              {% translate "Revoke expired links" %}
+            </button>
+          {% endif %}
+        </div>
+        <div class="bg-base-100 border border-base-300 rounded-box">
+          {% if sent_links.rows %}
+            <ul class="divide-y divide-base-300">
+              {% for link in sent_links.rows %}
+                {% include "files/ui/partials/shared_by_me_link.html" with node=link.file %}
+              {% endfor %}
+            </ul>
+            {% include "files/ui/partials/shared_by_me_more.html" with url=sent_links.more_url %}
+          {% else %}
+            <p class="p-4 text-sm text-base-content/60">{% translate "None of your files has a public link." %}</p>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+  </div>
+</div>

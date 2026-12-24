@@ -67,7 +67,7 @@ class ShareListTests(ShareResourceFixture):
         )
         self.assertEqual(
             set(rows[0]),
-            {"uuid", "user", "group", "project", "permission", "created_at"},
+            {"uuid", "file", "user", "group", "project", "permission", "created_at"},
         )
         self.assertEqual(rows[0]["uuid"], str(self.share.uuid))
 

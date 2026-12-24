@@ -695,6 +695,18 @@ window.fileTableControls = function fileTableControls() {
         if (this.ready) this.applyColumnVisibility();
       }
       if (this.wholeListing) this._followListing();
+      this._refreshReadme(footer.dataset.readmeVersion || '');
+    },
+
+    // The footer names the README the folder has now. The one above the
+    // listing is rendered again only when it is another, so a refresh leaves
+    // it folded and scrolled as it was.
+    _refreshReadme(version) {
+      const shown = this._root?.querySelector('#folder-readme');
+      if (!shown || (shown.dataset.version || '') === version) return;
+      this.$ajax(this._listingUrl(), { targets: ['folder-readme'], focus: false }).catch(() => {
+        // Offline: the next footer names it again.
+      });
     },
 
     // The footer came again under a selection of the whole listing.

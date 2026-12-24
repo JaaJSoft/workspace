@@ -56,6 +56,12 @@ updates:
           - "tailwindcss"
           - "@tailwindcss/*"
           - "daisyui"
+      # The luxon3 timezone bridge only works with the FullCalendar version it
+      # was released with.
+      fullcalendar:
+        patterns:
+          - "fullcalendar"
+          - "@fullcalendar/*"
     ignore:
       # FullCalendar 7 drops the global build we vendor, the luxon3 timezone
       # bridge and every fc-* class the calendar theme targets: a migration of

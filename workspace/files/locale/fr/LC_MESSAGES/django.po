@@ -1283,6 +1283,10 @@ msgstr "Réinitialiser les colonnes"
 msgid "Create New Folder"
 msgstr "Créer un dossier"
 
+#: ui/templates/files/ui/partials/folder_readme.html
+msgid "Only the beginning is shown. Open the file to read the rest."
+msgstr "Seul le début est affiché. Ouvrez le fichier pour lire la suite."
+
 #: ui/templates/files/ui/partials/group_folder_choices.html
 msgid "Select a group"
 msgstr "Sélectionnez un groupe"

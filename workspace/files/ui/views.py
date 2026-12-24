@@ -57,6 +57,11 @@ from workspace.files.services.public_links import (
     presented_access_token,
     resolve_within,
 )
+from workspace.files.services.readme import (
+    find_readme,
+    readme_version,
+    render_readme,
+)
 from workspace.files.services.scanning.policy import with_scan
 from workspace.files.services.shortcuts import (
     ShortcutState,
@@ -396,8 +401,16 @@ def _listing_query(listing):
     return query
 
 
-def _listing_summary(listing):
-    """What the footer and the toolbar say of the whole listing."""
+def _listing_readme(listing):
+    """The README of the folder *listing* shows, None for any other view."""
+    if listing.view.folder is None:
+        return None
+    return find_readme(listing.base())
+
+
+def _listing_summary(listing, readme):
+    """What the footer and the toolbar say of the whole listing, *readme*
+    being its ``_listing_readme``."""
     folder_stats = listing.totals()
     total = (
         folder_stats["folder_count"]
@@ -413,6 +426,7 @@ def _listing_summary(listing):
         "filtered_count": listing.filtered_count() if is_filtered and total else total,
         "listing_query": _listing_query(listing),
         "listing_tags": tags,
+        "readme_version": readme_version(readme),
         "is_trash_view": listing.in_trash,
     }
 
@@ -498,7 +512,7 @@ def _listing_nodes_response(request, folder=None, is_trash_view=False):
         request,
         "files/ui/partials/listing_nodes.html",
         {
-            **_listing_summary(listing),
+            **_listing_summary(listing, _listing_readme(listing)),
             "nodes": rows,
             "view_mode": _listing_view_mode(file_prefs),
             "current_folder": listing.view.folder,
@@ -626,9 +640,12 @@ def _build_context(request, folder=None, is_trash_view=False):
     if not isinstance(table_controls, dict):
         table_controls = None
 
+    readme = _listing_readme(listing)
+
     return {
         **_first_rows(request, listing),
-        **_listing_summary(listing),
+        **_listing_summary(listing, readme),
+        "readme": render_readme(readme),
         "listing_state": _listing_state(request, listing),
         "current_folder": current_folder,
         "breadcrumbs": breadcrumbs,
@@ -1749,6 +1766,11 @@ def shared_file_view(request, token):
 
     if show_listing:
         context.update(_shared_folder_listing_context(link, target, request, browse))
+        # What a search or a later page shows is rows to go through.
+        if not context["search_query"] and context["page"] == 1:
+            readme = find_readme(_shared_children(link, target))
+            context["readme"] = render_readme(readme)
+            context["readme_version"] = readme_version(readme)
 
     # A listing is entirely server-rendered here, so this is the only place
     # that would ever count it. A viewer target must not record here too:

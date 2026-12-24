@@ -67,6 +67,7 @@ window.vaultReader = (function () {
       tags: row.tags || [],
       favorite: row.is_favorite,
       trashed: !!row.deleted_at,
+      deletedAt: row.deleted_at,
       modified: row.updated_at,
       created: row.created_at,
       // Which fields the row carries, so the browser can tell a login with no

@@ -58,6 +58,7 @@ from ..services.locking import precondition_hash
 from ..services.marks import set_favorite, set_pinned, with_marks
 from ..services.refusals import Refusal, Refused
 from ..services.scanning.policy import with_scan
+from ..services.sharing import with_own_share
 from ..services.shortcuts import attach_resolutions
 from ..services.trash import trash_item
 from .context import (
@@ -381,7 +382,9 @@ class FileAvailableActionsView(GenericAPIView):
         user = request.user
         reachable = File.objects.filter(accessible_files_q(user), pk__in=uuids)
         nodes = list(
-            with_scan(with_marks(with_sensitivity(reachable), user).distinct())
+            with_scan(
+                with_own_share(with_marks(with_sensitivity(reachable), user), user)
+            ).distinct()
         )
         permissions = trash_permissions_bulk(user, nodes)
         # What open_target reads: the shortcuts' targets, under the caller's

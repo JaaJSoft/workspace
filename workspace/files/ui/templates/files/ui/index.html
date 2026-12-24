@@ -78,6 +78,7 @@
           {% include "ui/partials/drawer_item.html" with href="/files?recent=1" icon="clock" label=_("Recent") color="info" active=is_recent_view active_binding="activeView === 'recent'" onclick="setActiveView('recent')" x_target="folder-browser" x_target_history="push" collapsed_initial=workspace_sidebar_collapsed mobile_rail=False %}
           {% include "ui/partials/drawer_item.html" with href="/files/trash" icon="trash-2" label=_("Trash") color="error" active=is_trash_view active_binding="activeView === 'trash'" onclick="setActiveView('trash')" x_target="folder-browser" x_target_history="push" collapsed_initial=workspace_sidebar_collapsed mobile_rail=False %}
           {% include "ui/partials/drawer_item.html" with href="/files?shared=1" icon="share-2" label=_("Shared with me") color="secondary" active=is_shared_view active_binding="activeView === 'shared'" onclick="setActiveView('shared')" x_target="folder-browser" x_target_history="push" collapsed_initial=workspace_sidebar_collapsed mobile_rail=False %}
+          {% include "ui/partials/drawer_item.html" with href="/files/shared-by-me" icon="share" label=_("Shared by me") color="secondary" active=is_shared_by_me_view active_binding="activeView === 'shared_by_me'" onclick="setActiveView('shared_by_me')" x_target="folder-browser" x_target_history="push" collapsed_initial=workspace_sidebar_collapsed mobile_rail=False %}
         </ul>
 
         <!-- Pinned Folders -->
@@ -279,7 +280,7 @@
                         <span>{% translate "Empty trash" %}</span>
                       </button>
                     </div>
-                  {% elif not is_shared_view and not is_recent_view %}
+                  {% elif not is_shared_view and not is_shared_by_me_view and not is_recent_view %}
                     <div class="dropdown dropdown-end shrink-0">
                       <button type="button" tabindex="0" class="btn btn-module btn-sm gap-2">
                         <i data-lucide="plus" class="w-4 h-4"></i>
@@ -313,7 +314,11 @@
                     <p class="text-sm text-base-content/60">{% translate "Files will be added to the current folder" %}</p>
                   </div>
                 </div>
-                {% include "files/ui/partials/folder_content.html" %}
+                {% if is_shared_by_me_view %}
+                  {% include "files/ui/partials/shared_by_me.html" %}
+                {% else %}
+                  {% include "files/ui/partials/folder_content.html" %}
+                {% endif %}
               </div>
             </div>
           {% endpartialdef %}
@@ -441,6 +446,7 @@
   <script src="{% static 'ui/js/password_wordlist.js' %}"></script>
   <script src="{% static 'ui/js/password_generator.js' %}"></script>
   <script src="{% static 'files/ui/js/share_modal.js' %}"></script>
+  <script src="{% static 'files/ui/js/shared_by_me.js' %}"></script>
   <script src="{% static 'files/ui/js/folder_icon_dialog.js' %}"></script>
   <script src="{% static 'files/ui/js/storage.js' %}"></script>
   <script src="{% static 'ui/js/comments.js' %}"></script>

@@ -32,6 +32,33 @@
       {% endfor %}
     </select>
   </div>
+  <hr class="border-base-300" />
+  <div>
+    <label
+      class="text-sm text-base-content/60 block mb-1"
+      for="vault-trash-retention"
+    >
+      {% translate "Empty trash" %}
+    </label>
+    <select
+      id="vault-trash-retention"
+      class="select select-sm w-full"
+      :value="prefs.trashRetentionDays || ''"
+      :disabled="savingTrashRetention"
+      @change="updateTrashRetention(parseInt($event.target.value) || null)"
+    >
+      <option value="">{% translate "Never" %}</option>
+      {% for days in trash_retention_choices %}
+        <option value="{{ days }}">
+          {% blocktranslate trimmed count days=days %}
+            After {{ days }} day
+          {% plural %}
+            After {{ days }} days
+          {% endblocktranslate %}
+        </option>
+      {% endfor %}
+    </select>
+  </div>
   <template x-if="secretRemembered">
     <div>
       <hr class="border-base-300 mb-3" />

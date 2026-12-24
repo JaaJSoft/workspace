@@ -54,6 +54,18 @@
   }
 }
 
+/* Read among other things (MarkdownViewer's _embedded): the wide margins hold
+   the handles of an editor nobody opened. */
+.markdown-embedded .milkdown .ProseMirror {
+  padding: 0 16px 16px;
+}
+
+/* The first block, after the cursor widget ProseMirror puts before it. */
+.markdown-embedded .milkdown .ProseMirror > :first-child,
+.markdown-embedded .milkdown .ProseMirror > .ProseMirror-widget:first-child + * {
+  margin-top: 0;
+}
+
 /* ========================================================
    Icons - force inline SVGs to follow theme colors.
    Milkdown injects SVGs with hardcoded fill="" attributes,

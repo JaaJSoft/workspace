@@ -51,4 +51,5 @@ class EntryFilter(filters.FilterSet):
 
 
 class TrashFilter(EntryFilter):
+    deleted_at = filters.DateFromToRangeFilter()
     ordering = OrderingFilter(fields={**_DATES, "deleted_at": "deleted_at"})

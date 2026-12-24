@@ -1,4 +1,5 @@
 import json
+import logging
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
@@ -10,6 +11,7 @@ from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
@@ -18,15 +20,19 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from workspace.common.charts import donut_chart
+from workspace.common.logging import scrub
 from workspace.common.prefetch import prefetchable
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.files.actions import ActionRegistry
+from workspace.files.filters import SentShareFilter, ShareLinkFilter
 from workspace.files.properties_sections import render_properties_sections
 from workspace.files.queries import (
     FilePermission,
     can_access,
     get_permission,
+    owned_share_links,
     reads_full_path,
+    sent_shares,
     trash_permission,
     user_group_files_qs,
     visible_ancestors,
@@ -56,6 +62,11 @@ from workspace.files.services.public_links import (
     access_token_opens,
     presented_access_token,
     resolve_within,
+)
+from workspace.files.services.readme import (
+    README_MAX_BYTES,
+    find_readme,
+    readme_version,
 )
 from workspace.files.services.scanning.policy import with_scan
 from workspace.files.services.shortcuts import (
@@ -87,6 +98,7 @@ from ..models import (
 )
 from .viewers import (
     CARD_PREVIEW_TEMPLATE,
+    MarkdownViewer,
     ViewerRegistry,
     preview_context,
     preview_targets,
@@ -97,8 +109,12 @@ from .viewers import (
     veil_sensitive,
 )
 
+logger = logging.getLogger(__name__)
+
 RECENT_FILES_LIMIT = settings.RECENT_FILES_LIMIT
 INITIAL_EVENTS_LIMIT = 15
+# How many rows each list of "Shared by me" opens with and grows by.
+SENT_PAGE_SIZE = 25
 MAX_EVENTS_LIMIT = 200
 # A public share link has no authentication behind it, so an unbounded
 # listing would let anyone turn one link into a folder-dump DoS.
@@ -396,8 +412,43 @@ def _listing_query(listing):
     return query
 
 
-def _listing_summary(listing):
-    """What the footer and the toolbar say of the whole listing."""
+def _listing_readme(listing):
+    """The README of the folder *listing* shows, None for any other view."""
+    if listing.view.folder is None:
+        return None
+    return find_readme(listing.base())
+
+
+def _readme_box(request, readme, content_url=None):
+    """What folder_readme.html shows of *readme*: the file as its own viewer
+    renders it, read-only. Nothing of an empty one, and the box without its
+    text past ``README_MAX_BYTES``."""
+    box = {
+        "readme": None,
+        "readme_html": "",
+        "readme_version": readme_version(readme),
+    }
+    if readme is None or not readme.size:
+        return box
+    if readme.size > README_MAX_BYTES:
+        return {**box, "readme": readme}
+    viewer = MarkdownViewer(readme)
+    viewer._user_can_edit = False
+    viewer._embedded = True
+    viewer._content_url = content_url
+    try:
+        html = viewer.render(request)
+    except OSError as exc:
+        logger.warning(
+            "README %s cannot be read: %s", scrub(readme.content.name), scrub(exc)
+        )
+        return box
+    return {**box, "readme": readme, "readme_html": html}
+
+
+def _listing_summary(listing, readme):
+    """What the footer and the toolbar say of the whole listing, *readme*
+    being its ``_listing_readme``."""
     folder_stats = listing.totals()
     total = (
         folder_stats["folder_count"]
@@ -413,6 +464,7 @@ def _listing_summary(listing):
         "filtered_count": listing.filtered_count() if is_filtered and total else total,
         "listing_query": _listing_query(listing),
         "listing_tags": tags,
+        "readme_version": readme_version(readme),
         "is_trash_view": listing.in_trash,
     }
 
@@ -498,12 +550,44 @@ def _listing_nodes_response(request, folder=None, is_trash_view=False):
         request,
         "files/ui/partials/listing_nodes.html",
         {
-            **_listing_summary(listing),
+            **_listing_summary(listing, _listing_readme(listing)),
             "nodes": rows,
             "view_mode": _listing_view_mode(file_prefs),
             "current_folder": listing.view.folder,
         },
     )
+
+
+def _sidebar_context(user):
+    """What the sidebar and the page's dialogs list, whatever the page shows."""
+    group_folders = (
+        user_group_files_qs(user)
+        .filter(
+            parent__isnull=True,
+            node_type=File.NodeType.FOLDER,
+        )
+        .select_related("group")
+        .name_ordered()
+    )
+    # Groups without a folder yet (for "Create group folder" action)
+    groups_with_folders = group_folders.values_list("group_id", flat=True)
+    return {
+        "group_folders": group_folders,
+        "available_groups": user.groups.exclude(id__in=groups_with_folders).order_by(
+            Lower("name")
+        ),
+        "pinned_folders": visible_pins(user),
+        "webdav_folders": {
+            "personal": webdav_namespace.PERSONAL,
+            "groups": webdav_namespace.GROUPS,
+            "shared": webdav_namespace.SHARED,
+        },
+    }
+
+
+def _table_controls(files_settings):
+    table_controls = files_settings.get("table_controls")
+    return table_controls if isinstance(table_controls, dict) else None
 
 
 def _build_context(request, folder=None, is_trash_view=False):
@@ -574,26 +658,8 @@ def _build_context(request, folder=None, is_trash_view=False):
         empty_title = None
         empty_message = None
 
-    # Group folders the user has access to
-    group_folders = (
-        user_group_files_qs(request.user)
-        .filter(
-            parent__isnull=True,
-            node_type=File.NodeType.FOLDER,
-        )
-        .select_related("group")
-        .name_ordered()
-    )
-
-    # Groups without a folder yet (for "Create group folder" action)
-    groups_with_folders = group_folders.values_list("group_id", flat=True)
-    available_groups = request.user.groups.exclude(id__in=groups_with_folders).order_by(
-        Lower("name")
-    )
-
-    pinned_folders_qs = visible_pins(request.user)
-
-    pinned_folder_ids = [p.folder_id for p in pinned_folders_qs]
+    sidebar = _sidebar_context(request.user)
+    pinned_folder_ids = [p.folder_id for p in sidebar["pinned_folders"]]
 
     parent_url = breadcrumbs[-2].get("url", "/files") if len(breadcrumbs) >= 2 else None
 
@@ -622,13 +688,14 @@ def _build_context(request, folder=None, is_trash_view=False):
 
     breadcrumb_collapse = file_prefs.get("breadcrumbCollapse", 4)
     view_mode = _listing_view_mode(file_prefs)
-    table_controls = files_settings.get("table_controls")
-    if not isinstance(table_controls, dict):
-        table_controls = None
+
+    readme = _listing_readme(listing)
 
     return {
+        **sidebar,
         **_first_rows(request, listing),
-        **_listing_summary(listing),
+        **_listing_summary(listing, readme),
+        **_readme_box(request, readme),
         "listing_state": _listing_state(request, listing),
         "current_folder": current_folder,
         "breadcrumbs": breadcrumbs,
@@ -650,19 +717,11 @@ def _build_context(request, folder=None, is_trash_view=False):
         "empty_message": empty_message,
         "parent_url": parent_url,
         "sidebar_active": sidebar_active,
-        "pinned_folders": pinned_folders_qs,
         "breadcrumb_collapse": breadcrumb_collapse,
         "view_mode": view_mode,
         "nodes_refresh_limit": LISTING_NODES_LIMIT,
         "file_prefs": file_prefs,
-        "table_controls": table_controls,
-        "group_folders": group_folders,
-        "available_groups": available_groups,
-        "webdav_folders": {
-            "personal": webdav_namespace.PERSONAL,
-            "groups": webdav_namespace.GROUPS,
-            "shared": webdav_namespace.SHARED,
-        },
+        "table_controls": _table_controls(files_settings),
     }
 
 
@@ -736,6 +795,97 @@ def index(request, folder=None):
 def trash(request):
     """Trash view for deleted files and folders."""
     return _browser_response(request, is_trash_view=True)
+
+
+def _sent_page(request, queryset, param):
+    """The first rows of *queryset*, as many as the *param* of the address
+    asks for, and what the list needs to show more of them."""
+    try:
+        limit = max(int(request.GET.get(param, "")), SENT_PAGE_SIZE)
+    except ValueError:
+        limit = SENT_PAGE_SIZE
+    total = queryset.count()
+    more = request.GET.copy()
+    more.pop("open", None)
+    more[param] = min(limit, total) + SENT_PAGE_SIZE
+    return {
+        "rows": list(queryset[: min(limit, total)]),
+        "total": total,
+        "more_url": f"{request.path}?{more.urlencode()}" if total > limit else "",
+    }
+
+
+def _shared_by_me_lists(request):
+    """The shares the user made and the public links on what they own, each
+    row with its file prepared as a listing prepares it. The ``q`` of the
+    address narrows both, as it does in the API."""
+    user = request.user
+    asked = {"q": request.GET.get("q", "")}
+    share_filter = SentShareFilter(asked, sent_shares(user), request=request)
+    link_filter = ShareLinkFilter(asked, owned_share_links(user), request=request)
+    query = (
+        share_filter.form.cleaned_data.get("q", "") if share_filter.is_valid() else ""
+    )
+    links = link_filter.qs
+    share_page = _sent_page(
+        request,
+        share_filter.qs.select_related(
+            "shared_with", "shared_with_group", "shared_with_project"
+        ).order_by("-created_at", "-pk"),
+        "shares",
+    )
+    link_page = _sent_page(request, links.order_by("-created_at", "-pk"), "links")
+    rows = [*share_page["rows"], *link_page["rows"]]
+    nodes = {
+        node.pk: node
+        for node in _present_nodes(
+            user,
+            File.objects.filter(pk__in={row.file_id for row in rows}).select_related(
+                "parent", "group"
+            ),
+        )
+    }
+    for page in (share_page, link_page):
+        # A file deleted since its row was read took the row with it.
+        page["rows"] = [row for row in page["rows"] if row.file_id in nodes]
+        for row in page["rows"]:
+            row.file = nodes[row.file_id]
+    return {
+        "sent_shares": share_page,
+        "sent_links": link_page,
+        "sent_query": query,
+        # Every expired link is revoked, so not offered over a part of them.
+        "expired_link_count": 0
+        if query
+        else links.filter(expires_at__lte=timezone.now()).count(),
+    }
+
+
+@login_required
+@ensure_csrf_cookie
+def shared_by_me(request):
+    """Everything the user handed out: the shares they made and the public
+    links on their files, each to change or revoke."""
+    files_settings = get_module_settings(request.user, "files")
+    file_prefs = _file_prefs(files_settings)
+    title = _("Shared by me")
+    context = {
+        **_shared_by_me_lists(request),
+        **_sidebar_context(request.user),
+        "is_shared_by_me_view": True,
+        "page_title": title,
+        "breadcrumbs": [_root_crumb(), {"label": title, "icon": "share"}],
+        "breadcrumb_collapse": file_prefs.get("breadcrumbCollapse", 4),
+        "current_view_url": request.path,
+        "parent_url": reverse("files_ui:index"),
+        "sidebar_active": "shared_by_me",
+        "file_prefs": file_prefs,
+        "table_controls": _table_controls(files_settings),
+    }
+    if request.headers.get("X-Alpine-Request"):
+        return render(request, "files/ui/index.html#folder-browser", context)
+    context["storage_gauge"] = personal_gauge(request.user)
+    return render(request, "files/ui/index.html", context)
 
 
 @login_required
@@ -1749,6 +1899,17 @@ def shared_file_view(request, token):
 
     if show_listing:
         context.update(_shared_folder_listing_context(link, target, request, browse))
+        # What a search or a later page shows is rows to go through.
+        if not context["search_query"] and context["page"] == 1:
+            readme = find_readme(_shared_children(link, target))
+            context.update(
+                _readme_box(
+                    request,
+                    readme,
+                    content_url=readme
+                    and _shared_action_url(token, "/content", file=readme.uuid),
+                )
+            )
 
     # A listing is entirely server-rendered here, so this is the only place
     # that would ever count it. A viewer target must not record here too:

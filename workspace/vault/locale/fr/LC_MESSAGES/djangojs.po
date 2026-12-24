@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 13:37+0000\n"
+"POT-Creation-Date: 2026-12-24 16:26+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -560,6 +560,38 @@ msgstr "Impossible d’appliquer le nouveau mot de passe."
 #: ui/static/vault/ui/js/vault_prefs.js
 msgid "That preference could not be saved. Try again."
 msgstr "Impossible d’enregistrer cette préférence. Réessayez."
+
+#: ui/static/vault/ui/js/vault_prefs.js
+msgid ""
+"%(count)s entry has already been in the trash that long. It will be "
+"permanently deleted shortly."
+msgid_plural ""
+"%(count)s entries have already been in the trash that long. They will be "
+"permanently deleted shortly."
+msgstr[0] ""
+"%(count)s élément de la corbeille a déjà dépassé ce délai. Il sera bientôt "
+"supprimé définitivement."
+msgstr[1] ""
+"%(count)s d’éléments de la corbeille ont déjà dépassé ce délai. Ils seront "
+"bientôt supprimés définitivement."
+msgstr[2] ""
+"%(count)s éléments de la corbeille ont déjà dépassé ce délai. Ils seront "
+"bientôt supprimés définitivement."
+
+#: ui/static/vault/ui/js/vault_prefs.js
+msgid "Empty automatically"
+msgstr "Vider automatiquement"
+
+#: ui/static/vault/ui/js/vault_prefs.js
+msgid "Last day"
+msgstr "Dernier jour"
+
+#: ui/static/vault/ui/js/vault_prefs.js
+msgid "%(count)s day left"
+msgid_plural "%(count)s days left"
+msgstr[0] "%(count)s jour restant"
+msgstr[1] "%(count)s de jours restants"
+msgstr[2] "%(count)s jours restants"
 
 #: ui/static/vault/ui/js/vault_recovery_key.js
 msgid ""

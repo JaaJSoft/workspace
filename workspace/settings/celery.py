@@ -93,6 +93,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "files.purge_trash",
         "schedule": crontab(hour=2, minute=30),  # Every day at 2:30 AM
     },
+    # Vault entries past the retention their owner chose; most users choose none.
+    "purge-vault-trash": {
+        "task": "vault.purge_trash",
+        "schedule": crontab(hour=3, minute=15),  # Every day at 3:15 AM
+    },
     # Bytes a killed worker staged and never moved into place: a new file's, or
     # an upload's.
     "purge-staged-blobs": {

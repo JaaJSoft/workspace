@@ -30,6 +30,23 @@ msgid "Move \"%(name)s\" to trash?"
 msgstr "Déplacer « %(name)s » dans la corbeille ?"
 
 #: ui/static/files/ui/js/browser.js
+msgid "Remove from my shares?"
+msgstr "Retirer de mes partages ?"
+
+#: ui/static/files/ui/js/browser.js
+#, python-format
+msgid ""
+"You give up the access you were given to \"%(name)s\". The owner keeps the "
+"file and can share it with you again."
+msgstr ""
+"Vous renoncez à l’accès qui vous a été donné à « %(name)s ». Son "
+"propriétaire garde le fichier et peut le partager à nouveau avec vous."
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Failed to remove the file from your shares"
+msgstr "Impossible de retirer le fichier de vos partages"
+
+#: ui/static/files/ui/js/browser.js
 msgid "File name is required"
 msgstr "Le nom du fichier est obligatoire"
 
@@ -112,7 +129,7 @@ msgstr[0] "%(count)s élément copié"
 msgstr[1] "%(count)s d’éléments copiés"
 msgstr[2] "%(count)s éléments copiés"
 
-#: ui/static/files/ui/js/browser.js
+#: ui/static/files/ui/js/browser.js ui/static/files/ui/js/storage.js
 msgid "Moved %(count)s item"
 msgid_plural "Moved %(count)s items"
 msgstr[0] "%(count)s élément déplacé"
@@ -570,9 +587,52 @@ msgstr "Lecture et téléversement"
 msgid "The link could not be created."
 msgstr "Le lien n’a pas pu être créé."
 
-#: ui/static/files/ui/js/share_modal.js
+#: ui/static/files/ui/js/share_modal.js ui/static/files/ui/js/shared_by_me.js
 msgid "The link could not be revoked."
 msgstr "Le lien n’a pas pu être révoqué."
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "The link could not be copied."
+msgstr "Le lien n’a pas pu être copié."
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "The permission could not be changed."
+msgstr "L’autorisation n’a pas pu être modifiée."
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "Revoke access?"
+msgstr "Révoquer l’accès ?"
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "\"%(name)s\" will no longer be shared with them."
+msgstr "« %(name)s » ne sera plus partagé avec ce destinataire."
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "The access could not be revoked."
+msgstr "L’accès n’a pas pu être révoqué."
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "Revoke link?"
+msgstr "Révoquer le lien ?"
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "This public link to \"%(name)s\" will stop working."
+msgstr "Ce lien public vers « %(name)s » ne fonctionnera plus."
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "Revoke expired links?"
+msgstr "Révoquer les liens expirés ?"
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "%(count)s expired link will be removed."
+msgid_plural "%(count)s expired links will be removed."
+msgstr[0] "%(count)s lien expiré sera supprimé."
+msgstr[1] "%(count)s liens expirés seront supprimés."
+msgstr[2] "%(count)s liens expirés seront supprimés."
+
+#: ui/static/files/ui/js/shared_by_me.js
+msgid "The expired links could not be revoked."
+msgstr "Les liens expirés n’ont pas pu être révoqués."
 
 #: ui/static/files/ui/js/shared_dropzone.js
 #: ui/static/files/ui/js/upload_queue.js

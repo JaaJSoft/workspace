@@ -7,13 +7,14 @@ reach narrows to nothing, like one naming a row that does not exist.
 """
 
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from workspace.users.services.settings import set_setting
 from workspace.vault.models import (
     EntryField,
     EntryType,
@@ -486,6 +487,28 @@ class TrashListTests(EntryListingCase):
         self.assertEqual(self.listed("?favorite=true", TRASH_URL), self.uuids(wanted))
         self.assertRefused("?favorite=maybe", "favorite", TRASH_URL)
         self.assertRefused("?vault=nope", "vault", TRASH_URL)
+
+    def test_the_trash_is_narrowed_by_the_day_entries_were_deleted(self):
+        old, recent = self._entry(trashed=True), self._entry(trashed=True)
+        VaultEntry.objects.filter(pk=old.pk).update(
+            deleted_at=datetime(2026, 3, 10, 23, 30, tzinfo=UTC)
+        )
+        VaultEntry.objects.filter(pk=recent.pk).update(
+            deleted_at=datetime(2026, 3, 20, 12, tzinfo=UTC)
+        )
+        # Both bounds are inclusive.
+        before, after = "?deleted_at_before=", "?deleted_at_after="
+        self.assertEqual(self.listed(f"{before}2026-03-09", TRASH_URL), [])
+        self.assertEqual(self.listed(f"{before}2026-03-10", TRASH_URL), self.uuids(old))
+        self.assertEqual(
+            self.listed(f"{after}2026-03-20", TRASH_URL), self.uuids(recent)
+        )
+        # The day is the caller's: 23:30 UTC is already the 11th in Paris.
+        set_setting(self.user, "core", "timezone", "Europe/Paris")
+        self.assertEqual(self.listed(f"{before}2026-03-10", TRASH_URL), [])
+        counted = self.client.get(f"{TRASH_URL}{before}2026-03-11&limit=1&count=true")
+        self.assertEqual(counted["X-Total-Count"], "1")
+        self.assertRefused(f"{before}soon", "deleted_at", TRASH_URL)
 
     def test_a_vault_out_of_reach_lists_like_one_that_does_not_exist(self):
         mine = self._entry(trashed=True)

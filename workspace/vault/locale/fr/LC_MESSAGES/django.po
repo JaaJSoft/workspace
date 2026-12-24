@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 13:37+0000\n"
+"POT-Creation-Date: 2026-12-24 16:25+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -445,6 +445,14 @@ msgid "1 hour"
 msgstr "1 heure"
 
 #: ui/templates/vault/ui/partials/_preferences_content.html
+#, python-format
+msgid "After %(days)s day"
+msgid_plural "After %(days)s days"
+msgstr[0] "Après %(days)s jour"
+msgstr[1] "Après %(days)s de jours"
+msgstr[2] "Après %(days)s jours"
+
+#: ui/templates/vault/ui/partials/_preferences_content.html
 msgid "This device"
 msgstr "Cet appareil"
 
@@ -562,6 +570,12 @@ msgstr "Créé le %%(date)s"
 msgctxt "vault entry"
 msgid "Modified %%(date)s"
 msgstr "Modifié le %%(date)s"
+
+#: ui/templates/vault/ui/partials/browser_panel.html
+#, python-format
+msgctxt "vault entry"
+msgid "Deleted permanently after %%(date)s"
+msgstr "Suppression définitive après le %%(date)s"
 
 #. Translators: how long an authenticator code is still valid, "12s".
 #: ui/templates/vault/ui/partials/browser_panel.html

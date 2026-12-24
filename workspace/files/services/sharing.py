@@ -8,11 +8,15 @@ might want to skip notifications, a user request always sends them).
 """
 
 from django.contrib.auth.hashers import make_password
+from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 from rest_framework.exceptions import APIException
 
 from ..models import File, FileEvent, FileShare, FileShareLink
+from ..queries import owned_share_links
 from .events import record_event
 
 # Ceilings of the columns the caps land in. Above them PostgreSQL raises a
@@ -68,6 +72,12 @@ def _share_target(target_user, target_group, target_project):
     )
 
 
+def _target_of(share):
+    return _share_target(
+        share.shared_with, share.shared_with_group, share.shared_with_project
+    )
+
+
 def share_file(
     file_obj,
     *,
@@ -103,23 +113,32 @@ def share_file(
         )
         return share, True, False
 
-    if share.permission != permission:
-        old_permission = share.permission
-        share.permission = permission
-        share.save(update_fields=["permission"])
-        record_event(
-            file_obj,
-            acting_user,
-            FileEvent.Action.SHARE_PERMISSION_CHANGED,
-            {
-                **payload,
-                "old_permission": old_permission,
-                "new_permission": permission,
-            },
-        )
-        return share, False, True
+    changed = change_share_permission(
+        share, permission=permission, acting_user=acting_user
+    )
+    return share, False, changed
 
-    return share, False, False
+
+def change_share_permission(share, *, permission, acting_user):
+    """Change what *share* allows; returns whether that changed anything.
+
+    Raises ``FileShare.DoesNotExist`` when the share was removed since it was
+    read: whoever gave it up or lost it is never granted the file again.
+    """
+    old_permission = share.permission
+    if permission == old_permission:
+        return False
+    if not FileShare.objects.filter(pk=share.pk).update(permission=permission):
+        raise FileShare.DoesNotExist
+    share.permission = permission
+    _, payload = _target_of(share)
+    record_event(
+        share.file,
+        acting_user,
+        FileEvent.Action.SHARE_PERMISSION_CHANGED,
+        {**payload, "old_permission": old_permission, "new_permission": permission},
+    )
+    return True
 
 
 def unshare_file(
@@ -132,6 +151,27 @@ def unshare_file(
     if deleted:
         record_event(file_obj, acting_user, FileEvent.Action.UNSHARED, payload)
     return deleted
+
+
+def remove_share(share, *, acting_user):
+    """Remove *share* itself, not one made since for the same target. Returns
+    whether it was still there."""
+    deleted, _ = FileShare.objects.filter(pk=share.pk).delete()
+    if not deleted:
+        return False
+    _, payload = _target_of(share)
+    record_event(share.file, acting_user, FileEvent.Action.UNSHARED, payload)
+    return True
+
+
+def with_own_share(nodes, user):
+    """*nodes* annotated with ``has_own_share``: whether *user* is named by a
+    share of the node, theirs to give up (the `remove_own_share` action)."""
+    return nodes.annotate(
+        has_own_share=Exists(
+            FileShare.objects.filter(shared_with=user, file_id=OuterRef("pk"))
+        )
+    )
 
 
 def create_share_link(
@@ -221,6 +261,39 @@ def revoke_share_link(file_obj, *, link_uuid, acting_user):
     return deleted
 
 
+def _revoke_links(links, *, acting_user):
+    """Delete *links*, their file loaded, each with its line in the file's
+    history. Returns how many went: one revoked since they were read already
+    has its line."""
+    if not links:
+        return 0
+    with transaction.atomic():
+        held = set(
+            FileShareLink.objects.select_for_update()
+            .filter(pk__in=[link.pk for link in links])
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        FileShareLink.objects.filter(pk__in=held).delete()
+        for link in links:
+            if link.pk not in held:
+                continue
+            record_event(
+                link.file,
+                acting_user,
+                FileEvent.Action.LINK_REVOKED,
+                {"link_uuid": str(link.uuid)},
+            )
+    return len(held)
+
+
+def revoke_expired_share_links(user):
+    """Delete the public links *user* manages that are past their expiry.
+    Returns how many went."""
+    expired = owned_share_links(user).filter(expires_at__lte=timezone.now())
+    return _revoke_links(list(expired.select_related("file")), acting_user=user)
+
+
 def revoke_group_share_links(*, user_ids, group_ids):
     """Delete the public links *user_ids* created on nodes of *group_ids*.
 
@@ -233,17 +306,7 @@ def revoke_group_share_links(*, user_ids, group_ids):
             created_by_id__in=user_ids, file__group_id__in=group_ids
         ).select_related("file")
     )
-    if not links:
-        return 0
-    FileShareLink.objects.filter(pk__in=[link.pk for link in links]).delete()
-    for link in links:
-        record_event(
-            link.file,
-            None,
-            FileEvent.Action.LINK_REVOKED,
-            {"link_uuid": str(link.uuid)},
-        )
-    return len(links)
+    return _revoke_links(links, acting_user=None)
 
 
 def revoke_group_shares(*, user_ids, group_ids):
@@ -268,8 +331,6 @@ def revoke_group_shares(*, user_ids, group_ids):
         return []
     FileShare.objects.filter(pk__in=[share.pk for share in shares]).delete()
     for share in shares:
-        _, payload = _share_target(
-            share.shared_with, share.shared_with_group, share.shared_with_project
-        )
+        _, payload = _target_of(share)
         record_event(share.file, None, FileEvent.Action.UNSHARED, payload)
     return shares

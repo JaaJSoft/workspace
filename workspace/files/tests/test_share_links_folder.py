@@ -82,7 +82,7 @@ class ShareLinkCreationApiTests(APITestCase):
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp.data["mode"], "drop")
-        self.assertEqual(resp.data["node_type"], "folder")
+        self.assertEqual(resp.data["file"]["node_type"], "folder")
         self.assertEqual(resp.data["max_file_bytes"], 1024)
         self.assertEqual(resp.data["max_file_count"], 5)
         self.assertEqual(resp.data["upload_count"], 0)

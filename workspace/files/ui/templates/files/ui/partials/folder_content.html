@@ -9,6 +9,7 @@
 
   Context: views._build_context - nodes, listing_state, listing_tags,
   listing_total, filtered_count, folder_stats, view_mode, is_trash_view,
+  readme, readme_version,
   nodes_refresh_limit (how many items one in-place refresh may name,
   views.LISTING_NODES_LIMIT; past it the listing is rendered again),
   empty_title, empty_message.
@@ -432,6 +433,8 @@
       @mouseout="onListingPointerOut($event)"
       {% if not is_trash_view %}@dragstart="onListingDragStart($event)"{% endif %}
     >
+      {# A right-click in the text keeps the browser's own menu, to copy from it. #}
+      <div @contextmenu.stop>{% include "files/ui/partials/folder_readme.html" %}</div>
       {% include "files/ui/partials/listing_body.html" %}
     </div>
 

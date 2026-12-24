@@ -497,6 +497,91 @@ test('filters rewrite the entry on screen', () => {
   );
 });
 
+function sentinel({ ajax, observers = [] } = {}) {
+  const ctx = load(undefined, {
+    IntersectionObserver: class {
+      constructor(callback, options) {
+        Object.assign(this, { callback, options, watching: null });
+        observers.push(this);
+      }
+
+      observe(el) { this.watching = el; }
+
+      disconnect() { this.watching = null; }
+    },
+  });
+  const component = ctx.personListSentinel('/people?offset=100');
+  component.$el = { closest: (selector) => ({ selector }) };
+  component.$ajax = ajax;
+  return component;
+}
+
+test('the sentinel appends the next page once as it scrolls near', async () => {
+  const observers = [];
+  const calls = [];
+  let answer;
+  const component = sentinel({
+    observers,
+    ajax: (url, options) => {
+      calls.push([url, Array.from(options.targets), options.focus]);
+      return new Promise((resolve) => { answer = resolve; });
+    },
+  });
+  component.init();
+  const [observer] = observers;
+  assert.equal(observer.watching, component.$el);
+  // The margin only reaches past the fold of the element that scrolls.
+  assert.equal(observer.options.root.selector, '#person-list');
+
+  observer.callback([{ isIntersecting: false }]);
+  assert.equal(calls.length, 0);
+  observer.callback([{ isIntersecting: true }]);
+  observer.callback([{ isIntersecting: true }]);
+  assert.deepEqual(calls, [['/people?offset=100', ['person-rows', 'person-more'], false]]);
+  assert.equal(component.loading, true);
+  answer();
+  await new Promise(setImmediate);
+  assert.equal(component.loading, false);
+
+  component.destroy();
+  assert.equal(observer.watching, null);
+});
+
+test('a page that failed to load can be asked for again', async () => {
+  let calls = 0;
+  const component = sentinel({
+    ajax: () => {
+      calls += 1;
+      return Promise.reject(new Error('500'));
+    },
+  });
+  await component.load();
+  assert.equal(component.loading, false);
+  await component.load();
+  assert.equal(calls, 2);
+});
+
+test('a page repeating rows and headers of the one above leaves them out', () => {
+  const app = load().peopleApp({});
+  const box = (...items) => {
+    const children = items.map((dataset) => ({
+      dataset,
+      remove() { children.splice(children.indexOf(this), 1); },
+    }));
+    return { children };
+  };
+  const target = box({ section: 'A' }, { personUuid: 'p1' }, { section: 'B' }, { personUuid: 'p2' });
+  const content = box(
+    { section: 'A' }, { personUuid: 'p1' }, { section: 'B' }, { personUuid: 'p2' },
+    { personUuid: 'p3' }, { section: 'C' }, { personUuid: 'p4' },
+  );
+  app.dropShownRows({ target, detail: { content } });
+  assert.deepEqual(
+    content.children.map((el) => el.dataset),
+    [{ personUuid: 'p3' }, { section: 'C' }, { personUuid: 'p4' }],
+  );
+});
+
 function restoreEvent(stale) {
   const event = { detail: { state: {}, stale }, prevented: false };
   event.preventDefault = () => {

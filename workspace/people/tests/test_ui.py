@@ -1,6 +1,7 @@
 import re
 from itertools import batched
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -12,9 +13,11 @@ from django.urls import reverse
 from django.utils.html import escapejs
 
 from workspace.core.module_registry import registry
+from workspace.people.message_counts import message_count_registry
 from workspace.people.sections import PersonSection, section_registry
 from workspace.people.services.lists import add_members, create_list
-from workspace.people.services.persons import create_person
+from workspace.people.services.persons import create_person, update_person
+from workspace.people.ui.views import PAGE_SIZE
 
 User = get_user_model()
 
@@ -210,6 +213,147 @@ class PersonLetterGroupingTests(TestCase):
         self.assertEqual(by_letter["E"], ["Eddy", "Élodie"])
         self.assertEqual(by_letter["Z"], ["Zoe"])
         self.assertEqual(by_letter["#"], ["4Front Studio"])
+
+    def test_the_order_within_and_between_letters(self):
+        for name in (
+            "Émile",
+            "eddy b",
+            "Eddy-A",
+            "ßeta",
+            "Sven",
+            "Tom",
+            "Жанна",
+            "李雷",
+            "(none)",
+            "😀 Smile",
+            "_x",
+        ):
+            create_person(owner=self.user, display_name=name)
+        self.assertEqual(
+            self._sections(self.client.get("/people")),
+            [
+                ("A", ["alain"]),
+                ("E", ["Eddy", "eddy b", "Eddy-A", "Élodie", "Émile"]),
+                ("S", ["Sven"]),
+                ("SS", ["ßeta"]),
+                ("T", ["Tom"]),
+                ("Z", ["Zoe"]),
+                ("Ж", ["Жанна"]),
+                ("李", ["李雷"]),
+                ("#", ["(none)", "4Front Studio", "_x", "😀 Smile"]),
+            ],
+        )
+
+
+class PersonListPagingTests(TestCase):
+    """A page of contacts at a time, whatever the size of the address book."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="x")
+        self.client.force_login(self.user)
+        self.counts = {}
+        message_count_registry.register(self._count)
+        self.addCleanup(message_count_registry.unregister, self._count)
+
+    def _count(self, user, addresses):
+        return {a: n for a, n in self.counts.items() if a in addresses}
+
+    def _get(self, url, params=None):
+        return self.client.get(url, params, HTTP_X_ALPINE_REQUEST="true")
+
+    def _add(self, *names):
+        return [create_person(owner=self.user, display_name=name) for name in names]
+
+    def _walk(self, page_size, **params):
+        """What following every next page renders, one list per page."""
+        pages = []
+        with patch("workspace.people.ui.views.PAGE_SIZE", page_size):
+            response = self._get("/people", params)
+            while True:
+                html = response.content.decode()
+                pages.append(
+                    (re.findall(HEADER_RE, html), re.findall(ROW_NAME_RE, html))
+                )
+                next_url = response.context["next_url"]
+                if not next_url:
+                    return pages
+                response = self._get(next_url)
+
+    def test_the_page_and_a_search_render_one_page_of_rows(self):
+        self._add(*(f"Contact {i:03}" for i in range(PAGE_SIZE + 20)))
+        for response in (
+            self.client.get("/people"),
+            self._get("/people", {"q": "contact"}),
+        ):
+            rows = re.findall(ROW_NAME_RE, response.content.decode())
+            self.assertEqual(rows, [f"Contact {i:03}" for i in range(PAGE_SIZE)])
+            rest = self._get(response.context["next_url"])
+            rows = re.findall(ROW_NAME_RE, rest.content.decode())
+            self.assertEqual(rows[0], f"Contact {PAGE_SIZE:03}")
+            self.assertEqual(len(rows), 20)
+            self.assertEqual(rest.context["next_url"], "")
+
+    def test_a_list_of_exactly_one_page_has_no_next_one(self):
+        self._add("Ann", "Bob")
+        self.assertEqual(len(self._walk(2)), 1)
+
+    def test_no_header_repeats_across_a_page_boundary(self):
+        self._add("alain", "Élodie", "Eddy", "Emma", "Eve", "Zoe", "4Front", "_x")
+        self.assertEqual(
+            self._walk(3),
+            [
+                (["A", "E"], ["alain", "Eddy", "Emma"]),
+                (["Z"], ["Eve", "Élodie", "Zoe"]),
+                (["#"], ["4Front", "_x"]),
+            ],
+        )
+
+    def test_a_header_starting_on_a_page_boundary_is_shown(self):
+        self._add("Ann", "Bob")
+        self.assertEqual(self._walk(1), [(["A"], ["Ann"]), (["B"], ["Bob"])])
+
+    def test_every_order_reaches_every_contact_once(self):
+        people = self._add(*(f"P{i}" for i in range(7)))
+        for i, person in enumerate(people):
+            update_person(person, emails=[{"type": "work", "value": f"p{i}@x.com"}])
+        self.counts = {"p5@x.com": 40, "p2@x.com": 12, "p6@x.com": 3}
+        expected = {
+            "name": ["P0", "P1", "P2", "P3", "P4", "P5", "P6"],
+            "recently_added": ["P6", "P5", "P4", "P3", "P2", "P1", "P0"],
+            "most_contacted": ["P5", "P2", "P6", "P0", "P1", "P3", "P4"],
+        }
+        for sort, names in expected.items():
+            with self.subTest(sort=sort):
+                pages = self._walk(2, sort=sort)
+                self.assertEqual([len(rows) for _, rows in pages], [2, 2, 2, 1])
+                self.assertEqual([name for _, rows in pages for name in rows], names)
+                headers = [header for found, _ in pages for header in found]
+                self.assertEqual(len(headers), len(set(headers)))
+
+    def test_the_next_page_keeps_the_filters(self):
+        team = Group.objects.create(name="team")
+        self.user.groups.add(team)
+        for name in ("Ann & co", "Anne", "Annie"):
+            create_person(group=team, display_name=name)
+        self._add("Anna")
+        pages = self._walk(1, q="ann", scope=f"group:{team.id}")
+        self.assertEqual(
+            [name for _, rows in pages for name in rows],
+            ["Ann &amp; co", "Anne", "Annie"],
+        )
+
+    def test_an_unreadable_offset_starts_at_the_top(self):
+        self._add("Ann")
+        for offset in ("nope", "-1", "9" * 30):
+            with self.subTest(offset=offset):
+                response = self._get("/people", {"offset": offset})
+                self.assertContains(response, "Ann")
+
+    def test_the_whole_page_always_starts_at_the_top(self):
+        self._add("Ann", "Bob")
+        response = self.client.get("/people", {"offset": 1, "section": "A"})
+        self.assertContains(response, "Ann")
+        self.assertContains(response, 'data-section="A"')
 
 
 class PersonPanelTests(TestCase):

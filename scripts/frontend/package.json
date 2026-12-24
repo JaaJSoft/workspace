@@ -35,7 +35,7 @@
   "dependencies": {
     "@alpinejs/collapse": "3.17.4",
     "@alpinejs/focus": "3.17.4",
-    "@fullcalendar/luxon3": "6.1.15",
+    "@fullcalendar/luxon3": "6.1.22",
     "@hpke/core": "1.9.0",
     "@hpke/dhkem-x25519": "1.8.0",
     "@imacrayon/alpine-ajax": "0.12.7",
@@ -53,7 +53,7 @@
     "emoji-picker-element-data": "1.8.0",
     "foliate-js": "1.0.1",
     "force-graph": "1.51.4",
-    "fullcalendar": "6.1.15",
+    "fullcalendar": "6.1.22",
     "hash-wasm": "4.12.0",
     "heic-to": "1.5.2",
     "jspdf": "4.2.1",

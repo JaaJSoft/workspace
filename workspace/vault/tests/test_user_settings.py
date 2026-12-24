@@ -15,3 +15,9 @@ class VaultSettingsTests(SettingsApiTestCase):
             "default_sort", ["default", "name", "favorite", "created", "modified"]
         )
         self.assertRefuses("default_sort", ["size", "", 3, "NAME"])
+
+    def test_the_trash_retention_is_one_the_panel_offers(self):
+        # Entries are destroyed on this value: a stray 1 or 0 would empty a
+        # trash its owner meant to keep.
+        self.assertAccepts("trash_retention_days", [7, 30, 90])
+        self.assertRefuses("trash_retention_days", [0, 1, -7, 7.5, True, "never", ""])

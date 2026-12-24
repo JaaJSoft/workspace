@@ -31,6 +31,7 @@ function withFetch(reply, abortSignal = AbortSignal) {
     fetch: fetchStub,
     getCSRFToken: () => 'token',
     AbortSignal: abortSignal,
+    URLSearchParams,
   });
   return { ctx, calls, api: ctx.vaultApi };
 }
@@ -496,4 +497,21 @@ test('the deadline is the one a request outside the client can use', () => {
 
   assert.ok(api.deadline());
   assert.deepStrictEqual(clock.delays, [30000]);
+});
+
+test('entries trashed before a day are counted, not fetched', async () => {
+  const { api, calls } = withFetch(() => ({
+    ok: true,
+    status: 200,
+    headers: { get: (name) => (name === 'X-Total-Count' ? '4' : null) },
+    json: () => Promise.resolve([]),
+  }));
+
+  assert.equal(await api.countTrashedBefore('2026-03-10', ['v-1', 'v-2']), 4);
+
+  const url = new URL(calls[0].url, 'http://localhost');
+  assert.equal(url.pathname, '/api/v1/vault/entries/trash');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    vault: 'v-1,v-2', deleted_at_before: '2026-03-10', limit: '1', count: 'true',
+  });
 });

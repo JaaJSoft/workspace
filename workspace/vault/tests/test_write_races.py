@@ -11,13 +11,17 @@ a second connection instead of making it wait.
 """
 
 import threading
+from datetime import timedelta
 from unittest import skipUnless
 
 from django.db import connection, transaction
 from django.test import TransactionTestCase
+from django.utils import timezone
 
 from workspace.common.tests.races import another_connection_waits_on_a_lock, in_thread
+from workspace.users.services.settings import set_setting
 from workspace.vault.models import EntryType, VaultEntry, VaultFolder, VaultTag
+from workspace.vault.services import trash
 from workspace.vault.services.entries import (
     entry_queryset,
     stored_entry_data,
@@ -184,3 +188,27 @@ class FolderMoveRaceTests(VaultRaceCase):
             dict(VaultFolder.objects.values_list("pk", "parent_id")),
             {self.first.pk: self.second.pk, self.second.pk: None},
         )
+
+
+@ON_POSTGRES
+class TrashPurgeRaceTests(VaultRaceCase):
+    def test_an_entry_being_restored_as_the_purge_reaches_it_is_kept(self):
+        """The restore is not committed yet, so the purge still lists the
+        entry as expired. It waits for the row, then finds it restored."""
+        set_setting(self.user, "vault", "trash_retention_days", 7)
+        entry = self._entry()
+        VaultEntry.objects.filter(pk=entry.pk).update(
+            deleted_at=timezone.now() - timedelta(days=8)
+        )
+
+        thread, restored, outcome = self._held_then_committed(
+            lambda: trash.restore([entry.pk])
+        )
+        self.assertTrue(restored.wait(10))
+        purged = trash.purge_expired()
+        thread.join()
+
+        self.assertEqual(outcome, {"other_waited": True})
+        self.assertEqual(purged, 0)
+        entry.refresh_from_db()
+        self.assertIsNone(entry.deleted_at)

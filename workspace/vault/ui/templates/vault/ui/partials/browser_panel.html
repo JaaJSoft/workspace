@@ -7,6 +7,7 @@
 {% translate "Reveal the authenticator key" as reveal_totp %}
 {% translate "Created %(date)s" context "vault entry" as created_on %}
 {% translate "Modified %(date)s" context "vault entry" as modified_on %}
+{% translate "Deleted permanently after %(date)s" context "vault entry" as expires_on %}
 {% comment %}
   What a row is, without opening what it keeps.
 
@@ -180,6 +181,10 @@
           ></div>
           <div
             x-text="interpolate('{{ modified_on|escapejs }}', { date: shortDate(panelEntry.modified) }, true)"
+          ></div>
+          <div
+            x-show="trashExpiry(panelEntry)"
+            x-text="interpolate('{{ expires_on|escapejs }}', { date: shortDate(trashExpiry(panelEntry)) }, true)"
           ></div>
         </div>
       </div>

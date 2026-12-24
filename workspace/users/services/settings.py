@@ -177,6 +177,19 @@ def get_setting(user, module: str, key: str, *, default: Any = None) -> Any:
     return get_module_settings(user, module).get(key, default)
 
 
+def get_setting_of_active_users(module: str, key: str) -> dict[int, Any]:
+    """What each active user stored under *key*, by user id, in one query.
+
+    For a periodic task acting on whoever turned an option on. Users who
+    stored nothing are left out, and the rows are read past the cache.
+    """
+    return dict(
+        UserSetting.objects.filter(
+            module=module, key=key, user__is_active=True
+        ).values_list("user_id", "value")
+    )
+
+
 def set_setting(user, module: str, key: str, value: Any) -> UserSetting:
     """Create or update a setting and return the model instance.
 

@@ -83,7 +83,11 @@ website and notes, plus its folder, tags and a favourite flag.
   shows its entries; deleting a tag removes it from every entry.
 - **Favorites** lists the starred entries.
 - **Trash** keeps deleted entries until they are restored, deleted
-  permanently, or the trash is emptied. Nothing is purged automatically.
+  permanently, or the trash is emptied. Nothing is purged automatically unless
+  *Empty trash* in the sidebar's Preferences says so: after 7, 30 or 90 days.
+  A nightly task then destroys, in every vault you own, the entries trashed
+  longer ago than that, and the trash shows how many days each one has left.
+  Choosing a delay that entries already exceed asks for confirmation first.
 
 ## Password generator
 

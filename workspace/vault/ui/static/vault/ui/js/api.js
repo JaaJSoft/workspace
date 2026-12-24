@@ -247,6 +247,16 @@ window.vaultApi = (function () {
         body: { action: action, uuids: distinct(uuids) },
       });
     },
+    // How many entries of these vaults went to the trash on `day`
+    // (YYYY-MM-DD) or before.
+    countTrashedBefore: function (day, vaultUuids) {
+      const query = new URLSearchParams({
+        vault: vaultUuids.join(','), deleted_at_before: day, limit: 1, count: true,
+      });
+      return send(ROOT + '/entries/trash?' + query, null, function (response) {
+        return Number(response.headers.get('X-Total-Count'));
+      });
+    },
     // A whole trash, named by its vault rather than by its rows: a list of
     // rows is capped, and a trash is not.
     emptyTrash: function (vaultUuid) {

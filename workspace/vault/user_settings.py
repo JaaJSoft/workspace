@@ -16,8 +16,13 @@ SORT_FIELDS = (
     ("modified", pgettext_lazy("vault sort", "Modified")),
 )
 
+# How many days an entry may stay in the trash before the nightly purge
+# destroys it. A setting left unset keeps the trash until it is emptied by hand.
+TRASH_RETENTION_CHOICES = (7, 30, 90)
+
 
 class VaultSettings(SidebarSettings):
     default_sort = serializers.ChoiceField(choices=SORT_FIELDS)
     # Bounded: a vault that never locks is what a bad value here would cause.
     lock_after_minutes = serializers.IntegerField(min_value=1, max_value=1440)
+    trash_retention_days = serializers.ChoiceField(choices=TRASH_RETENTION_CHOICES)

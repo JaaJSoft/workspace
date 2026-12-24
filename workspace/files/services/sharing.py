@@ -8,12 +8,15 @@ might want to skip notifications, a user request always sends them).
 """
 
 from django.contrib.auth.hashers import make_password
+from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 from rest_framework.exceptions import APIException
 
 from ..models import File, FileEvent, FileShare, FileShareLink
+from ..queries import owned_share_links
 from .events import record_event
 
 # Ceilings of the columns the caps land in. Above them PostgreSQL raises a
@@ -258,6 +261,39 @@ def revoke_share_link(file_obj, *, link_uuid, acting_user):
     return deleted
 
 
+def _revoke_links(links, *, acting_user):
+    """Delete *links*, their file loaded, each with its line in the file's
+    history. Returns how many went: one revoked since they were read already
+    has its line."""
+    if not links:
+        return 0
+    with transaction.atomic():
+        held = set(
+            FileShareLink.objects.select_for_update()
+            .filter(pk__in=[link.pk for link in links])
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        FileShareLink.objects.filter(pk__in=held).delete()
+        for link in links:
+            if link.pk not in held:
+                continue
+            record_event(
+                link.file,
+                acting_user,
+                FileEvent.Action.LINK_REVOKED,
+                {"link_uuid": str(link.uuid)},
+            )
+    return len(held)
+
+
+def revoke_expired_share_links(user):
+    """Delete the public links *user* manages that are past their expiry.
+    Returns how many went."""
+    expired = owned_share_links(user).filter(expires_at__lte=timezone.now())
+    return _revoke_links(list(expired.select_related("file")), acting_user=user)
+
+
 def revoke_group_share_links(*, user_ids, group_ids):
     """Delete the public links *user_ids* created on nodes of *group_ids*.
 
@@ -270,17 +306,7 @@ def revoke_group_share_links(*, user_ids, group_ids):
             created_by_id__in=user_ids, file__group_id__in=group_ids
         ).select_related("file")
     )
-    if not links:
-        return 0
-    FileShareLink.objects.filter(pk__in=[link.pk for link in links]).delete()
-    for link in links:
-        record_event(
-            link.file,
-            None,
-            FileEvent.Action.LINK_REVOKED,
-            {"link_uuid": str(link.uuid)},
-        )
-    return len(links)
+    return _revoke_links(links, acting_user=None)
 
 
 def revoke_group_shares(*, user_ids, group_ids):

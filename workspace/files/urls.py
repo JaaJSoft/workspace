@@ -109,10 +109,21 @@ urlpatterns = [
         comments.FileCommentDetailView.as_view(),
         name="file-comment",
     ),
+    path(f"{FILES}/shares", shares.SentShareListView.as_view(), name="shares"),
     path(
         f"{FILES}/shares/<uuid:uuid>",
         shares.FileShareDetailView.as_view(),
         name="file-share",
+    ),
+    path(
+        f"{FILES}/share-links",
+        shares.OwnedShareLinkListView.as_view(),
+        name="share-links",
+    ),
+    path(
+        f"{FILES}/share-links/revoke-expired",
+        shares.RevokeExpiredLinksView.as_view(),
+        name="share-links-revoke-expired",
     ),
     path(
         f"{FILES}/share-links/<uuid:uuid>",

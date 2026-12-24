@@ -1,0 +1,11 @@
+{% load i18n %}
+{# The button under a list that holds more rows than it shows. Param: url, empty when it shows them all. #}
+{% if url %}
+  <div class="border-t border-base-300 p-2 text-center">
+    <a
+      href="{{ url }}"
+      class="btn btn-ghost btn-sm"
+      x-target.replace="shared-by-me-lists"
+    >{% translate "Load more" %}</a>
+  </div>
+{% endif %}

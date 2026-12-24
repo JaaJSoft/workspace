@@ -111,7 +111,7 @@ class SharedAlbumPageTests(AlbumPageTestCase):
         self.assertIn("data-album-role", html)
         owner_view = self.page(self.owner)
         self.assertIn("2 members", owner_view)
-        self.assertNotIn("Shared by", owner_view)
+        self.assertNotIn("Shared by owner", owner_view)
 
     def test_the_header_names_the_viewers_role(self):
         share = share_album(

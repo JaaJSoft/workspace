@@ -12,15 +12,22 @@ from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.generics import (
     GenericAPIView,
+    ListAPIView,
     ListCreateAPIView,
     RetrieveDestroyAPIView,
 )
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from ..actions import ActionRegistry
-from ..filters import FileShareFilter
+from ..filters import FileShareFilter, SentShareFilter, ShareLinkFilter
 from ..models import File, FileShare, FileShareLink
-from ..queries import FilePermission, owned_files_qs, owned_share_links
+from ..queries import (
+    FilePermission,
+    owned_files_qs,
+    owned_share_links,
+    sent_shares,
+)
 from ..serializers import (
     FileShareSerializer,
     ShareLinkCreateSerializer,
@@ -31,6 +38,7 @@ from ..services.sharing import (
     change_share_permission,
     create_share_link,
     remove_share,
+    revoke_expired_share_links,
     revoke_share_link,
     share_file,
 )
@@ -71,7 +79,9 @@ def _targets(share):
 def _shares(file_obj):
     return (
         FileShare.objects.filter(file=file_obj)
-        .select_related("shared_with", "shared_with_group", "shared_with_project")
+        .select_related(
+            "file", "shared_with", "shared_with_group", "shared_with_project"
+        )
         .order_by("created_at", "pk")
     )
 
@@ -79,6 +89,32 @@ def _shares(file_obj):
 @extend_schema(tags=["Files - Sharing"])
 @extend_schema_view(
     get=extend_schema(
+        summary="List the shares the caller made",
+        description=(
+            "Whom they shared files with, across every file they can still "
+            "share, latest first."
+        ),
+    )
+)
+class SentShareListView(ListAPIView):
+    queryset = FileShare.objects.none()
+    serializer_class = FileShareSerializer
+    filterset_class = SentShareFilter
+
+    def get_queryset(self):
+        return (
+            sent_shares(self.request.user)
+            .select_related(
+                "file", "shared_with", "shared_with_group", "shared_with_project"
+            )
+            .order_by("-created_at", "-pk")
+        )
+
+
+@extend_schema(tags=["Files - Sharing"])
+@extend_schema_view(
+    get=extend_schema(
+        operation_id="api_v1_files_file_shares_list",
         summary="List who a file is shared with",
         description=(
             "The users, groups and projects, oldest share first. Someone who "
@@ -238,7 +274,45 @@ class FileShareDetailView(GenericAPIView):
 
 @extend_schema(tags=["Files - Sharing"])
 @extend_schema_view(
-    get=extend_schema(summary="List the public links of a file or a folder"),
+    get=extend_schema(
+        summary="List the caller's public links",
+        description=(
+            "Those of every file and folder they own, latest first. A link "
+            "past its expiry is listed until it is revoked."
+        ),
+    )
+)
+class OwnedShareLinkListView(ListAPIView):
+    queryset = FileShareLink.objects.none()
+    serializer_class = ShareLinkSerializer
+    filterset_class = ShareLinkFilter
+
+    def get_queryset(self):
+        return (
+            owned_share_links(self.request.user)
+            .select_related("file")
+            .order_by("-created_at", "-pk")
+        )
+
+
+@extend_schema(tags=["Files - Sharing"])
+class RevokeExpiredLinksView(APIView):
+    @extend_schema(
+        summary="Revoke every expired public link of the caller",
+        request=None,
+        responses={204: None},
+    )
+    def post(self, request):
+        revoke_expired_share_links(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Files - Sharing"])
+@extend_schema_view(
+    get=extend_schema(
+        operation_id="api_v1_files_file_share_links_list",
+        summary="List the public links of a file or a folder",
+    ),
     post=extend_schema(
         summary="Create a public link",
         description=(

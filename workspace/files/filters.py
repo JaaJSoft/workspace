@@ -3,6 +3,7 @@
 from django import forms
 from django.db.models import Q
 from django.db.models.functions import Lower
+from django.utils import timezone
 from django_filters import rest_framework as filters
 
 from workspace.common.filters import (
@@ -15,7 +16,15 @@ from workspace.common.filters import (
 )
 from workspace.common.search import apply_fulltext
 
-from .models import File, FileFavorite, FileTag, Tag, name_forms
+from .models import (
+    File,
+    FileFavorite,
+    FileShare,
+    FileShareLink,
+    FileTag,
+    Tag,
+    name_forms,
+)
 from .queries import (
     full_path_q,
     reachable_files,
@@ -279,3 +288,85 @@ def listing_filters(*, q="", node_type=(), favorite=None, with_tag=(), ordering=
     if with_tag:
         query["with_tag"] = ",".join(str(tag) for tag in with_tag)
     return query
+
+
+class FileShareFilter(filters.FilterSet):
+    user = MultiValueFilter(
+        field_name="shared_with", child=forms.IntegerField(), allow_me=True
+    )
+    user_username = KeyFilter(field_name="shared_with__username")
+
+    class Meta:
+        model = FileShare
+        fields = []
+
+
+class SentShareFilter(filters.FilterSet):
+    q = TextSearchFilter(
+        fields=(
+            "file__name",
+            "shared_with__username",
+            "shared_with__first_name",
+            "shared_with__last_name",
+            "shared_with_group__name",
+            "shared_with_project__name",
+        ),
+        help_text=(
+            "A fragment of the file's name, or of the name of the user, the "
+            "group or the project it is shared with."
+        ),
+    )
+    file = MultiValueFilter(field_name="file_id", child=forms.UUIDField())
+    user = MultiValueFilter(field_name="shared_with_id", child=forms.IntegerField())
+    user_username = KeyFilter(field_name="shared_with__username")
+    group = MultiValueFilter(
+        field_name="shared_with_group_id", child=forms.IntegerField()
+    )
+    group_name = KeyFilter(field_name="shared_with_group__name")
+    project = MultiValueFilter(
+        field_name="shared_with_project_id", child=forms.UUIDField()
+    )
+    project_key = KeyFilter(field_name="shared_with_project__key")
+    permission = MultiValueFilter(
+        child=forms.ChoiceField(choices=FileShare.Permission.choices)
+    )
+    ordering = OrderingFilter(fields={"created_at": "created_at"})
+
+    class Meta:
+        model = FileShare
+        fields = []
+
+
+class ShareLinkFilter(filters.FilterSet):
+    q = TextSearchFilter(
+        fields=("file__name",),
+        help_text="A fragment of the name of the file or the folder.",
+    )
+    file = MultiValueFilter(field_name="file_id", child=forms.UUIDField())
+    mode = MultiValueFilter(child=forms.ChoiceField(choices=FileShareLink.Mode.choices))
+    expired = BooleanFilter(
+        method="past_expiry",
+        help_text="A link without an expiry never expires.",
+    )
+    has_password = BooleanFilter(method="protected")
+    ordering = OrderingFilter(
+        fields={
+            "created_at": "created_at",
+            "expires_at": "expires_at",
+            "last_accessed_at": "last_accessed_at",
+            "view_count": "view_count",
+        }
+    )
+
+    class Meta:
+        model = FileShareLink
+        fields = []
+
+    def past_expiry(self, queryset, name, value):
+        now = timezone.now()
+        if value:
+            return queryset.filter(expires_at__lte=now)
+        return queryset.filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+
+    def protected(self, queryset, name, value):
+        return queryset.exclude(password="") if value else queryset.filter(password="")

@@ -9,9 +9,9 @@ photo is a file here.
 
 ## Browsing
 
-The sidebar holds *My Files*, *Favorites*, *Recent*, *Trash* and *Shared with
-me*, then pinned folders, group folders, favourite tags and the *Storage*
-view.
+The sidebar holds *My Files*, *Favorites*, *Recent*, *Trash*, *Shared with me*
+and *Shared by me*, then pinned folders, group folders, favourite tags and the
+*Storage* view.
 
 - **List and mosaic views**, the mosaic with an adjustable tile size, and a
   compact list in the Preferences. The toolbar filters the open folder by
@@ -114,7 +114,9 @@ dimensions.
 - **With people and groups**: a file can be shared read-only or read & write.
   A group share follows the group's membership: someone who joins sees the
   file, someone who leaves loses it. Shared files appear under *Shared with
-  me*. A group an administrator marked **hidden** in the Django admin (the
+  me*. Someone a file is shared with by name can drop it from there (*Remove
+  from my shares*): the owner keeps the file and its other shares, and sees it
+  in the file's activity. A group an administrator marked **hidden** in the Django admin (the
   group's own page) is offered and accepted only for its members, here as in
   albums, projects and group conversations; for everyone else it answers as
   if it did not exist.
@@ -130,6 +132,12 @@ dimensions.
   the link expires. Each link can be shown as a QR code, to scan from a phone, put on a screen or
   download as a PNG and print. The code holds the link's address and never
   its password.
+- **Shared by me** lists everything a user has handed out: the shares they made,
+  each with its permission to change, and the public links on what they own,
+  with their expiry, mode, password, number of views and last access. Each can
+  be revoked there, and the expired links all at once. The field above filters
+  both lists by file name, and the shares by the person, group or project they
+  are with. A file in the trash, or of a group the user has left, is not listed.
 - **Group folders** are shared spaces, one per group, created by any member
   from the sidebar. Their files count against the group's quota, not the
   members'.

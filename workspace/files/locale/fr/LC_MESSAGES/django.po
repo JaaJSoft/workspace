@@ -11,6 +11,10 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n == 0 || n == 1) ? 0 : n != 0 && n % "
 "1000000 == 0 ? 1 : 2;\n"
 
+#: actions/danger.py
+msgid "Remove from my shares"
+msgstr "Retirer de mes partages"
+
 #: actions/edit.py ui/templates/files/ui/partials/dialogs.html
 msgid "Cut"
 msgstr "Couper"
@@ -64,7 +68,9 @@ msgstr "Fichiers récents"
 msgid "A shortcut opens a file or a folder."
 msgstr "Un raccourci ouvre un fichier ou un dossier."
 
-#: models.py ui/templates/files/ui/partials/share_modal.html ui/views.py
+#: models.py ui/templates/files/ui/partials/share_modal.html
+#: ui/templates/files/ui/partials/share_permission_badge.html
+#: ui/templates/files/ui/partials/shared_by_me_share.html ui/views.py
 msgid "Read only"
 msgstr "Lecture seule"
 
@@ -590,7 +596,8 @@ msgid "Next page"
 msgstr "Page suivante"
 
 #: ui/templates/files/ui/index.html
-#: ui/templates/files/ui/partials/file_picker.html ui/views.py
+#: ui/templates/files/ui/partials/file_picker.html
+#: ui/templates/files/ui/partials/shared_by_me_node.html ui/views.py
 msgid "My Files"
 msgstr "Mes fichiers"
 
@@ -757,6 +764,14 @@ msgid ""
 msgstr ""
 "<span class=\"font-medium\">%(actor)s</span> a modifié l’autorisation de "
 "<span class=\"text-base-content/60\">%(target)s</span>"
+
+#: ui/templates/files/ui/partials/_events_list.html
+#, python-format
+msgid ""
+"<span class=\"font-medium\">%(actor)s</span> removed this from their shares"
+msgstr ""
+"<span class=\"font-medium\">%(actor)s</span> a retiré cet élément de ses "
+"partages"
 
 #: ui/templates/files/ui/partials/_events_list.html
 #, python-format
@@ -1304,6 +1319,7 @@ msgid "Create Group Folder"
 msgstr "Créer un dossier de groupe"
 
 #: ui/templates/files/ui/partials/listing_body.html
+#: ui/templates/files/ui/partials/shared_listing.html
 msgid "No matching items"
 msgstr "Aucun élément correspondant"
 
@@ -1659,7 +1675,9 @@ msgstr ""
 msgid "Shared with"
 msgstr "Partagé avec"
 
-#: ui/templates/files/ui/partials/share_modal.html ui/views.py
+#: ui/templates/files/ui/partials/share_modal.html
+#: ui/templates/files/ui/partials/share_permission_badge.html
+#: ui/templates/files/ui/partials/shared_by_me_share.html ui/views.py
 msgid "Read & write"
 msgstr "Lecture et écriture"
 
@@ -1707,6 +1725,81 @@ msgstr "Aucune limite"
 msgid "Max uploads"
 msgstr "Téléversements max."
 
+#: ui/templates/files/ui/partials/shared_by_me.html
+msgid "Filter by file or person"
+msgstr "Filtrer par fichier ou personne"
+
+#: ui/templates/files/ui/partials/shared_by_me.html
+msgid "Nothing shared yet"
+msgstr "Rien de partagé pour l’instant"
+
+#: ui/templates/files/ui/partials/shared_by_me.html
+msgid "The files you share and the public links you create will appear here."
+msgstr "Les fichiers que vous partagez et les liens publics que vous créez apparaîtront ici."
+
+#: ui/templates/files/ui/partials/shared_by_me.html
+msgid "People, groups and projects"
+msgstr "Personnes, groupes et projets"
+
+#: ui/templates/files/ui/partials/shared_by_me.html
+msgid "You are not sharing any file with anyone."
+msgstr "Vous ne partagez aucun fichier."
+
+#: ui/templates/files/ui/partials/shared_by_me.html
+msgid "Revoke expired links"
+msgstr "Révoquer les liens expirés"
+
+#: ui/templates/files/ui/partials/shared_by_me.html
+msgid "None of your files has a public link."
+msgstr "Aucun de vos fichiers n’a de lien public."
+
+#: ui/templates/files/ui/partials/shared_by_me_link.html
+msgid "Revoke link"
+msgstr "Révoquer le lien"
+
+#: ui/templates/files/ui/partials/shared_by_me_link.html
+#, python-format
+msgid "Expired %(date)s"
+msgstr "Expiré le %(date)s"
+
+#: ui/templates/files/ui/partials/shared_by_me_link.html
+#, python-format
+msgid "Expires %(date)s"
+msgstr "Expire le %(date)s"
+
+#: ui/templates/files/ui/partials/shared_by_me_link.html
+msgid "No expiry"
+msgstr "Sans expiration"
+
+#: ui/templates/files/ui/partials/shared_by_me_link.html
+#, python-format
+msgid "%(count)s view"
+msgid_plural "%(count)s views"
+msgstr[0] "%(count)s vue"
+msgstr[1] "%(count)s vues"
+msgstr[2] "%(count)s vues"
+
+#: ui/templates/files/ui/partials/shared_by_me_link.html
+#, python-format
+msgid "Last access: %(when)s"
+msgstr "Dernier accès : %(when)s"
+
+#: ui/templates/files/ui/partials/shared_by_me_link.html
+msgid "Never opened"
+msgstr "Jamais ouvert"
+
+#: ui/templates/files/ui/partials/shared_by_me_node.html
+msgid "Open the folder"
+msgstr "Ouvrir le dossier"
+
+#: ui/templates/files/ui/partials/shared_by_me_share.html
+msgid "Revoke access"
+msgstr "Révoquer l’accès"
+
+#: ui/templates/files/ui/partials/shared_by_me_share.html
+msgid "Permission"
+msgstr "Autorisation"
+
 #: ui/templates/files/ui/partials/shared_dropzone.html
 #, python-format
 msgid "Sending %%(current)s of %%(total)s"
@@ -1734,14 +1827,6 @@ msgstr "Envoyez des fichiers ci-dessous pour le remplir."
 msgid "Nothing has been shared here yet."
 msgstr "Rien n’a encore été partagé ici."
 
-#: ui/templates/files/ui/partials/shared_listing.html
-#, python-format
-msgid "Only the first %(counter)s entry is shown."
-msgid_plural "Only the first %(counter)s entries are shown."
-msgstr[0] "Seul le premier élément (%(counter)s) est affiché."
-msgstr[1] "Seuls les %(counter)s premiers éléments sont affichés."
-msgstr[2] "Seuls les %(counter)s premiers éléments sont affichés."
-
 #: ui/templates/files/ui/partials/shared_viewer.html
 msgid "File quarantined"
 msgstr "Fichier en quarantaine"
@@ -1762,6 +1847,7 @@ msgstr "Aperçu non disponible pour ce type de fichier"
 msgid "Download file"
 msgstr "Télécharger le fichier"
 
+#: ui/templates/files/ui/partials/shared_listing.html
 #: ui/templates/files/ui/partials/sort_menu.html
 msgid "Sort"
 msgstr "Trier"
@@ -2133,7 +2219,7 @@ msgstr "Suivant"
 msgid "Up"
 msgstr "Remonter"
 
-#: ui/templates/files/ui/shared_page.html
+#: ui/templates/files/ui/partials/shared_listing.html
 msgid "Grid view"
 msgstr "Vue en grille"
 
@@ -2693,7 +2779,7 @@ msgstr "Le dossier de destination de ce téléversement n’existe plus."
 msgid "The uploaded file no longer exists."
 msgstr "Le fichier téléversé n’existe plus."
 
-#: actions/optimize.py
+#: actions/optimize.py ui/templates/files/ui/partials/storage_dialog.html
 msgid "Optimize"
 msgstr "Optimiser"
 
@@ -2782,6 +2868,15 @@ msgstr "partage"
 msgctxt "command palette keyword"
 msgid "received"
 msgstr "reçus"
+
+#: apps.py ui/templates/files/ui/index.html ui/views.py
+msgid "Shared by me"
+msgstr "Partagé par moi"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "public links"
+msgstr "liens publics"
 
 #: serializers.py
 msgid "Only a cleanup of extra copies takes it."
@@ -3042,13 +3137,13 @@ msgid "Keep editing"
 msgstr "Continuer"
 
 #: ui/templates/files/ui/viewers/markdown_viewer.html
+#, python-format
+msgid "Your latest changes to %%(name)s could not be saved."
+msgstr "Vos dernières modifications de %%(name)s n’ont pas pu être enregistrées."
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
 msgid ""
 "Your latest changes could not be saved. Close the file anyway and lose them?"
 msgstr ""
 "Vos dernières modifications n’ont pas pu être enregistrées. Fermer le "
 "fichier quand même et les perdre ?"
-
-#: ui/templates/files/ui/viewers/markdown_viewer.html
-#, python-format
-msgid "Your latest changes to %(name)s could not be saved."
-msgstr "Vos dernières modifications de %(name)s n’ont pas pu être enregistrées."

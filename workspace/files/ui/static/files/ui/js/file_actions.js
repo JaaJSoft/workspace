@@ -269,6 +269,26 @@ window.fileActions = {
         return resp.json();
     },
 
+    // Removes the share of the file that names the user, which they may
+    // read and give up without managing the file.
+    removeOwnShare: async function(uuid) {
+        const failed = gettext('Failed to remove the file from your shares');
+        const listed = await window.fileActions._send('/api/v1/files/' + uuid + '/shares?user=me', {
+            headers: { Accept: 'application/json' },
+        });
+        if (!listed || !listed.ok) throw new Error(await window.apiErrorFrom(listed, failed));
+        // Someone who also manages the file may delete every share of it:
+        // only the one that names them goes.
+        const own = (await listed.json())
+            .find((share) => share.user && String(share.user.id) === document.body.dataset.userId);
+        if (!own) return;
+        const resp = await window.fileActions._send('/api/v1/files/shares/' + own.uuid, {
+            method: 'DELETE',
+            headers: { 'X-CSRFToken': getCSRFToken() },
+        });
+        if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, failed));
+    },
+
     // Replaces the bytes of a file with `content` (a string or a Blob) and
     // resolves to the response: the file on success, 412 when it changed
     // since `baseHash` was read, 423 while someone else holds its lock.

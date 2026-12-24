@@ -1,0 +1,25 @@
+{% comment %}
+  Who a share is with: a person, a group or a project. Grows to fill its row.
+  Params: share, with its target loaded.
+{% endcomment %}
+{% if share.shared_with_project_id %}
+  <span class="flex-1 flex items-center gap-2 min-w-0">
+    <span
+      class="w-6 h-6 rounded-full bg-base-300 flex items-center justify-center shrink-0"
+    >
+      <i data-lucide="square-kanban" class="w-3.5 h-3.5 opacity-70"></i>
+    </span>
+    <span class="text-sm font-medium truncate">{{ share.shared_with_project.name }}</span>
+  </span>
+{% elif share.shared_with_group_id %}
+  <span class="flex-1 flex items-center gap-2 min-w-0">
+    <span
+      class="w-6 h-6 rounded-full bg-base-300 flex items-center justify-center shrink-0"
+    >
+      <i data-lucide="users" class="w-3.5 h-3.5 opacity-70"></i>
+    </span>
+    <span class="text-sm font-medium truncate">{{ share.shared_with_group.name }}</span>
+  </span>
+{% else %}
+  <user-avatar class="flex-1" user-id="{{ share.shared_with.id }}" username="{{ share.shared_with.username }}" size="xs" presence card name name-class="text-sm font-medium"></user-avatar>
+{% endif %}

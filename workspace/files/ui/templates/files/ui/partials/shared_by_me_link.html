@@ -1,0 +1,76 @@
+{% load i18n ui_filters %}
+{% comment %}
+  A public link on a file or a folder of the user's: what it allows, until
+  when, and how much it was used.
+  Params: link, and node, its file.
+{% endcomment %}
+{% translate "Revoke link" as revoke_label %}
+{% translate "Copy link" as copy_label %}
+<li
+  class="grid items-center gap-x-4 gap-y-2 px-4 py-2.5 grid-cols-[minmax(0,1fr)_auto] @3xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)_14.5rem_4rem]"
+  data-share-link="{{ link.uuid }}"
+>
+  <div class="min-w-0 @max-3xl:col-span-2">{% include "files/ui/partials/shared_by_me_node.html" %}</div>
+  <div
+    class="flex flex-wrap items-center gap-1.5 min-w-0 @max-3xl:pl-8 @max-3xl:col-span-2"
+  >
+    {% if link.is_expired %}
+      <span class="badge badge-sm badge-error whitespace-nowrap">
+        {% blocktranslate trimmed with date=link.expires_at|date:"DATE_FORMAT" %}
+          Expired {{ date }}
+        {% endblocktranslate %}
+      </span>
+    {% elif link.expires_at %}
+      <span class="badge badge-sm badge-ghost whitespace-nowrap">
+        {% blocktranslate trimmed with date=link.expires_at|date:"DATE_FORMAT" %}
+          Expires {{ date }}
+        {% endblocktranslate %}
+      </span>
+    {% else %}
+      <span class="badge badge-sm badge-ghost whitespace-nowrap">{% translate "No expiry" %}</span>
+    {% endif %}
+    <span class="badge badge-sm badge-ghost whitespace-nowrap">{{ link.get_mode_display }}</span>
+    {% if link.has_password %}
+      <span class="badge badge-sm badge-ghost gap-1 whitespace-nowrap">
+        <i data-lucide="lock" class="w-3 h-3"></i>
+        {% translate "Password" %}
+      </span>
+    {% endif %}
+  </div>
+  <div class="text-xs text-base-content/60 min-w-0 truncate @max-3xl:pl-8">
+    {% blocktranslate trimmed count count=link.view_count %}
+      {{ count }} view
+    {% plural %}
+      {{ count }} views
+    {% endblocktranslate %}
+    &middot;
+    {% if link.last_accessed_at %}
+      {% blocktranslate trimmed with when=link.last_accessed_at|time_ago %}
+        Last access: {{ when }}
+      {% endblocktranslate %}
+    {% else %}
+      {% translate "Never opened" %}
+    {% endif %}
+  </div>
+  <div class="flex justify-end gap-1">
+    <button
+      type="button"
+      class="btn btn-ghost btn-xs btn-square"
+      title="{{ copy_label }}"
+      aria-label="{{ copy_label }}"
+      @click="copyLink('{% url 'files_ui:shared_file' token=link.token %}')"
+    >
+      <i data-lucide="copy" class="w-4 h-4"></i>
+    </button>
+    <button
+      type="button"
+      class="btn btn-ghost btn-xs btn-square text-error"
+      title="{{ revoke_label }}"
+      aria-label="{{ revoke_label }}"
+      :disabled="busy"
+      @click="revokeLink('{{ link.uuid|escapejs }}', '{{ node.name|escapejs }}')"
+    >
+      <i data-lucide="x" class="w-4 h-4"></i>
+    </button>
+  </div>
+</li>

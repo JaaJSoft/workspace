@@ -2,7 +2,8 @@
 
 A share and a link are each a resource: listed and created under the file,
 changed and removed at their own address. Sharing is the file's `share`
-action, so only who manages the file gets past a 403.
+action, so only who manages the file gets past a 403, save for the share that
+names the caller: it is theirs to read and to give up.
 """
 
 from django.utils.translation import gettext as _
@@ -11,14 +12,22 @@ from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.generics import (
     GenericAPIView,
+    ListAPIView,
     ListCreateAPIView,
     RetrieveDestroyAPIView,
 )
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from ..actions import ActionRegistry
+from ..filters import FileShareFilter, SentShareFilter, ShareLinkFilter
 from ..models import File, FileShare, FileShareLink
-from ..queries import FilePermission, owned_files_qs, owned_share_links
+from ..queries import (
+    FilePermission,
+    owned_files_qs,
+    owned_share_links,
+    sent_shares,
+)
 from ..serializers import (
     FileShareSerializer,
     ShareLinkCreateSerializer,
@@ -26,12 +35,28 @@ from ..serializers import (
 )
 from ..services.share_notifications import notify_share_targets
 from ..services.sharing import (
+    change_share_permission,
     create_share_link,
+    remove_share,
+    revoke_expired_share_links,
     revoke_share_link,
     share_file,
-    unshare_file,
 )
 from .context import NodeMixin, reachable_node
+
+
+def _may_share(user, node, permission):
+    return ActionRegistry.is_action_available(
+        "share", user, node, permission=permission
+    )
+
+
+def _may_give_up(user, node, permission, share):
+    """Whether *share*, a share of *node*, is *user*'s own to remove."""
+    node.has_own_share = share.shared_with_id == user.pk
+    return ActionRegistry.is_action_available(
+        "remove_own_share", user, node, permission=permission
+    )
 
 
 def _require_sharing(user, node, permission):
@@ -39,9 +64,7 @@ def _require_sharing(user, node, permission):
     folders, for their public links."""
     if node.node_type != File.NodeType.FILE:
         raise ValidationError({"detail": _("Only files can be shared.")})
-    if not ActionRegistry.is_action_available(
-        "share", user, node, permission=permission
-    ):
+    if not _may_share(user, node, permission):
         raise PermissionDenied()
 
 
@@ -56,7 +79,9 @@ def _targets(share):
 def _shares(file_obj):
     return (
         FileShare.objects.filter(file=file_obj)
-        .select_related("shared_with", "shared_with_group", "shared_with_project")
+        .select_related(
+            "file", "shared_with", "shared_with_group", "shared_with_project"
+        )
         .order_by("created_at", "pk")
     )
 
@@ -64,8 +89,38 @@ def _shares(file_obj):
 @extend_schema(tags=["Files - Sharing"])
 @extend_schema_view(
     get=extend_schema(
+        summary="List the shares the caller made",
+        description=(
+            "Whom they shared files with, across every file they can still "
+            "share, latest first."
+        ),
+    )
+)
+class SentShareListView(ListAPIView):
+    queryset = FileShare.objects.none()
+    serializer_class = FileShareSerializer
+    filterset_class = SentShareFilter
+
+    def get_queryset(self):
+        return (
+            sent_shares(self.request.user)
+            .select_related(
+                "file", "shared_with", "shared_with_group", "shared_with_project"
+            )
+            .order_by("-created_at", "-pk")
+        )
+
+
+@extend_schema(tags=["Files - Sharing"])
+@extend_schema_view(
+    get=extend_schema(
+        operation_id="api_v1_files_file_shares_list",
         summary="List who a file is shared with",
-        description="The users, groups and projects, oldest share first.",
+        description=(
+            "The users, groups and projects, oldest share first. Someone who "
+            "only reads the file, or only writes its content, is listed the "
+            "share that names them and no other."
+        ),
     ),
     post=extend_schema(
         summary="Share a file",
@@ -79,8 +134,8 @@ class FileShareListView(NodeMixin, ListCreateAPIView):
     queryset = FileShare.objects.none()
     serializer_class = FileShareSerializer
     pagination_class = None
+    filterset_class = FileShareFilter
     node_kwarg = "file_uuid"
-    needs = {"GET": FilePermission.EDIT}
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -89,7 +144,10 @@ class FileShareListView(NodeMixin, ListCreateAPIView):
             _require_sharing(request.user, self.node, self.permission)
 
     def get_queryset(self):
-        return _shares(self.node)
+        shares = _shares(self.node)
+        if self.permission < FilePermission.EDIT:
+            return shares.filter(shared_with=self.request.user)
+        return shares
 
     def get_serializer_context(self):
         return {**super().get_serializer_context(), "file": getattr(self, "node", None)}
@@ -129,7 +187,11 @@ class FileShareDetailView(GenericAPIView):
     lookup_field = "uuid"
 
     def get_object(self):
-        """The share, of a file the caller can open; sharing it is asked next."""
+        """A share the caller manages, or the one that names them.
+
+        Any other is a 404, like one that does not exist: who else the file
+        is shared with is not theirs to know.
+        """
         share = (
             FileShare.objects.filter(pk=self.kwargs["uuid"])
             .select_related(
@@ -139,8 +201,12 @@ class FileShareDetailView(GenericAPIView):
         )
         if share is None:
             raise NotFound()
-        file_obj, permission = reachable_node(self.request.user, share.file_id)
-        _require_sharing(self.request.user, file_obj, permission)
+        user = self.request.user
+        self.node, self.permission = reachable_node(user, share.file_id)
+        if share.shared_with_id != user.pk and not _may_share(
+            user, self.node, self.permission
+        ):
+            raise NotFound()
         return share
 
     @extend_schema(
@@ -149,15 +215,16 @@ class FileShareDetailView(GenericAPIView):
     )
     def patch(self, request, uuid):
         share = self.get_object()
+        _require_sharing(request.user, self.node, self.permission)
         serializer = self.get_serializer(share, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         permission = serializer.validated_data.get("permission", share.permission)
-        share, _created, changed = share_file(
-            share.file,
-            permission=permission,
-            acting_user=request.user,
-            **_targets(share),
-        )
+        try:
+            changed = change_share_permission(
+                share, permission=permission, acting_user=request.user
+            )
+        except FileShare.DoesNotExist:
+            raise NotFound() from None
         if changed:
 
             def title():
@@ -174,24 +241,31 @@ class FileShareDetailView(GenericAPIView):
 
     @extend_schema(
         summary="Stop sharing a file with someone",
-        description="Those who lose it are told.",
+        description=(
+            "Those who lose it are told. The person a share names may remove "
+            "it too, without managing the file."
+        ),
         responses={204: None},
     )
     def delete(self, request, uuid):
         share = self.get_object()
-        file_obj = share.file
-        targets = _targets(share)
-        unshare_file(file_obj, acting_user=request.user, **targets)
-        notify_share_targets(
-            file_obj,
-            actor=request.user,
-            title=lambda: (
-                _('%(actor)s revoked your access to "%(name)s"')
-                % {"actor": request.user.username, "name": file_obj.name}
-            ),
-            url="",
-            **targets,
-        )
+        user = request.user
+        gives_up = _may_give_up(user, self.node, self.permission, share)
+        if not gives_up:
+            _require_sharing(user, self.node, self.permission)
+        if not remove_share(share, acting_user=user):
+            raise NotFound()
+        if not gives_up:
+            notify_share_targets(
+                share.file,
+                actor=user,
+                title=lambda: (
+                    _('%(actor)s revoked your access to "%(name)s"')
+                    % {"actor": user.username, "name": share.file.name}
+                ),
+                url="",
+                **_targets(share),
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -200,7 +274,45 @@ class FileShareDetailView(GenericAPIView):
 
 @extend_schema(tags=["Files - Sharing"])
 @extend_schema_view(
-    get=extend_schema(summary="List the public links of a file or a folder"),
+    get=extend_schema(
+        summary="List the caller's public links",
+        description=(
+            "Those of every file and folder they own, latest first. A link "
+            "past its expiry is listed until it is revoked."
+        ),
+    )
+)
+class OwnedShareLinkListView(ListAPIView):
+    queryset = FileShareLink.objects.none()
+    serializer_class = ShareLinkSerializer
+    filterset_class = ShareLinkFilter
+
+    def get_queryset(self):
+        return (
+            owned_share_links(self.request.user)
+            .select_related("file")
+            .order_by("-created_at", "-pk")
+        )
+
+
+@extend_schema(tags=["Files - Sharing"])
+class RevokeExpiredLinksView(APIView):
+    @extend_schema(
+        summary="Revoke every expired public link of the caller",
+        request=None,
+        responses={204: None},
+    )
+    def post(self, request):
+        revoke_expired_share_links(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["Files - Sharing"])
+@extend_schema_view(
+    get=extend_schema(
+        operation_id="api_v1_files_file_share_links_list",
+        summary="List the public links of a file or a folder",
+    ),
     post=extend_schema(
         summary="Create a public link",
         description=(

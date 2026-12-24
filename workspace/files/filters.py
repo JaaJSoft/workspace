@@ -15,7 +15,7 @@ from workspace.common.filters import (
 )
 from workspace.common.search import apply_fulltext
 
-from .models import File, FileFavorite, FileTag, Tag, name_forms
+from .models import File, FileFavorite, FileShare, FileTag, Tag, name_forms
 from .queries import (
     full_path_q,
     reachable_files,
@@ -279,3 +279,14 @@ def listing_filters(*, q="", node_type=(), favorite=None, with_tag=(), ordering=
     if with_tag:
         query["with_tag"] = ",".join(str(tag) for tag in with_tag)
     return query
+
+
+class FileShareFilter(filters.FilterSet):
+    user = MultiValueFilter(
+        field_name="shared_with", child=forms.IntegerField(), allow_me=True
+    )
+    user_username = KeyFilter(field_name="shared_with__username")
+
+    class Meta:
+        model = FileShare
+        fields = []

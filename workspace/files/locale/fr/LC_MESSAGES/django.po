@@ -11,6 +11,10 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n == 0 || n == 1) ? 0 : n != 0 && n % "
 "1000000 == 0 ? 1 : 2;\n"
 
+#: actions/danger.py
+msgid "Remove from my shares"
+msgstr "Retirer de mes partages"
+
 #: actions/edit.py ui/templates/files/ui/partials/dialogs.html
 msgid "Cut"
 msgstr "Couper"
@@ -757,6 +761,14 @@ msgid ""
 msgstr ""
 "<span class=\"font-medium\">%(actor)s</span> a modifié l’autorisation de "
 "<span class=\"text-base-content/60\">%(target)s</span>"
+
+#: ui/templates/files/ui/partials/_events_list.html
+#, python-format
+msgid ""
+"<span class=\"font-medium\">%(actor)s</span> removed this from their shares"
+msgstr ""
+"<span class=\"font-medium\">%(actor)s</span> a retiré cet élément de ses "
+"partages"
 
 #: ui/templates/files/ui/partials/_events_list.html
 #, python-format

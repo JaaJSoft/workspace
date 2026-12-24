@@ -113,7 +113,7 @@ dependencies = [
     "django-csp>=4.0",
     # The same module as phonenumbers without its geocoding, carrier and time
     # zone tables (40 MB), which nothing here reads.
-    "phonenumberslite>=9.0.45",
+    "phonenumberslite>=9.0.46",
     # vector search (common.vectors): the vec0 index on SQLite, and the
     # brute-force fallback wherever no vector extension is available.
     # sqlite-vec ships wheels for Linux x86_64/aarch64, macOS and Windows.

@@ -21,10 +21,18 @@ function mount() {
   );
   const requests = [];
   const usage = ctx.storageUsage();
-  usage.$ajax = (url, options) => requests.push([url, options.target]);
+  const answers = [];
+  usage.$ajax = (url, options) => {
+    requests.push([url, options.target]);
+    return new Promise((resolve) => answers.push(resolve));
+  };
   usage.init();
   return {
     requests,
+    answer: async () => {
+      answers.shift()();
+      await new Promise(setImmediate);
+    },
     fire: (type) => (listeners[type] || []).forEach((fn) => fn({ detail: {} })),
     settle: () => {
       const pending = [...timers.values()];
@@ -59,4 +67,19 @@ test('a burst costs one request', () => {
   page.fire('file-operation-finished');
   page.settle();
   assert.equal(page.requests.length, 1);
+});
+
+test('a change during a request is read by one more', async () => {
+  const page = mount();
+  page.fire('sse:files.file.created');
+  page.settle();
+  page.fire('sse:files.file.created');
+  page.settle();
+  page.fire('sse:files.file.trashed');
+  page.settle();
+  assert.equal(page.requests.length, 1);
+  await page.answer();
+  assert.equal(page.requests.length, 2);
+  await page.answer();
+  assert.equal(page.requests.length, 2);
 });

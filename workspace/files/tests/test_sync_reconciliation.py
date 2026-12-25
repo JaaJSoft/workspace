@@ -872,31 +872,148 @@ class RowsChangedDuringTheWalkTests(SyncReconciliationTestCase):
         with patch.object(disk_sync._NodeIndex, "for_subtree", read_then_change):
             return self._sync()
 
-    def _assert_live_alone(self, name, parent=None):
+    def _sync_as_it_commits(self, change):
+        """Sync while another connection commits *change*, its bytes moved.
+
+        A move or a rename puts the bytes in place, then commits. The sync
+        reads a directory they have left and rows that do not say so yet,
+        then waits for that commit to write: *change* is made as it opens its
+        first transaction, a savepoint here.
+        """
+        waiting = [change]
+
+        def commit_first(execute, sql, params, many, context):
+            if waiting and sql.startswith("SAVEPOINT"):
+                waiting.pop()()
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(commit_first):
+            result = self._sync()
+        self.assertEqual(waiting, [])
+        return result
+
+    def _move_bytes(self, old, new):
+        default_storage.move(f"{self._root()}/{old}", f"{self._root()}/{new}")
+
+    def _assert_left_alone(self, result, name, parent=None):
+        self.assertEqual(result, disk_sync.SyncResult())
+        self.assertEqual(self._sync(), disk_sync.SyncResult())
         self.node.refresh_from_db()
         self.assertIsNone(self.node.deleted_at)
         self.assertEqual((self.node.name, self.node.parent), (name, parent))
         with self.node.content.open("rb") as handle:
             self.assertEqual(handle.read(), b"draft")
-        files = File.objects.filter(owner=self.user, node_type=File.NodeType.FILE)
-        self.assertEqual(files.count(), 1)
 
     def test_a_file_renamed_meanwhile_is_left_alone(self):
         node = File.objects.get(pk=self.node.pk)
 
-        self._sync_after(lambda: tree.rename(node, "final.txt"))
+        result = self._sync_after(lambda: tree.rename(node, "final.txt"))
 
-        self._assert_live_alone("final.txt")
-        self.assertFalse(any(self._sync().counts().values()))
+        self._assert_left_alone(result, "final.txt")
 
     def test_a_file_moved_meanwhile_is_left_alone(self):
         folder = tree.create_folder(self.user, "Archive")
         node = File.objects.get(pk=self.node.pk)
 
-        self._sync_after(lambda: tree.move(node, folder))
+        result = self._sync_after(lambda: tree.move(node, folder))
 
-        self._assert_live_alone("draft.txt", folder)
-        self.assertFalse(any(self._sync().counts().values()))
+        self._assert_left_alone(result, "draft.txt", folder)
+
+    def test_a_file_whose_rename_is_being_committed_is_left_alone(self):
+        self._move_bytes("draft.txt", "final.txt")
+        node = File.objects.get(pk=self.node.pk)
+
+        result = self._sync_as_it_commits(lambda: tree.rename(node, "final.txt"))
+
+        self._assert_left_alone(result, "final.txt")
+
+    def test_a_file_whose_move_is_being_committed_is_left_alone(self):
+        folder = tree.create_folder(self.user, "Archive")
+        self._move_bytes("draft.txt", "Archive/draft.txt")
+        node = File.objects.get(pk=self.node.pk)
+
+        result = self._sync_as_it_commits(lambda: tree.move(node, folder))
+
+        self._assert_left_alone(result, "draft.txt", folder)
+
+    def test_a_rename_being_committed_wins_over_one_found_on_the_disk(self):
+        # DRAFT.txt was dropped on the disk: another spelling of the name the
+        # row still has when the walk reads it.
+        self._move_bytes("draft.txt", "final.txt")
+        self._write("DRAFT.txt", contents=b"dropped")
+        node = File.objects.get(pk=self.node.pk)
+
+        result = self._sync_as_it_commits(lambda: tree.rename(node, "final.txt"))
+
+        self.assertEqual(result, disk_sync.SyncResult())
+        self.assertEqual(self._sync(), disk_sync.SyncResult(files_created=1))
+        self._assert_left_alone(result, "final.txt")
+
+    def test_a_shortcut_whose_rename_is_being_committed_keeps_its_new_name(self):
+        shortcut = create_shortcut(self.user, self.node, None, name="link.txt")
+        self._write("link.txt", contents=b"dropped")
+
+        result = self._sync_as_it_commits(
+            lambda: tree.rename(File.objects.get(pk=shortcut.pk), "mine.txt")
+        )
+
+        self.assertEqual(result, disk_sync.SyncResult(files_created=1))
+        shortcut.refresh_from_db()
+        self.assertEqual(shortcut.name, "mine.txt")
+
+    def test_a_folder_renamed_meanwhile_is_left_alone_with_what_it_holds(self):
+        folder = tree.create_folder(self.user, "Current")
+        tree.move(self.node, folder)
+
+        result = self._sync_after(
+            lambda: tree.rename(File.objects.get(pk=folder.pk), "Archive")
+        )
+
+        self._assert_left_alone(result, "draft.txt", folder)
+
+    def test_a_folder_renamed_as_its_turn_comes_is_no_error(self):
+        folder = tree.create_folder(self.user, "Current")
+        tree.move(self.node, folder)
+        scan = disk_sync._Walk.scan
+
+        def rename_first(walk, storage_prefix):
+            if storage_prefix.endswith("/Current"):
+                tree.rename(File.objects.get(pk=folder.pk), "Archive")
+            return scan(walk, storage_prefix)
+
+        with patch.object(disk_sync._Walk, "scan", rename_first):
+            result = self._sync()
+
+        self._assert_left_alone(result, "draft.txt", folder)
+
+    def test_a_folder_that_gave_its_place_to_another_is_left_alone(self):
+        # What the walk finds in Current/Logs is the new folder's, and the rows
+        # it read under that place are now those of Archive/Logs.
+        folder = tree.create_folder(self.user, "Current")
+        logs = tree.create_folder(self.user, "Logs", folder)
+        tree.move(self.node, logs)
+
+        def replace():
+            tree.rename(File.objects.get(pk=folder.pk), "Archive")
+            fresh = tree.create_folder(
+                self.user, "Logs", tree.create_folder(self.user, "Current")
+            )
+            content = ContentFile(b"new", name="new.txt")
+            tree.create_file(self.user, "new.txt", fresh, content=content)
+
+        result = self._sync_after(replace)
+
+        self._assert_left_alone(result, "draft.txt", logs)
+        self.assertEqual(File.objects.filter(name="new.txt").count(), 1)
+
+    def test_a_file_added_meanwhile_is_no_error(self):
+        content = ContentFile(b"new", name="new.txt")
+
+        result = self._sync_after(
+            lambda: tree.create_file(self.user, "new.txt", content=content)
+        )
+
+        self._assert_left_alone(result, "draft.txt")
 
     def test_a_file_trashed_meanwhile_is_not_trashed_again(self):
         node = File.objects.get(pk=self.node.pk)

@@ -35,6 +35,7 @@ from functools import cached_property
 from typing import NamedTuple
 
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
@@ -43,8 +44,9 @@ from workspace.common.text import caseless
 
 from ..models import File, canonical_name
 from ..queries import user_files_qs
-from ..storage_layout import mirrors_tree, user_root
+from ..storage_layout import live_path, mirrors_tree, user_root
 from . import relocations, trash, tree
+from .names import NameTaken
 from .shortcuts import rename_aside
 from .storage_ops import unique_copy_name
 
@@ -223,6 +225,8 @@ class _Walk:
         """Read a directory, recording (not raising) an unreadable path."""
         try:
             return default_storage.scan(storage_prefix)
+        except FileNotFoundError:
+            return None  # moved or deleted since the walk read the level above
         except OSError as e:
             self.result.errors.append(f"Cannot read {storage_prefix}: {e}")
             return None
@@ -246,18 +250,33 @@ class _Level:
 
     @cached_property
     def parent(self):
-        """The folder's own row, None at the root."""
+        """The folder's own row, None at the root or once it is gone."""
         if self.parent_pk is None:
             return None
-        return user_files_qs(self.walk.user).get(pk=self.parent_pk)
+        folders = user_files_qs(self.walk.user).select_related("owner")
+        return folders.filter(pk=self.parent_pk).first()
+
+    def in_place(self):
+        """Whether the directory read is still the one of the level's folder.
+
+        A folder renamed or moved since the walk read the names can have left
+        its place to another, which holds none of its rows.
+        """
+        if self.parent_pk is None:
+            return True
+        return self.parent is not None and live_path(self.parent) == self.storage_prefix
 
     def row(self, pk, name, node_type):
         """The row of the level that holds *name*, to act on.
 
         None when it no longer does: it was renamed, moved or deleted since
         the walk read the names, and the next run finds it where it is now.
+
+        To call in the transaction that acts on the row, which it locks: a
+        move takes the bytes to their new place and commits after, and a row
+        read in between still names the old one.
         """
-        row = user_files_qs(self.walk.user).filter(pk=pk).first()
+        row = user_files_qs(self.walk.user).select_for_update().filter(pk=pk).first()
         if row is not None and (
             (row.parent_id, row.name, row.node_type)
             == (self.parent_pk, name, node_type)
@@ -379,6 +398,10 @@ def _sync_level(walk, parent_pk, storage_prefix, entries):
         rows=rows,
         now=timezone.now(),
     )
+    if not level.in_place():
+        walk.log.info("Folder moved meanwhile: %s", scrub(storage_prefix))
+        return {}  # the next run finds it where it is now
+
     # Rows first: a path that flipped from file to directory has to free its
     # name before the entry is adopted, or the row created for the new node
     # collides with the stale one.
@@ -437,15 +460,16 @@ def _trash_row(level, pk, name, node_type):
         return
 
     try:
-        row = level.row(pk, name, node_type)
-        if row is None:
-            return
-        count = trash.soft_delete(
-            row,
-            acting_user=walk.user,
-            deleted_at=level.now,
-            details={"detected_by_sync": True},
-        )
+        with transaction.atomic():
+            row = level.row(pk, name, node_type)
+            if row is None:
+                return
+            count = trash.soft_delete(
+                row,
+                acting_user=walk.user,
+                deleted_at=level.now,
+                details={"detected_by_sync": True},
+            )
         walk.log.info("Soft-deleted %s: %s (%d records)", node_type, scrub(name), count)
         _count_trashed(walk.result, node_type)
         walk.index.discard(level.parent_pk, name, node_type)
@@ -500,6 +524,10 @@ def _adopt_entries(level):
 
         try:
             _adopt(level, entry_name, name, node_type, shortcut, holder)
+        except NameTaken:
+            # By a node added, renamed or moved since the walk read the names,
+            # most often the entry's own: the next run reads both.
+            walk.log.info("Name taken meanwhile: %s", scrub(entry_name))
         except Exception as e:
             walk.result.errors.append(f"Error creating {entry_name}: {e}")
             walk.log.warning("Error creating %s: %s", scrub(entry_name), scrub(e))
@@ -579,10 +607,11 @@ def _follow_rename(level, pk, old_name, node_type, new_name):
         walk.result.renames_followed += 1
         return
     try:
-        row = level.row(pk, old_name, node_type)
-        if row is None:
-            return
-        tree.rename(row, new_name, acting_user=walk.user)
+        with transaction.atomic():
+            row = level.row(pk, old_name, node_type)
+            if row is None:
+                return
+            tree.rename(row, new_name, acting_user=walk.user)
     except Exception as e:
         walk.result.errors.append(f"Error renaming {old_name}: {e}")
         walk.log.warning("Error renaming %s: %s", scrub(old_name), scrub(e))
@@ -624,10 +653,11 @@ def _respell_on_disk(level, disk_name, name):
 
 def _rename_shortcut_aside(level, shortcut, keep_free):
     walk = level.walk
-    row = level.row(*shortcut)
-    if row is None:
-        return
-    rename_aside(row, keep_free=keep_free, acting_user=walk.user)
+    with transaction.atomic():
+        row = level.row(*shortcut)
+        if row is None:
+            return
+        rename_aside(row, keep_free=keep_free, acting_user=walk.user)
     walk.index.discard(level.parent_pk, shortcut.name, shortcut.node_type)
     walk.index.add(level.parent_pk, row.name, row.node_type, row.pk)
     walk.result.shortcuts_renamed += 1

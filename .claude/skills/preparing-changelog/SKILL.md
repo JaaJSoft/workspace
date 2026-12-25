@@ -7,7 +7,7 @@ description: Use when preparing the CHANGELOG.md entry for the next release, wri
 
 ## Overview
 
-`CHANGELOG.md` is rendered in the in-app "What's new" modal. Its readers are **end users**: they don't run the server, they don't read the code, and they don't care how a fix was made. Each bullet says what they will notice. The format rules (heading, Highlights, one section per area, what to exclude, tone) are in the *Changelog* section of `CLAUDE.md`. This skill is the workflow on top of them.
+`CHANGELOG.md` is rendered in the in-app "What's new" modal. Its readers are **end users**: they don't run the server, they don't read the code, and they don't care how a fix was made. Each bullet says what they will notice. The format rules (heading, Highlights, one section per area, what to exclude, tone) are in `.claude/rules/project/changelog.md`. This skill is the workflow on top of them.
 
 ## 1. Collect the range
 

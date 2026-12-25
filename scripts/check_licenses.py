@@ -2,8 +2,8 @@
 """Fail when a runtime dependency carries a license the project cannot ship.
 
 The project is BUSL 1.1 and converts to MIT, so a GPL, AGPL or non-commercial
-dependency cannot be part of it; the policy and its reasons are in CLAUDE.md
-("Dependency licenses"). This checks what is distributed: the Python packages
+dependency cannot be part of it; the policy and its reasons are in
+``.claude/rules/project/dependency-licenses.md``. This checks what is distributed: the Python packages
 of ``uv.lock`` without the dev group, and the non-dev entries of the frontend
 lockfile.
 
@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_LOCK = ROOT / "scripts" / "frontend" / "package-lock.json"
 
 # Permissive licenses. LGPL and MPL (matched by prefix, below) are the weak
-# copyleft ones CLAUDE.md allows under conditions a lockfile cannot check.
+# copyleft ones the policy allows under conditions a lockfile cannot check.
 ALLOWED = frozenset(
     {
         "mit",
@@ -310,7 +310,7 @@ def main():
     for problem in npm_problems:
         _annotate("error", "npm license", problem)
     if python_problems or npm_problems:
-        print("See 'Dependency licenses' in CLAUDE.md for what is allowed.")
+        print("See .claude/rules/project/dependency-licenses.md for what is allowed.")
         return 1
     print("Every runtime dependency carries an allowed license.")
     return 0

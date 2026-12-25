@@ -7,7 +7,7 @@ description: Use when adding or reviewing an endpoint, viewset action, alpine-aj
 
 ## Overview
 
-Every entry point that takes an identifier from the outside must answer two questions about the row it names: *may this user reach it*, and *may this user do this to it*. The access helpers listed in CLAUDE.md ("Access Control Querysets") answer the first; the "Authorization rules" section right below them lists where the codebase has failed to ask either. This skill is the procedure: trace every identifier from the request to the ORM, check the right question is asked on every path, and prove each hole with a failing test before fixing it.
+Every entry point that takes an identifier from the outside must answer two questions about the row it names: *may this user reach it*, and *may this user do this to it*. The access helpers listed in CLAUDE.md ("Access control") answer the first; the "Authorization rules" of `.claude/rules/backend/access-control.md` say where the codebase has failed to ask either. This skill is the procedure: trace every identifier from the request to the ORM, check the right question is asked on every path, and prove each hole with a failing test before fixing it.
 
 ## When to Use
 
@@ -62,7 +62,7 @@ For each finding:
 
 1. Write the regression test first in the module's `tests/` (an `APITestCase` with two users is usually enough: the owner sets up, the other one attacks) and **watch it fail** against the current code.
 2. Put the rule in the module's `services/` or `queries.py`; views, serializers, WebDAV and tools only call it.
-3. Answer an unreachable row exactly like a nonexistent one (rule 7 in CLAUDE.md): same status, same body, same side effect, batches included. Narrow the request to the visible set before deciding anything. Prove it by asserting the response to the hidden UUID equals the response to a fresh `uuid4()`. Return fixed messages, never `str(exception)`.
+3. Answer an unreachable row exactly like a nonexistent one (rule 7 of `.claude/rules/backend/access-control.md`): same status, same body, same side effect, batches included. Narrow the request to the visible set before deciding anything. Prove it by asserting the response to the hidden UUID equals the response to a fresh `uuid4()`. Return fixed messages, never `str(exception)`.
 4. Run the module suite and the suites of the modules built on it (files changes reach notes, photos, chat, mail, projects, imports).
 
 Never use `git stash` to switch between the fixed and unfixed code when several worktrees share the repository - the stash list is shared. Save the source change as a patch, `git checkout -- <paths>`, run the test, `git apply` it back.

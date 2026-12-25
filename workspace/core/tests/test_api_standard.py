@@ -1,4 +1,4 @@
-"""The API follows its standard (CLAUDE.md, *API standard*).
+"""The API follows its standard (``.claude/rules/backend/api.md``).
 
 Every endpoint does, so there is no list of exceptions: what breaks a rule is
 fixed, never recorded.

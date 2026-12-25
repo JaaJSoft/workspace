@@ -67,7 +67,7 @@ Also check: `qs.count()` when only checking emptiness (use `.exists()` instead).
 ### 4. Model-Level Checks
 
 **Indexes:**
-- A field filtered or sorted on in a hot path needs an index the query can start from the user's rows with, usually a composite one (`owner`, `deleted_at`). A single-column index on a column most rows share (`deleted_at`) can make SQLite read the whole instance (see *The trash column* in CLAUDE.md)
+- A field filtered or sorted on in a hot path needs an index the query can start from the user's rows with, usually a composite one (`owner`, `deleted_at`). A single-column index on a column most rows share (`deleted_at`) can make SQLite read the whole instance (see `.claude/rules/backend/file-queries.md`)
 - ForeignKey fields get an index automatically - no need to add one
 - Fields used only in rare admin queries don't need indexes
 
@@ -97,7 +97,7 @@ Also check: `qs.count()` when only checking emptiness (use `.exists()` instead).
 | Nested `Subquery` without `OuterRef` | Likely a bug | Verify the correlation |
 | `.all()` on a related manager outside a prefetched context | Silent N+1 | Add `prefetch_related` at queryset origin |
 | `for obj in Model.objects.all()` (large table) | Memory | Use `.iterator(chunk_size=2000)` |
-| `deleted_at__isnull=True` on a `File` query reached through `pk__in`, `file_id__in` or a join (`file__deleted_at__isnull`) | SQLite plans from the `deleted_at` index and reads every live file of the instance | Drive from the user's rows with a correlated `Exists`, test the trash per UNION arm or via `_live_shares`; check with `files/tests/plans.py::instance_walks` (see *The trash column* in CLAUDE.md) |
+| `deleted_at__isnull=True` on a `File` query reached through `pk__in`, `file_id__in` or a join (`file__deleted_at__isnull`) | SQLite plans from the `deleted_at` index and reads every live file of the instance | Drive from the user's rows with a correlated `Exists`, test the trash per UNION arm or via `_live_shares`; check with `files/tests/plans.py::instance_walks` (see `.claude/rules/backend/file-queries.md`) |
 
 ## Output Format
 

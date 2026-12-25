@@ -164,7 +164,8 @@ def sync_external_calendar_task(external_calendar_uuid, claim_token=None):
         ext.refresh_from_db(fields=["last_synced_at"])
 
     try:
-        sync_external_calendar(ext)
+        # Asked for by hand: go over the events even if the feed is the same.
+        sync_external_calendar(ext, force=claim_token is None)
     except Exception as exc:
         with translation.override(get_user_language(ext.calendar.owner)):
             ext.last_error = sync_error_message(exc)

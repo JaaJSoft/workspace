@@ -1,13 +1,17 @@
 """Fetch and sync external ICS calendar feeds."""
 
+import hashlib
 import logging
+import re
 
 import httpx2
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from workspace.calendar.models import Event
+from workspace.calendar.models_external import ExternalCalendar
 from workspace.calendar.services.calendar_objects import (
     object_unchanged,
     save_object,
@@ -33,32 +37,85 @@ logger = logging.getLogger(__name__)
 MAX_FEED_BYTES = 20 * 1024 * 1024
 MAX_FEED_REDIRECTS = 5
 
+# The lines a server may write anew at each request in an event that did not
+# change. Nothing the calendar shows comes from them.
+_STAMPS = re.compile(
+    r"^(?:DTSTAMP|CREATED|LAST-MODIFIED)[;:].*$", re.MULTILINE | re.IGNORECASE
+)
 
-def sync_external_calendar(external_calendar):
+
+def sync_external_calendar(external_calendar, *, force=False):
     """Fetch an ICS feed and sync its objects into the linked Calendar.
 
     - Uses ETag/If-None-Match to skip unchanged feeds.
+    - Skips one that says the same as the last feed stored: many servers send
+      no ETag, and the same events at every poll. *force* goes over them all
+      the same.
     - Writes each object - a series and its exceptions, or a single event -
       keyed by UID, and leaves an object the feed did not change untouched.
     - Deletes the objects whose UID is no longer in the feed.
 
-    The feed is fetched before the transaction opens: on SQLite a transaction
-    holds the write lock of the whole database from its first statement, and
-    a slow feed would keep every other writer waiting.
+    The feed is fetched and read before the transaction opens: on SQLite a
+    transaction holds the write lock of the whole database from its first
+    statement, and a slow feed or a long one would keep every other writer
+    waiting.
     """
     ics_text = _fetch_feed(external_calendar)
-
-    if ics_text is None:
-        # 304 Not Modified - just update timestamp
-        external_calendar.last_synced_at = timezone.now()
-        external_calendar.save(update_fields=["last_synced_at"])
+    if ics_text is None:  # 304 Not Modified
+        _record_success(external_calendar)
         return
 
-    _store_feed(external_calendar, ics_text)
+    # Floating (naive) feed times mean "local time of the observer": the
+    # closest observer we have is the calendar owner.
+    observer_tz = get_user_timezone(external_calendar.calendar.owner)
+    digest = _digest(external_calendar, ics_text, observer_tz)
+    if digest == external_calendar.last_digest and not force:
+        # Unless another run stored a newer feed meanwhile: next to its events,
+        # the ETag of this one would turn a "not modified" into a lie.
+        ExternalCalendar.objects.filter(
+            pk=external_calendar.pk, last_digest=digest
+        ).update(
+            last_etag=external_calendar.last_etag,
+            last_synced_at=timezone.now(),
+            last_error="",
+        )
+        return
+
+    feed = read_calendar(ics_text, observer_tz)
+    # What could not be read this time may be the next, from the same text:
+    # reading the zones of a feed is bounded in time.
+    external_calendar.last_digest = "" if feed.unreadable else digest
+    _store_feed(external_calendar, feed)
+
+
+def _digest(external_calendar, ics_text, observer_tz):
+    """What a feed says, short enough to tell the next one is the same.
+
+    With what decides what is stored of it: the calendar it fills, the
+    timezone of its floating times and the release, so that an upgrade reads
+    every feed again. And the day, which puts right within one whatever else
+    came between a feed and its events, an edit in the admin or new timezone
+    rules.
+    """
+    context = (
+        external_calendar.calendar_id,
+        observer_tz,
+        settings.APP_VERSION,
+        timezone.localdate(timezone=observer_tz),
+    )
+    text = "\n".join([*map(str, context), _STAMPS.sub("", ics_text)])
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _record_success(external_calendar, *changed):
+    """Save that the feed was synced, with the *changed* columns."""
+    external_calendar.last_synced_at = timezone.now()
+    external_calendar.last_error = ""
+    external_calendar.save(update_fields=["last_synced_at", "last_error", *changed])
 
 
 @transaction.atomic
-def _store_feed(external_calendar, ics_text):
+def _store_feed(external_calendar, feed):
     # Scheduled polls are serialized by their claim, manual syncs are not: two
     # runs reading the same exceptions would each add the same new one.
     list(
@@ -68,13 +125,9 @@ def _store_feed(external_calendar, ics_text):
         .values_list("pk", flat=True)
     )
     calendar = external_calendar.calendar
-    # Floating (naive) feed times mean "local time of the observer": the
-    # closest observer we have is the calendar owner.
-    feed = read_calendar(ics_text, get_user_timezone(calendar.owner))
 
-    # Feeds that don't support ETag/If-None-Match return 200 on every poll:
-    # without comparing first, every row would be rewritten (and its
-    # ``updated_at`` advanced) every 15 minutes with nothing changed upstream.
+    # A feed changes a few events at a time: without comparing first, every
+    # row would be rewritten (and its ``updated_at`` advanced) with them.
     existing_by_uid = {
         master.ical_uid: master
         for master in Event.objects.filter(
@@ -115,9 +168,7 @@ def _store_feed(external_calendar, ics_text):
         ical_uid="",
     ).delete()
 
-    external_calendar.last_synced_at = timezone.now()
-    external_calendar.last_error = ""
-    external_calendar.save(update_fields=["last_synced_at", "last_etag", "last_error"])
+    _record_success(external_calendar, "last_etag", "last_digest")
 
 
 def _create_object(calendar, obj, organizer):

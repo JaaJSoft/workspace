@@ -1,20 +1,23 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework import status as http_status
 from rest_framework.test import APITestCase
 
 from workspace.calendar.models import Calendar, Event
 from workspace.calendar.models_external import ExternalCalendar
 from workspace.calendar.recurrence import occurrences_in_range
+from workspace.calendar.services import ics_sync
 from workspace.calendar.services.ics_sync import sync_external_calendar
+from workspace.calendar.tasks import sync_external_calendar_task
 from workspace.common.task_priority import INTERACTIVE_PRIORITY
 from workspace.common.tests.network import FakeNetwork, http_response
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.common.url_guard import UnsafeUrl
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -255,24 +258,28 @@ class SyncExternalCalendarTests(TestCase):
         self.assertEqual(self.ext.last_error, "")
 
     @patch("workspace.calendar.services.ics_sync.httpx2")
-    def test_the_feed_is_fetched_outside_any_transaction(self, mock_httpx):
-        """A slow feed must not hold the database's write lock: on SQLite a
-        transaction takes it from its first statement, for every writer."""
-        from workspace.calendar.services import ics_sync
-
+    def test_the_feed_is_fetched_and_read_outside_any_transaction(self, mock_httpx):
+        """A slow feed, or a long one, must not hold the database's write lock:
+        on SQLite a transaction takes it from its first statement, for every
+        writer."""
         _mock_httpx(mock_httpx, _mock_response(ICS_FEED))
         baseline = len(connection.atomic_blocks)
         depths = []
-        real_fetch = ics_sync._fetch_feed
 
-        def fetch(external_calendar):
-            depths.append(len(connection.atomic_blocks))
-            return real_fetch(external_calendar)
+        def noting(step):
+            def run(*args):
+                depths.append(len(connection.atomic_blocks))
+                return step(*args)
 
-        with patch.object(ics_sync, "_fetch_feed", fetch):
+            return run
+
+        with (
+            patch.object(ics_sync, "_fetch_feed", noting(ics_sync._fetch_feed)),
+            patch.object(ics_sync, "read_calendar", noting(ics_sync.read_calendar)),
+        ):
             sync_external_calendar(self.ext)
 
-        self.assertEqual(depths, [baseline])
+        self.assertEqual(depths, [baseline, baseline])
         self.assertEqual(Event.objects.filter(calendar=self.calendar).count(), 2)
 
     @patch("workspace.calendar.services.ics_sync.httpx2")
@@ -503,7 +510,7 @@ class SyncExternalCalendarTests(TestCase):
         # Same feed body, no ETag → server returns 200 again.
         _serve(client, _mock_response(ICS_FEED))
         self.ext.refresh_from_db()
-        sync_external_calendar(self.ext)
+        sync_external_calendar(self.ext, force=True)
 
         after = {
             e.ical_uid: e.updated_at
@@ -532,6 +539,166 @@ class SyncExternalCalendarTests(TestCase):
             ),
             set(uids[1:]),
         )
+
+
+def _generated_at(stamp, *events):
+    """A feed that dates its events from the request, as Google's does."""
+    return "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            *(
+                line
+                for uid, *lines in events
+                for line in (
+                    "BEGIN:VEVENT",
+                    f"UID:{uid}",
+                    f"DTSTAMP:{stamp}",
+                    f"LAST-MODIFIED:{stamp}",
+                    *lines,
+                    "END:VEVENT",
+                )
+            ),
+            "END:VCALENDAR",
+            "",
+        ]
+    )
+
+
+@patch("workspace.calendar.services.ics_sync.httpx2")
+class UnchangedFeedTests(TestCase):
+    """A feed whose server knows no ETag comes back whole at every poll."""
+
+    MEETING = ("meeting@example.com", "DTSTART:20260701T090000", "SUMMARY:Meeting")
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="reader", password="pass123")
+        set_setting(self.user, "core", "timezone", "Europe/Paris")
+        self.calendar = Calendar.objects.create(name="Feed", owner=self.user)
+        self.ext = ExternalCalendar.objects.create(
+            calendar=self.calendar, url="https://example.com/feed.ics"
+        )
+
+    def _poll(self, mock_httpx, text, etag="", **options):
+        """Sync the feed serving *text*; return whether its events were read."""
+        _mock_httpx(mock_httpx, _mock_response(text, etag=etag))
+        self.ext.refresh_from_db()
+        with patch.object(
+            ics_sync, "read_calendar", wraps=ics_sync.read_calendar
+        ) as read:
+            sync_external_calendar(self.ext, **options)
+        self.ext.refresh_from_db()
+        return read.called
+
+    def _start(self):
+        return Event.objects.get(calendar=self.calendar).start
+
+    def test_it_is_not_read_again(self, mock_httpx):
+        first = _generated_at("20260601T080000Z", self.MEETING)
+        self.assertTrue(self._poll(mock_httpx, first))
+        ExternalCalendar.objects.update(last_synced_at=None, last_error="Timed out")
+
+        again = _generated_at("20260601T081500Z", self.MEETING)
+        self.assertFalse(self._poll(mock_httpx, again))
+
+        self.assertIsNotNone(self.ext.last_synced_at)
+        self.assertEqual(self.ext.last_error, "")
+
+    def test_one_that_says_something_else_is(self, mock_httpx):
+        self._poll(mock_httpx, _generated_at("20260601T080000Z", self.MEETING))
+
+        moved = (self.MEETING[0], "DTSTART:20260701T100000", "SUMMARY:Meeting")
+        self.assertTrue(
+            self._poll(mock_httpx, _generated_at("20260601T080000Z", moved))
+        )
+
+        self.assertEqual(self._start(), datetime(2026, 7, 1, 8, tzinfo=UTC))
+
+    def test_its_floating_times_follow_the_owner(self, mock_httpx):
+        feed = _generated_at("20260601T080000Z", self.MEETING)
+        self._poll(mock_httpx, feed)
+        self.assertEqual(self._start(), datetime(2026, 7, 1, 7, tzinfo=UTC))
+
+        set_setting(self.user, "core", "timezone", "Asia/Tokyo")
+        self.assertTrue(self._poll(mock_httpx, feed))
+
+        self.assertEqual(self._start(), datetime(2026, 7, 1, 0, tzinfo=UTC))
+
+    def test_an_upgrade_reads_it_again(self, mock_httpx):
+        feed = _generated_at("20260601T080000Z", self.MEETING)
+        with override_settings(APP_VERSION="1.0.0"):
+            self._poll(mock_httpx, feed)
+            self.assertFalse(self._poll(mock_httpx, feed))
+
+        with override_settings(APP_VERSION="1.1.0"):
+            self.assertTrue(self._poll(mock_httpx, feed))
+
+    def test_another_day_reads_it_again(self, mock_httpx):
+        feed = _generated_at("20260601T080000Z", self.MEETING)
+        now = datetime(2026, 6, 1, 21, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=now):
+            self._poll(mock_httpx, feed)
+            self.assertFalse(self._poll(mock_httpx, feed))
+        Event.objects.filter(calendar=self.calendar).delete()
+
+        with patch("django.utils.timezone.now", return_value=now + timedelta(hours=2)):
+            self.assertTrue(self._poll(mock_httpx, feed))
+
+        self.assertEqual(Event.objects.filter(calendar=self.calendar).count(), 1)
+
+    def test_one_that_fills_another_calendar_is_read_again(self, mock_httpx):
+        feed = _generated_at("20260601T080000Z", self.MEETING)
+        self._poll(mock_httpx, feed)
+
+        self.calendar = Calendar.objects.create(name="Other", owner=self.user)
+        ExternalCalendar.objects.update(calendar=self.calendar)
+        self.ext = ExternalCalendar.objects.get()
+        self.assertTrue(self._poll(mock_httpx, feed))
+
+        self.assertEqual(Event.objects.filter(calendar=self.calendar).count(), 1)
+
+    def test_its_etag_does_not_replace_the_one_of_a_newer_feed(self, mock_httpx):
+        feed = _generated_at("20260601T080000Z", self.MEETING)
+        self._poll(mock_httpx, feed, etag='"1"')
+        self.assertFalse(self._poll(mock_httpx, feed, etag='"1-again"'))
+        self.assertEqual(self.ext.last_etag, '"1-again"')
+
+        read = ics_sync._digest
+
+        def another_run_stores_a_newer_feed(*args):
+            ExternalCalendar.objects.update(last_etag='"2"', last_digest="newer")
+            return read(*args)
+
+        with patch.object(ics_sync, "_digest", another_run_stores_a_newer_feed):
+            self._poll(mock_httpx, feed, etag='"1"')
+
+        self.assertEqual(self.ext.last_etag, '"2"')
+
+    def test_one_with_an_unreadable_event_is_read_at_every_poll(self, mock_httpx):
+        broken = ("broken@example.com", "DTSTART:tomorrow", "SUMMARY:Broken")
+        feed = _generated_at("20260601T080000Z", self.MEETING, broken)
+
+        self.assertTrue(self._poll(mock_httpx, feed))
+        self.assertTrue(self._poll(mock_httpx, feed))
+
+    def test_syncing_by_hand_restores_what_the_feed_holds(self, mock_httpx):
+        feed = _generated_at("20260601T080000Z", self.MEETING)
+        self._poll(mock_httpx, feed)
+        Event.objects.filter(calendar=self.calendar).delete()
+
+        sync_external_calendar_task(str(self.ext.uuid))
+
+        self.assertEqual(Event.objects.filter(calendar=self.calendar).count(), 1)
+
+    def test_a_304_forgets_the_error_of_the_poll_before(self, mock_httpx):
+        ExternalCalendar.objects.update(last_etag='"v1"', last_error="Timed out")
+        self.ext.refresh_from_db()
+        _mock_httpx(mock_httpx, _mock_response("", status_code=304))
+
+        sync_external_calendar(self.ext)
+
+        self.ext.refresh_from_db()
+        self.assertEqual(self.ext.last_error, "")
 
 
 # ─── Celery Task Tests ─────────────────────────────────────

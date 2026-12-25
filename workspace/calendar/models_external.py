@@ -19,6 +19,9 @@ class ExternalCalendar(models.Model):
     # Sync state
     last_synced_at = models.DateTimeField(null=True, blank=True)
     last_etag = models.CharField(max_length=255, blank=True, default="")
+    # What the last feed stored said, for the servers that send no ETag
+    # (``ics_sync._digest``).
+    last_digest = models.CharField(max_length=64, default="", editable=False)
     last_error = models.TextField(blank=True, default="")
     is_active = models.BooleanField(default=True)
 

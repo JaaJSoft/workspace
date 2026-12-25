@@ -137,7 +137,7 @@
           </template>
 
           <!-- Loading (initial) -->
-          <template x-if="!agenda.initialLoaded && agenda.loading">
+          <template x-if="!agenda.initialLoaded && agenda.events.length === 0">
             <div class="agenda-loading">
               <span class="loading loading-spinner loading-md"></span>
             </div>

@@ -583,7 +583,6 @@ that update_event and cancel_event take."""
         from django.utils import timezone
 
         from workspace.calendar.services.event_listing import current_and_next
-        from workspace.calendar.upcoming import event_instant
         from workspace.users.services.settings import get_user_timezone
 
         now = timezone.now()
@@ -597,9 +596,13 @@ that update_event and cancel_event take."""
         listed = current_and_next(user, now, limit, tz=user_tz)
 
         results = []
-        for e in (row.data for row in listed):
-            if event_instant(e["start"]) > cutoff:
-                continue
+        for row in listed:
+            # The spot the list is ordered by. Judged on another one, an
+            # all-day row could take a place within the limit and be left
+            # out here, hiding a row of the window.
+            if row.position[0] > cutoff:
+                break
+            e = row.data
             if e["is_all_day"]:
                 # Already the bare day label; a clock time would be UTC
                 # midnight shifted into the user's zone, not the event's day.

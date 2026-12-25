@@ -450,6 +450,7 @@ test('agendaByDay puts an event under way on the day the agenda opened', () => {
     // 00:30 on the 5th in Paris, still the 4th in UTC.
     openedAt: '2026-08-04T22:30:00Z',
     ongoing: [trip, night],
+    seenIds: new Set(['off', 'later', 'next']),
     events: [off, later, next],
   };
 
@@ -458,6 +459,27 @@ test('agendaByDay puts an event under way on the day the agenda opened', () => {
   assert.deepEqual(groups, [
     ['2026-08-05', ['trip', 'off', 'night', 'later']],
     ['2026-08-07', ['next']],
+  ]);
+});
+
+test('agendaByDay shows an event under way once when a later page lists it', () => {
+  const mixin = makeAgenda('Europe/Paris');
+  const start = '2026-08-05T07:00:00Z';
+  // Two occurrences of one series: only the second was moved to the evening.
+  const kept = { uuid: 's', original_start: '2026-08-04T07:00:00Z', start, is_all_day: false };
+  const moved = { uuid: 's', original_start: start, start, is_all_day: false };
+  mixin.agenda = {
+    openedAt: '2026-08-05T08:00:00Z',
+    ongoing: [kept, moved],
+    events: [{ ...moved, start: '2026-08-05T18:00:00Z' }],
+    seenIds: new Set([`s:${start}`]),
+  };
+
+  const [day] = mixin.agendaByDay();
+
+  assert.deepEqual(Array.from(day.events, e => [e.original_start, e.start]), [
+    ['2026-08-04T07:00:00Z', start],
+    [start, '2026-08-05T18:00:00Z'],
   ]);
 });
 

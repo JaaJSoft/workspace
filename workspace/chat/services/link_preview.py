@@ -2,41 +2,41 @@
 previews a message is given."""
 
 import logging
-import re
 from urllib.parse import urlparse
 
 import httpx2
+import mistune
 from trafilatura.metadata import extract_metadata
 
 from workspace.ai.services.web import _HEADERS, _is_url_safe
 from workspace.common.logging import scrub
+from workspace.common.markdown import links
 from workspace.common.url_guard import guarded_transport, read_capped
 from workspace.core.events import emit
 
 from ..events import LinkPreviewGenerated
 from ..models import LinkPreview, MessageLinkPreview
+from .rendering import MARKDOWN_PLUGINS
 
 logger = logging.getLogger(__name__)
 
-_URL_RE = re.compile(r"https?://[^\s<>\"\')\]}]+", re.IGNORECASE)
-_TRAILING_PUNCT = re.compile(r"[.,;:!?)]+$")
+# The tree of a message as the chat renders it: what is a link there is one here.
+_syntax_tree = mistune.create_markdown(renderer=None, plugins=MARKDOWN_PLUGINS)
 
 
 def extract_urls(text: str, *, max_urls: int = 5) -> list[str]:
-    """Extract unique HTTP(S) URLs from text, preserving order.
+    """The HTTP(S) addresses a message links to, each once, in order.
 
-    Strips trailing punctuation and deduplicates. Returns at most *max_urls*.
+    Returns at most *max_urls*. An address quoted in code is no link.
     """
-    seen: set[str] = set()
-    urls: list[str] = []
-    for match in _URL_RE.finditer(text):
-        url = _TRAILING_PUNCT.sub("", match.group(0))
-        if url not in seen:
-            seen.add(url)
-            urls.append(url)
-            if len(urls) >= max_urls:
-                break
-    return urls
+    if "://" not in text:
+        return []
+    urls = dict.fromkeys(
+        url
+        for _, url in links(_syntax_tree(text))
+        if url.startswith(("http://", "https://"))
+    )
+    return list(urls)[:max_urls]
 
 
 MAX_PAGE_BYTES = 2 * 1024 * 1024

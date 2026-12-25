@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
 const ctx = loadScripts([
+  'workspace/common/static/ui/js/text.js',
   'workspace/common/static/ui/js/attachment_input.js',
   'workspace/chat/ui/static/chat/ui/js/input.js',
 ]);

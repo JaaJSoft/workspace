@@ -4,6 +4,7 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name, guess_lexer
 from pygments.util import ClassNotFound
 
+from workspace.common.markdown import balanced_url
 from workspace.common.services.mentions import mention_badge, substitute_mentions
 from workspace.projects.services.reference_links import (
     link_references,
@@ -52,12 +53,14 @@ class _ChatRenderer(mistune.HTMLRenderer):
         return f"({mistune.escape(alt)})" if alt else ""
 
 
+MARKDOWN_PLUGINS = ("strikethrough", balanced_url, "table", "task_lists")
+
 # Markdown renderer configured for chat with syntax highlighting. hard_wrap is
 # what makes a Shift+Enter survive: markdown's soft break would collapse it into
 # a space, which nobody expects from a chat composer.
 _markdown = mistune.create_markdown(
     renderer=_ChatRenderer(escape=True),
-    plugins=["strikethrough", "url", "table", "task_lists"],
+    plugins=MARKDOWN_PLUGINS,
     hard_wrap=True,
 )
 

@@ -16,6 +16,7 @@ from workspace.chat.models import (
 from workspace.chat.serializers import MessageSerializer
 from workspace.chat.services.link_preview import extract_urls, fetch_opengraph
 from workspace.chat.tests.stream import told
+from workspace.common.tests.deadline import deadline
 from workspace.common.tests.network import FakeNetwork, http_response
 from workspace.common.url_guard import ResponseTooLarge, UnsafeUrl
 
@@ -38,6 +39,29 @@ class ExtractUrlsTests(TestCase):
     def test_strips_trailing_punctuation(self):
         urls = extract_urls("Visit https://example.com.")
         self.assertEqual(urls, ["https://example.com"])
+
+    def test_a_closing_parenthesis_the_url_opened_is_kept(self):
+        wikipedia = "https://en.wikipedia.org/wiki/Python_(programming_language)"
+        for text in (
+            wikipedia,
+            f"(see {wikipedia}).",
+            f"[the page]({wikipedia})",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(extract_urls(text), [wikipedia])
+
+    def test_a_url_written_in_code_has_no_preview(self):
+        self.assertEqual(
+            extract_urls(
+                "`https://api.internal/x`\n\n```\ncurl https://b.internal\n```"
+            ),
+            [],
+        )
+
+    def test_a_long_run_of_punctuation_is_read_in_one_pass(self):
+        for tail in (".", ")", "("):
+            with self.subTest(tail=tail), deadline(5):
+                extract_urls("http://a.org/" + tail * 60_000 + "x")
 
     def test_max_five_urls(self):
         text = " ".join(f"https://{i}.com" for i in range(10))

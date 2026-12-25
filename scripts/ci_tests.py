@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run one shard of the Django or E2E tests, several processes at a time.
 
-    python scripts/ci_tests.py unit --shard 1/4
-    python scripts/ci_tests.py e2e --shard 2/7
+    python scripts/ci_tests.py unit --shard 1/3
+    python scripts/ci_tests.py e2e --shard 2/8
     python scripts/ci_tests.py unit --module files --no-coverage
 
 The test files are found in the tree and dealt out by how long each took when
@@ -320,7 +320,7 @@ def _shard(value):
     index, _, count = value.partition("/")
     if not (index.isdecimal() and count.isdecimal() and 1 <= int(index) <= int(count)):
         raise argparse.ArgumentTypeError(
-            "a shard is written index/count, 1/4 being the first"
+            "a shard is written index/count, 1/3 being the first"
         )
     return int(index), int(count)
 

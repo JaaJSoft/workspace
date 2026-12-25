@@ -12,7 +12,7 @@ uv run python manage.py runserver 127.0.0.1:$port --noreload   # NEVER :8000 in 
 uv run python manage.py test workspace.<module>           # e.g. workspace.files
 uv run coverage run manage.py test workspace.<module>     # with coverage
 uv run python scripts/ci_tests.py unit                    # every module, several processes at a time, with the coverage floors
-uv run python scripts/ci_tests.py e2e --shard 2/7         # what one CI job runs
+uv run python scripts/ci_tests.py e2e --shard 2/8         # what one CI job runs
 
 # Face bench - detection and grouping on real photo libraries, before and
 # after any change to workspace/photos/services/face_* or detection/

@@ -328,7 +328,7 @@ jobs:
       matrix:
         # scripts/ci_tests.py deals the modules out, however many shards there
         # are, and holds each module's coverage floor.
-        shard: [ 1, 2, 3, 4 ]
+        shard: [ 1, 2, 3 ]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -385,7 +385,7 @@ jobs:
       fail-fast: false
       matrix:
         # Any test file goes to any shard, whatever its module.
-        shard: [ 1, 2, 3, 4, 5, 6, 7 ]
+        shard: [ 1, 2, 3, 4, 5, 6, 7, 8 ]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

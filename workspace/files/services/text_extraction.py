@@ -6,10 +6,13 @@ two ways of answering "what words are in this file" is two answers that drift
 apart: search finding a word the reader then cannot show is the shape that bug
 takes.
 
-Everything goes to the same parser, whatever the format. What is left in this
-module is policy rather than parsing - which types are worth looking inside at
-all, since a photograph and a video hold no words and reading them would cost
-a blob apiece for nothing - and the ceilings that bound the read.
+A file someone typed is its own text, decoded and nothing more: the parser
+guesses an encoding and a format from the content, and takes a short accented
+note for Thai. Everything else goes to that one parser, whatever the format.
+What is left in this module is policy rather than parsing - which types are
+worth looking inside at all, since a photograph and a video hold no words and
+reading them would cost a blob apiece for nothing - and the ceilings that bound
+the read.
 
 Failure-tolerant by contract: this returns text or None, never raises and
 never asks to be retried. A file whose body cannot be read stays findable by
@@ -18,11 +21,13 @@ its name.
 
 from __future__ import annotations
 
+import codecs
 import logging
 
 from workspace.common.documents.extraction import (
     DOCUMENT_MIME_TYPES,
     MAX_DOCUMENT_BYTES,
+    ExtractedDocument,
     extract_document,
 )
 from workspace.common.logging import scrub
@@ -38,8 +43,8 @@ BODY_CAP = 100_000
 
 # Types the app files under "text" with a text viewer, so a user reading one on
 # screen would not understand why search cannot see the words in front of them.
-# The parser hands these back as they are written, which is what someone
-# searching an XML or JSON file is after: the element and key names.
+# JSON and code are read as they are written, which is what someone searching
+# them is after: the key and function names.
 _TEXT_LIKE_APPLICATION_TYPES = frozenset(
     {
         "application/json",
@@ -50,6 +55,18 @@ _TEXT_LIKE_APPLICATION_TYPES = frozenset(
 )
 
 INDEXABLE_MIME_TYPES = DOCUMENT_MIME_TYPES | _TEXT_LIKE_APPLICATION_TYPES
+
+# What needs the parser: documents, and text whose words have to be told from
+# its markup.
+_PARSED_MIME_TYPES = DOCUMENT_MIME_TYPES | {
+    "text/html",
+    "text/xml",
+    "application/xml",
+    "text/rtf",
+}
+
+# The most a character takes in UTF-8.
+_UTF8_CHAR_BYTES = 4
 
 
 def is_indexable(mime_type):
@@ -96,13 +113,23 @@ def _read_document(file_obj, *, max_chars):
     """
     if file_obj.node_type != File.NodeType.FILE:
         return None
-    if not _looks_indexable(file_obj):
+    mime = _indexable_mime(file_obj)
+    if mime is None:
         return None
     if not file_obj.content or not file_obj.content.name or _too_large(file_obj):
         return None
     try:
         with file_obj.content.open("rb") as fh:
-            data = fh.read(MAX_DOCUMENT_BYTES)
+            head = b""
+            if mime not in _PARSED_MIME_TYPES:
+                limit = (max_chars + 1) * _UTF8_CHAR_BYTES
+                head = fh.read(limit)
+                text = _utf8_text(head, whole=len(head) < limit)
+                if text is not None:
+                    return ExtractedDocument(
+                        text=text[:max_chars], truncated=len(text) > max_chars
+                    )
+            data = head + fh.read(MAX_DOCUMENT_BYTES - len(head))
         return extract_document(data, max_chars=max_chars)
     except Exception as exc:
         logger.info(
@@ -111,16 +138,31 @@ def _read_document(file_obj, *, max_chars):
         return None
 
 
-def _looks_indexable(file_obj):
-    """Whether *file_obj* is worth reading, by its type or failing that its name.
+def _utf8_text(head, *, whole):
+    """The text a file starts with, *head* being its first bytes. None when
+    they are not UTF-8: the parser finds out what they are. The last character
+    may be cut, unless they are the *whole* file."""
+    if b"\0" in head:
+        return None
+    try:
+        text = codecs.getincrementaldecoder("utf-8-sig")().decode(head, final=whole)
+    except UnicodeDecodeError:
+        return None
+    return text.strip()
+
+
+def _indexable_mime(file_obj):
+    """The type *file_obj* is worth reading as, its own or failing that the one
+    its name gives, or None.
 
     mime_type is nullable, and detection falls back to application/octet-stream
     for content it cannot place, so the column alone would leave a file called
     report.docx unread on the strength of a guess that failed.
     """
-    if is_indexable(file_obj.mime_type):
-        return True
-    return is_indexable(detect_from_name(file_obj.name).mime_type)
+    for mime_type in (file_obj.mime_type, detect_from_name(file_obj.name).mime_type):
+        if is_indexable(mime_type):
+            return _base_mime(mime_type)
+    return None
 
 
 def _base_mime(mime_type):

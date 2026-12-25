@@ -20,6 +20,7 @@ from workspace.common.tests.office_fixtures import (
 )
 from workspace.common.tests.pdf_fixtures import make_pdf
 from workspace.files.models import File
+from workspace.files.services import text_extraction
 from workspace.files.services.detection import get_all_labels
 from workspace.files.services.text_extraction import (
     BODY_CAP,
@@ -232,6 +233,97 @@ class ExtractTextTests(TestCase):
         body = extract_text(f)
         self.assertTrue(body.startswith("é"))
         self.assertLessEqual(len(body), BODY_CAP)
+
+
+class PlainTextTests(TestCase):
+    """A text file is its own text: nothing guesses what it holds."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="dave", password="pw")
+
+    def _file(self, name, mime, payload):
+        return File.objects.create(
+            name=name,
+            node_type=File.NodeType.FILE,
+            mime_type=mime,
+            owner=self.user,
+            size=len(payload),
+            content=ContentFile(payload, name=name),
+        )
+
+    def _parsed(self, f):
+        """Whether reading *f* asks the document parser."""
+        with mock.patch.object(
+            text_extraction, "extract_document", side_effect=ValueError
+        ) as parser:
+            text = file_text(f, max_chars=1000)
+        self.assertEqual(parser.called, text is None)
+        return parser.called
+
+    def test_text_is_read_as_it_is_written(self):
+        for label, text in (
+            ("emoji", "Party 🎉 on Friday"),
+            ("one short accented word", "ça"),
+            (
+                "looks like a mail",
+                "From: alice@example.com\nSubject: Budget\n\nSee below.",
+            ),
+            ("starts with a tag", "<div>\n\nSome *text*\n\n</div>"),
+            ("windows line ends", "one\r\ntwo"),
+        ):
+            with self.subTest(label):
+                f = self._file(f"{label}.md", "text/markdown", text.encode())
+                self.assertEqual(extract_text(f), text)
+                self.assertEqual(file_text(f, max_chars=1000), text)
+
+    def test_a_byte_order_mark_is_not_text(self):
+        f = self._file("a.txt", "text/plain", "\ufeffcafé".encode())
+        self.assertEqual(extract_text(f), "café")
+
+    def test_only_a_document_or_markup_needs_the_parser(self):
+        for name, mime, payload, parsed in (
+            ("a.md", "text/markdown", b"# Title", False),
+            ("a.csv", "text/csv", b"name,city", False),
+            ("a.json", "application/json", b'{"city": "lisbon"}', False),
+            ("a.py", "text/x-python", b"CITY = 1", False),
+            ("untyped.md", None, b"# Title", False),
+            ("a.html", "text/html", b"<html><p>Hi</p></html>", True),
+            ("b.html", "text/html; charset=utf-8", b"<html><p>Hi</p></html>", True),
+            ("a.xml", "text/xml", b'<?xml version="1.0"?><a>b</a>', True),
+            ("b.xml", "application/xml", b'<?xml version="1.0"?><a>b</a>', True),
+            ("a.rtf", "text/rtf", rb"{\rtf1 Hi}", True),
+            ("a.docx", extraction.DOCX, make_docx(["Hi"]), True),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self._parsed(self._file(name, mime, payload)), parsed)
+
+    def test_another_encoding_is_left_to_the_parser(self):
+        text = "Le garage a rappelé : la révision est prête, la facture est payé"
+        for encoding in ("cp1252", "utf-16"):
+            with self.subTest(encoding=encoding):
+                f = self._file(f"{encoding}.txt", "text/plain", text.encode(encoding))
+                self.assertEqual(extract_text(f), text)
+
+    def test_a_lone_accent_at_the_very_end_is_not_a_cut_character(self):
+        f = self._file("a.txt", "text/plain", "The bill is payé".encode("cp1252"))
+        self.assertTrue(self._parsed(f))
+
+    def test_a_long_file_is_read_no_further_than_the_text_asked_for(self):
+        # Three bytes each: the read ends in the middle of a character.
+        f = self._file("a.txt", "text/plain", "€".encode() * 5000)
+        read = []
+
+        class _Recorded(io.BytesIO):
+            def read(self, size=-1):
+                read.append(size)
+                return super().read(size)
+
+        with mock.patch.object(File.content.field.storage, "open") as opener:
+            opener.return_value = _Recorded("€".encode() * 5000)
+            document = text_extraction._read_document(f, max_chars=100)
+
+        self.assertEqual((document.text, document.truncated), ("€" * 100, True))
+        self.assertEqual(read, [404])
 
 
 class DocumentExtractionTests(TestCase):

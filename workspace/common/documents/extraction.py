@@ -77,16 +77,16 @@ class ExtractedDocument:
     """A document reduced to what a reader or an index needs."""
 
     text: str
-    title: str
-    date: str
-    page_count: int
-    encrypted: bool
-    truncated: bool
-    author: str
-    subject: str
-    keywords: str
-    created: datetime | None
-    modified: datetime | None
+    title: str = ""
+    date: str = ""
+    page_count: int = 0
+    encrypted: bool = False
+    truncated: bool = False
+    author: str = ""
+    subject: str = ""
+    keywords: str = ""
+    created: datetime | None = None
+    modified: datetime | None = None
 
 
 def extract_document(data: bytes, *, max_chars: int) -> ExtractedDocument:

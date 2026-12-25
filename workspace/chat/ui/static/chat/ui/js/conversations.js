@@ -377,6 +377,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       // Save draft of current conversation before switching
       this._saveDraft();
 
+      const focusedBefore = document.activeElement;
       const wasOpen = Boolean(this.activeConversation);
       this.activeConversation = conv;
       this.hasMoreMessages = false;
@@ -460,8 +461,12 @@ window.chatConversationsMixin = function chatConversationsMixin() {
           // conversation meanwhile, or loaded an older page, is no longer at
           // its end and must not be taken back there.
           if (!this.hasNewerMessages && this._isNearBottom()) this.scrollToBottom();
-          // A dropdown opened meanwhile closes when it loses the focus.
-          if (!document.activeElement?.closest('.dropdown')) this.getMessageInput()?.focus();
+          // Nor may the composer take the focus from where they went: a thread
+          // they write in, the search, a menu that closes when it loses it.
+          const focused = document.activeElement;
+          if (!focused || focused === document.body || focused === focusedBefore) {
+            this.getMessageInput()?.focus();
+          }
         });
       });
     },

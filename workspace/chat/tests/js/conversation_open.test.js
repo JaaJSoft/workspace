@@ -6,13 +6,18 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 
 const A = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 
+const BODY = { name: 'body' };
+const ROW = { name: 'the row clicked in the list' };
+
 // The conversations mixin with every collaborator of selectConversation
 // stubbed. The opening's requests have all answered by the time its last
-// step runs, so what the reader did meanwhile is the `nearBottom` it finds.
-function buildApp({ nearBottom, focused = null }) {
+// step runs, so what the reader did meanwhile is the `nearBottom` it finds
+// and the element that took the focus while the last of them was out.
+function buildApp({ nearBottom, focusedMeanwhile = ROW }) {
   const calls = [];
+  const document = { getElementById: () => null, body: BODY, activeElement: ROW };
   const ctx = loadScripts(['workspace/common/static/ui/js/uuid.js', 'workspace/chat/ui/static/chat/ui/js/conversations.js'], {
-    document: { getElementById: () => null, activeElement: focused },
+    document,
     localStorage: { getItem: () => '', setItem() {}, removeItem() {} },
     location: { pathname: '/chat' },
     getCSRFToken: () => 'token',
@@ -29,7 +34,9 @@ function buildApp({ nearBottom, focused = null }) {
     },
     async loadMessages() {},
     async markAsRead() {},
-    async loadPinnedMessages() {},
+    async loadPinnedMessages() {
+      document.activeElement = focusedMeanwhile;
+    },
     _isNearBottom: () => nearBottom,
     scrollToBottom: () => calls.push('scroll'),
     getMessageInput: () => ({ focus: () => calls.push('focus') }),
@@ -55,11 +62,26 @@ test('the opening leaves a reader who went up where they are', async () => {
   assert.deepStrictEqual(calls, ['focus']);
 });
 
-test('the opening leaves the focus to a menu opened while it loaded', async () => {
-  const inMenu = { closest: (selector) => (selector === '.dropdown' ? {} : null) };
-  const { app, calls } = buildApp({ nearBottom: true, focused: inMenu });
+test('the opening leaves the focus where the reader took it while it loaded', async () => {
+  // The composer of a thread, the search, a menu: typed on, the text would go
+  // to the conversation instead, and a menu closes when it loses the focus.
+  const { app, calls } = buildApp({
+    nearBottom: true,
+    focusedMeanwhile: { name: 'the composer of a thread' },
+  });
 
   await app.selectConversation({ uuid: A });
 
   assert.deepStrictEqual(calls, ['scroll']);
+});
+
+test('the opening takes a focus nobody has', async () => {
+  // The row clicked was redrawn, or the list holding it hidden, on a phone.
+  for (const nobody of [BODY, null]) {
+    const { app, calls } = buildApp({ nearBottom: true, focusedMeanwhile: nobody });
+
+    await app.selectConversation({ uuid: A });
+
+    assert.deepStrictEqual(calls, ['scroll', 'focus']);
+  }
 });

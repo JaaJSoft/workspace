@@ -1,4 +1,5 @@
-"""Finds where the API departs from its standard (CLAUDE.md, *API standard*).
+"""Finds where the API departs from its standard
+(``.claude/rules/backend/api.md``).
 
 ``find_gaps()`` answers, per rule, the paths, files or views that break it,
 and ``test_api_standard`` fails on any of them.

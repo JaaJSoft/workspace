@@ -242,8 +242,9 @@ def run_shard(processes, suite, jobs, coverage, workdir):
                 f"{elapsed:6.1f}s (planned {process.seconds:.0f}s)  {_summary_line(log)}",
                 flush=True,
             )
-            _print_group(f"Output of {process.name}", log)
-            if status != 0:
+            if status == 0:
+                _print_group(f"Output of {process.name}", log)
+            else:
                 failed.append((process, status, log))
     for process, status, log in failed:
         print(

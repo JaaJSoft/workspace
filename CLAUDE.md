@@ -1157,9 +1157,10 @@ A regex is fragile and hard to read: it answers the inputs its author had in min
 
 | To read | Use |
 |---|---|
-| HTML | `nh3` to clean it, `html_to_text` (`mail/services/html_text.py`) or `trafilatura` for its text, `lxml` for its elements. In JS, the DOM |
-| XML | `defusedxml` (`forbid_dtd=True` to refuse a DTD), `lxml` |
-| Markdown | `mistune`, with `renderer=None` for its syntax tree |
+| HTML | `nh3` to clean it, `html_to_text` (`common/html_text.py`) or `trafilatura` for its text, `lxml` for its elements. In JS, the DOM |
+| XML | `parse_xml` (`common/safe_xml.py`), which refuses a DTD whatever the encoding; `lxml` for a document that is not all there or not well formed |
+| Markdown | `mistune`: `common/markdown.py` reads the links, the headings and the text off its syntax tree |
+| CSS | `tinycss2` |
 | A URL, its query, its host | `urllib.parse`, `DomainNameValidator`. In JS, `URL` and `URLSearchParams` |
 | iCalendar, vCard | `icalendar` (`Contentline` for a single line), `parse_vcards` (`people/services/vcard.py`) |
 | Email addresses and headers | `email.utils`, `email.policy.default` |
@@ -1177,7 +1178,7 @@ url.rstrip(".,;:!?)")
 # ❌ Scans bytes for a DTD: the same body in UTF-16 goes through, a CDATA quoting one is refused
 re.search(rb"<!\s*(?:DOCTYPE|ENTITY)", body, re.IGNORECASE)
 # ✅ The parser knows what a DTD is
-defusedxml.ElementTree.fromstring(body, forbid_dtd=True)
+parse_xml(body)
 ```
 
 **A regex that stays** is there for the performance case above, or for a short token no library reads: a marker or a reference of our own (`WEB-12`), the prefix of a file name. Then:

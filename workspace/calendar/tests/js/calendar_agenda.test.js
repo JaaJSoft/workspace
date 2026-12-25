@@ -25,6 +25,8 @@ function makeApp(timeZone = 'UTC') {
     visibleCalendars: { cal: true, hidden: false },
     prefs: { showDeclined: false },
     agenda: {
+      openedAt: null,
+      ongoing: [],
       events: [],
       start: null,
       offset: 0,
@@ -35,7 +37,11 @@ function makeApp(timeZone = 'UTC') {
       seenIds: new Set(),
     },
   });
-  return { ctx, app };
+  // The tests of the paging count the requests of the list alone; those of
+  // the events under way put the real reading back.
+  const fetchOngoing = app._fetchOngoing;
+  app._fetchOngoing = () => Promise.resolve([]);
+  return { ctx, app, fetchOngoing };
 }
 
 // The instants of the events the tests name by a letter, in that order.
@@ -544,4 +550,68 @@ test('a window of the grid is read whole, page after page', async () => {
   assert.equal(asked[0].get('calendar'), 'cal,none');
   assert.equal(asked[1].get('offset'), asked[0].get('limit'));
   assert.deepEqual(Array.from(drawn[0].classNames), ['event-color-accent']);
+});
+
+const HOUR = 3600e3;
+const isoIn = (ms) => new Date(Date.now() + ms).toISOString();
+const dayIn = (days) => isoIn(days * 24 * HOUR).slice(0, 10);
+
+// An agenda reading what is under way for real: a request with an `end` is
+// answered *ongoing*, one without *listed*.
+function ongoingAgenda(ongoing, listed) {
+  const { ctx, app, fetchOngoing } = makeApp();
+  app._fetchOngoing = fetchOngoing;
+  const asked = [];
+  ctx.fetch = (url) => {
+    asked.push(params(url));
+    return page(params(url).get('end') ? ongoing : listed, false);
+  };
+  return { ctx, app, asked };
+}
+
+test('the agenda holds the events that started before it opened and are not over', async () => {
+  const trip = allDay('trip', dayIn(-2));
+  const today = allDay('today', dayIn(0));
+  const meeting = timed('meeting', isoIn(-HOUR));
+  const next = timed('next', isoIn(48 * HOUR));
+  const { app, asked } = ongoingAgenda([trip, today, meeting], [today, next]);
+
+  await app.loadAgenda();
+
+  const window = asked.find((q) => q.get('end'));
+  assert.equal(window.get('start'), asked.find((q) => !q.get('end')).get('start'));
+  assert.equal(Date.parse(window.get('end')) - Date.parse(window.get('start')), 1);
+  assert.equal(window.get('calendar'), 'cal,none', 'under the filters of the list');
+  assert.deepEqual(Array.from(app.agenda.ongoing, (e) => e.uuid), ['trip', 'meeting'],
+    'what starts today is in the list already');
+  assert.deepEqual(uuids(app), ['today', 'next']);
+});
+
+test('events under way that could not be read are asked for again', async () => {
+  const { ctx, app } = ongoingAgenda([], []);
+  const answer = ctx.fetch;
+  ctx.fetch = (url) => (
+    params(url).get('end') ? Promise.reject(new Error('offline')) : page(['a'], false)
+  );
+  await app.loadAgenda();
+  assert.equal(app.agenda.failed, 'refresh');
+  assert.deepEqual(uuids(app), ['a']);
+
+  ctx.fetch = (url) => (
+    params(url).get('end') ? page([allDay('trip', dayIn(-2))], false) : answer(url)
+  );
+  await app.retryAgenda();
+  assert.equal(app.agenda.failed, null);
+  assert.deepEqual(Array.from(app.agenda.ongoing, (e) => e.uuid), ['trip']);
+});
+
+test('a refresh drops the events that ended since', async () => {
+  const { ctx, app } = ongoingAgenda([timed('meeting', isoIn(-HOUR))], []);
+  await app.loadAgenda();
+  assert.equal(app.agenda.ongoing.length, 1);
+
+  ctx.fetch = () => page([], false);
+  await app.refreshAgenda();
+
+  assert.equal(app.agenda.ongoing.length, 0);
 });

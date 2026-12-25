@@ -18,7 +18,8 @@ a refresh lands on the same screen.
 ![Agenda view](../images/calendar_2.png)
 
 - The **agenda** lists upcoming events day by day and keeps loading as you
-  scroll.
+  scroll. An event already under way, such as a trip on its last day, is
+  listed under today.
 - Hovering an event shows a card with its time, place and guests; a click
   opens the detail panel, a right-click a menu (details, copy link, edit,
   delete, accept or decline).

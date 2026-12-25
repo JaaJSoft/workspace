@@ -66,6 +66,7 @@ localStorage: { getItem: () => null, setItem: () => {} },
 test('agendaByDay groups all-day events on their UTC calendar day', () => {
   const { mixin } = makeEventsMixin('America/Los_Angeles');
   mixin.agenda = {
+    ongoing: [],
     events: [
       { uuid: 'a', title: 'All day', start: '2026-08-01T00:00:00Z', is_all_day: true },
     ],
@@ -80,6 +81,7 @@ test('agendaByDay groups all-day events on their UTC calendar day', () => {
 test('agendaByDay groups timed events on the user-timezone day', () => {
   const { mixin } = makeEventsMixin('Asia/Tokyo');
   mixin.agenda = {
+    ongoing: [],
     events: [
       { uuid: 'b', title: 'Late call', start: '2026-01-31T20:00:00Z', is_all_day: false },
     ],
@@ -113,13 +115,13 @@ function timedEvents(count) {
 test('agendaByDay builds one day-key formatter per zone, not one per event', () => {
   const { ctx, mixin } = makeEventsMixin('Asia/Tokyo');
   const counter = countFormatters(ctx);
-  mixin.agenda = { events: timedEvents(50) };
+  mixin.agenda = { ongoing: [], events: timedEvents(50) };
   mixin.agendaByDay();
   assert.equal(counter.built, 1);
   mixin.agendaByDay();
   assert.equal(counter.built, 1);
   // All-day events are keyed in UTC: another zone, another cached formatter.
-  mixin.agenda = { events: [{ uuid: 'x', title: 'Off', start: '2026-08-01T00:00:00Z', is_all_day: true }, ...timedEvents(10)] };
+  mixin.agenda = { ongoing: [], events: [{ uuid: 'x', title: 'Off', start: '2026-08-01T00:00:00Z', is_all_day: true }, ...timedEvents(10)] };
   mixin.agendaByDay();
   assert.equal(counter.built, 2);
 });
@@ -379,6 +381,7 @@ function makeAgenda(tz, extra) {
 test('agendaByDay prints a month banner on the first day of each month only', () => {
   const mixin = makeAgenda('UTC');
   mixin.agenda = {
+    ongoing: [],
     events: [
       { uuid: 'a', start: '2026-11-29T09:00:00Z', is_all_day: false },
       { uuid: 'b', start: '2026-11-30T09:00:00Z', is_all_day: false },
@@ -434,4 +437,34 @@ test('agendaEventDetails spells out the end of an overnight event and an unanswe
   assert.equal(details[1], 'Work');
   assert.equal(details[2], 'Awaiting your reply');
   assert.match(mixin.agendaEventClasses({ calendar: { uuid: 'c1', name: 'Work', color: 'error' }, owner: { id: 2 }, members: [{ user: { id: 1 }, status: 'pending' }] }), /cal-error.*event-pending/);
+});
+
+test('agendaByDay puts an event under way on the day the agenda opened', () => {
+  const mixin = makeAgenda('Europe/Paris');
+  const trip = { uuid: 'trip', start: '2026-08-03', end: '2026-08-06', is_all_day: true };
+  const night = { uuid: 'night', start: '2026-08-04T20:00:00Z', end: '2026-08-05T16:00:00Z', is_all_day: false };
+  const off = { uuid: 'off', start: '2026-08-05', end: '2026-08-06', is_all_day: true };
+  const later = { uuid: 'later', start: '2026-08-05T15:00:00Z', is_all_day: false };
+  const next = { uuid: 'next', start: '2026-08-07T09:00:00Z', is_all_day: false };
+  mixin.agenda = {
+    // 00:30 on the 5th in Paris, still the 4th in UTC.
+    openedAt: '2026-08-04T22:30:00Z',
+    ongoing: [trip, night],
+    events: [off, later, next],
+  };
+
+  const groups = Array.from(mixin.agendaByDay(), g => [g.date, Array.from(g.events, e => e.uuid)]);
+
+  assert.deepEqual(groups, [
+    ['2026-08-05', ['trip', 'off', 'night', 'later']],
+    ['2026-08-07', ['next']],
+  ]);
+});
+
+test('agendaEventTimes gives no start time under a later day than the start', () => {
+  const mixin = makeAgenda('Asia/Tokyo');
+  // 23:00 on the 5th to 01:00 on the 6th in Tokyo.
+  const overnight = { start: '2026-08-05T14:00:00Z', end: '2026-08-05T16:00:00Z', is_all_day: false };
+  assert.equal(mixin.agendaEventTimes(overnight, '2026-08-05').start, '23:00');
+  assert.equal(mixin.agendaEventTimes(overnight, '2026-08-06').start, 'Ongoing');
 });

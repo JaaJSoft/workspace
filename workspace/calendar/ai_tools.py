@@ -582,7 +582,7 @@ that update_event and cancel_event take."""
 
         from django.utils import timezone
 
-        from workspace.calendar.services.event_listing import EventListing
+        from workspace.calendar.services.event_listing import current_and_next
         from workspace.calendar.upcoming import event_instant
         from workspace.users.services.settings import get_user_timezone
 
@@ -594,7 +594,7 @@ that update_event and cancel_event take."""
         # Tools run in a worker where the active zone is UTC, not the user's:
         # the zone decides which all-day events still count as today.
         user_tz = get_user_timezone(user)
-        listed = EventListing(user, start=now, tz=user_tz)[:limit]
+        listed = current_and_next(user, now, limit, tz=user_tz)
 
         results = []
         for e in (row.data for row in listed):

@@ -534,6 +534,44 @@ class CalendarAiToolTimezoneTests(_CalendarUser):
 
         self.assertIn("Holiday", result)
 
+    def _upcoming(self, limit=20):
+        result = self._call(
+            "list_upcoming_events",
+            ListUpcomingEventsParams(days_ahead=7, limit=limit),
+        )
+        return [event["title"] for event in json.loads(result)]
+
+    @patch("django.utils.timezone.now")
+    def test_upcoming_lists_what_is_under_way_first(self, now):
+        def at(day, hour, minute=0):
+            return datetime(2030, 7, day, hour, minute, tzinfo=PARIS)
+
+        now.return_value = at(5, 10)
+        self._zone("Europe/Paris")
+        self._all_day("Trip, last day", label(2030, 7, 3), days=3)
+        self._all_day("Trip over", label(2030, 7, 3), days=2)
+        self._all_day("Holiday", label(2030, 7, 5))
+        self._timed("Migration", at(4, 20), hours=16)
+        standup = self._timed("Standup", at(1, 9, 45))
+        apply_rule(standup, "RRULE:FREQ=DAILY;COUNT=5")
+        standup.save()
+        self._timed("Breakfast", at(5, 8))
+        self._timed("Lunch", at(5, 12))
+
+        expected = ["Trip, last day", "Migration", "Holiday", "Standup", "Lunch"]
+        self.assertEqual(self._upcoming(), expected)
+        self.assertEqual(self._upcoming(limit=3), expected[:3])
+
+    @patch("django.utils.timezone.now")
+    def test_upcoming_keeps_the_last_day_of_a_trip_until_local_midnight(self, now):
+        # 21:00 on Jul 5 in New York is already Jul 6 in UTC.
+        now.return_value = datetime(2030, 7, 6, 1, 0, tzinfo=UTC)
+        self._zone("America/New_York")
+        self._all_day("Trip", label(2030, 7, 3), days=3)
+        self._all_day("Today", label(2030, 7, 5))
+
+        self.assertEqual(self._upcoming(), ["Trip", "Today"])
+
 
 class ApiTokenTimezoneTests(_CalendarUser):
     """A script calling ``/api/v1/events`` with a token gets the same days

@@ -311,6 +311,27 @@ class EventListing:
         return listed[:wanted]
 
 
+def current_and_next(user, now, limit, tz=None):
+    """The first *limit* rows not over at *now*, in agenda order: what is
+    under way, then what starts from there on.
+
+    The list with no end holds what starts from an instant on, so what began
+    before and is not over is read as the window of that instant. Today's
+    all-day events are in both, and kept from the list alone.
+    """
+    instant = EventListing(user, start=now, end=now + timedelta(microseconds=1), tz=tz)
+    today = local_day_start(now.astimezone(instant.tz).date(), instant.tz)
+    under_way = [
+        row
+        for row in instant[:]
+        if row.position[0] < (today if row.data["is_all_day"] else now)
+    ]
+    # Today's all-day events sit ahead of a meeting begun this morning.
+    rows = [*under_way, *EventListing(user, start=now, tz=tz)[:limit]]
+    rows.sort(key=lambda row: row.position)
+    return rows[:limit]
+
+
 class Occurrence(NamedTuple):
     """What a uuid and an optional slot name: an event, or one occurrence of
     a series. ``changed`` is the row of an occurrence changed on its own."""

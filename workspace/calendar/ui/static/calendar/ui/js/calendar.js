@@ -114,6 +114,9 @@ window.calendarApp = function calendarApp() {
     // Agenda view state (custom list view, not FullCalendar)
     agenda: {
       events: [],
+      // When the agenda was read, and the events already under way then.
+      openedAt: null,
+      ongoing: [],
       // Where the next page reads from: the start of the last event held,
       // and how many of the events held the list from there takes in again.
       start: null,

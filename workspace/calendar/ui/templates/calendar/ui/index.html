@@ -127,7 +127,7 @@
         <div class="agenda-inner">
           <!-- Empty state -->
           <template
-            x-if="agenda.initialLoaded && agenda.events.length === 0 && !agenda.loading && !agenda.failed"
+            x-if="agenda.initialLoaded && agenda.events.length === 0 && agenda.ongoing.length === 0 && !agenda.loading && !agenda.failed"
           >
             <div class="empty-state py-20">
               <i data-lucide="calendar-x" class="empty-state-icon"></i>
@@ -169,11 +169,11 @@
                         @mouseleave="_hasHover && window.calendarCard.scheduleHide($el)"
                       >
                         <span class="agenda-event-time">
-                          <span x-text="agendaEventTimes(event).start"></span>
+                          <span x-text="agendaEventTimes(event, group.date).start"></span>
                           <span
                             class="agenda-event-end"
-                            x-show="agendaEventTimes(event).end"
-                            x-text="agendaEventTimes(event).end"
+                            x-show="agendaEventTimes(event, group.date).end"
+                            x-text="agendaEventTimes(event, group.date).end"
                           ></span>
                         </span>
                         <span class="agenda-event-dot" aria-hidden="true"></span>

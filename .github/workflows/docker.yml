@@ -115,6 +115,10 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          # Removing the builder takes up to 20 seconds, from a machine that is
+          # thrown away right after.
+          cleanup: false
 
       # Changes daily so the Dockerfile's apt layer re-runs and picks up freshly
       # published Debian security patches instead of replaying a stale GHA cache.

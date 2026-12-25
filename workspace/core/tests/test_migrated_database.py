@@ -62,7 +62,8 @@ class FingerprintTests(TemporaryDirectoryTestCase):
         ):
             with self.subTest(name):
                 before = fingerprint(self.root)
-                self._write(name, (self.root / name).read_text() + "\n# changed")
+                text = (self.root / name).read_text(encoding="utf-8")
+                self._write(name, text + "\n# changed")
                 self.assertNotEqual(fingerprint(self.root), before)
 
     def test_it_follows_a_new_migration(self):

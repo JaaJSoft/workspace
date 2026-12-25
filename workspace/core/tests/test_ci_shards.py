@@ -136,14 +136,17 @@ class RunTests(SimpleTestCase):
     def test_recording_keeps_the_files_of_the_tree_alone(self):
         here = "workspace.core.tests.test_ci_shards"
         (self.workdir / "seconds-core.json").write_text(
-            json.dumps({here: 1.234, "workspace.core.tests.test_removed": 5})
+            json.dumps({here: 1.234, "workspace.core.tests.test_removed": 5}),
+            encoding="utf-8",
         )
         target = self.workdir / "recorded.json"
-        target.write_text(json.dumps({"workspace.core.tests.test_gone": 9}))
+        target.write_text(
+            json.dumps({"workspace.core.tests.test_gone": 9}), encoding="utf-8"
+        )
         with (
             patch.object(ci_tests, "SECONDS_FILE", target),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             ci_tests.record(self.workdir)
 
-        self.assertEqual(json.loads(target.read_text()), {here: 1.2})
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {here: 1.2})

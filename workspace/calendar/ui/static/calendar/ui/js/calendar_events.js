@@ -277,7 +277,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       ];
     },
 
-    async fetchEvents(start, end) {
+    // Every event overlapping a window, or null when a page was refused.
+    async _fetchWindow(start, end) {
       const data = [];
       for (let offset = 0; ; offset += WINDOW_PAGE_SIZE) {
         const params = new URLSearchParams({
@@ -288,10 +289,14 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           offset: String(offset),
         });
         const resp = await fetch(`/api/v1/events?${params}`, { credentials: 'same-origin' });
-        if (!resp.ok) return [];
+        if (!resp.ok) return null;
         data.push(...await resp.json());
-        if (resp.headers.get('X-Has-More') !== 'true') break;
+        if (resp.headers.get('X-Has-More') !== 'true') return data;
       }
+    },
+
+    async fetchEvents(start, end) {
+      const data = await this._fetchWindow(start, end) || [];
       const currentUserId = document.body.dataset.userId;
 
       return data.map(event => {
@@ -325,8 +330,11 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       // in-flight loadMoreAgenda call from a prior session so its response
       // can't append stale events into the freshly-reset state.
       const requestId = this.agenda.requestId = (this.agenda.requestId || 0) + 1;
+      const openedAt = new Date().toISOString();
       this.agenda.events = [];
-      this.agenda.start = new Date().toISOString();
+      this.agenda.ongoing = [];
+      this.agenda.openedAt = openedAt;
+      this.agenda.start = openedAt;
       this.agenda.offset = 0;
       this.agenda.hasMore = true;
       this.agenda.failed = null;
@@ -336,10 +344,33 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       // us blocked - its guarded finally won't clear it once superseded.
       this.agenda.loading = false;
       this.agenda.refreshing = false;
-      await this.loadMoreAgenda();
-      if (requestId === this.agenda.requestId) {
-        this.agenda.initialLoaded = true;
+      const [ongoing] = await Promise.all([
+        this._fetchOngoing(openedAt),
+        this.loadMoreAgenda(),
+      ]);
+      if (requestId !== this.agenda.requestId) return;
+      if (ongoing) this.agenda.ongoing = ongoing;
+      // Retried as a refresh, which reads both again.
+      else this.agenda.failed = 'refresh';
+      this.agenda.initialLoaded = true;
+    },
+
+    // The events under way at `now`, or null when they could not be read. The
+    // list the agenda pages through holds what starts from `now` on, so an
+    // event that started before and is not over is only found here.
+    async _fetchOngoing(now) {
+      const justAfter = new Date(new Date(now).getTime() + 1).toISOString();
+      let events;
+      try {
+        events = await this._fetchWindow(now, justAfter);
+      } catch (e) {
+        return null;
       }
+      // What starts now, or today for an all-day event, is in the list.
+      const today = this._agendaDay(now);
+      return events && events.filter(event => (
+        event.is_all_day ? event.start < today : new Date(event.start) < new Date(now)
+      ));
     },
 
     // One page of the list of events starting from `start` on, or null when
@@ -365,6 +396,14 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       }
     },
 
+    // The day *start* falls on where the server lists: with no zone stored,
+    // in UTC, not in the browser's zone.
+    _agendaDay(start) {
+      if (BARE_DAY.test(start)) return start;
+      const tz = (window.getUserTimeZone && window.getUserTimeZone()) || 'UTC';
+      return dayKeyFormatter(tz).format(new Date(start));
+    },
+
     // Where the page after *events*, read from `from`, reads on from: the
     // start of the last one (a bare day for an all-day event, read as that
     // day's start in the user's zone), skipping as offset the events held
@@ -372,23 +411,18 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     // about a page, however far down the reader is.
     _agendaResume(events, from) {
       const last = events[events.length - 1];
-      // The days the server lists in: with no zone stored, UTC, not the browser's.
-      const tz = (window.getUserTimeZone && window.getUserTimeZone()) || 'UTC';
-      const dayOf = (start) => (
-        BARE_DAY.test(start) ? start : dayKeyFormatter(tz).format(new Date(start))
-      );
       // An all-day event of the day the agenda opened on sits at that day's
       // start, before `from`: read from there, the list would take in the
       // morning `from` left out.
-      const start = last.is_all_day && last.start === dayOf(from) ? from : last.start;
+      const start = last.is_all_day && last.start === this._agendaDay(from) ? from : last.start;
       // The API lists an all-day event from the day of `start` on, a timed
       // one from the instant `start` stands for on.
-      const fromDay = dayOf(start);
+      const fromDay = this._agendaDay(start);
       let offset = 0;
       for (let i = events.length - 1; i >= 0; i--) {
         const event = events[i];
         // The events are in agenda order: an earlier day is never taken in.
-        if (dayOf(event.start) < fromDay) break;
+        if (this._agendaDay(event.start) < fromDay) break;
         const takenIn = event.is_all_day || BARE_DAY.test(start)
           // Two rows at one instant carry the same string: a Date would
           // drop the microseconds that tell two others apart.
@@ -452,7 +486,9 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       this.agenda.refreshing = true;
       const events = [];
       const seenIds = new Set();
-      let start = new Date().toISOString();
+      const openedAt = new Date().toISOString();
+      const ongoingRead = this._fetchOngoing(openedAt);
+      let start = openedAt;
       let offset = 0;
       let hasMore = true;
       try {
@@ -479,7 +515,15 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           }
           ({ start, offset } = this._agendaResume(events, start));
         }
+        const ongoing = await ongoingRead;
+        if (requestId !== this.agenda.requestId) return;
+        if (!ongoing) {
+          this.agenda.failed = 'refresh';
+          return;
+        }
         this.agenda.events = events;
+        this.agenda.ongoing = ongoing;
+        this.agenda.openedAt = openedAt;
         this.agenda.seenIds = seenIds;
         this.agenda.start = start;
         this.agenda.offset = offset;
@@ -538,12 +582,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     agendaByDay() {
       // A method, not a getter: a getter in a spread mixin is evaluated once.
       // Groups events by day; a group opening a new month carries the month
-      // banner the template prints above it.
-      const groups = [];
-      let currentKey = null;
-      let currentGroup = null;
-      let currentMonth = null;
-
+      // banner the template prints above it. An event under way when the
+      // agenda opened goes under that day, not the past day it started on.
       const tz = window.getUserTimeZone ? window.getUserTimeZone() : undefined;
       const keyIn = (d, zone) => dayKeyFormatter(zone).format(d);
       const locale = userLocale();
@@ -552,41 +592,47 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       const todayKey = keyIn(todayDate, tz);
       const tomorrowKey = keyIn(new Date(todayDate.getTime() + 86400000), tz);
 
+      const byDay = new Map();
+      const add = (key, event) => {
+        if (!byDay.has(key)) byDay.set(key, []);
+        byDay.get(key).push(event);
+      };
+      const { ongoing, openedAt } = this.agenda;
+      const openedKey = ongoing.length ? keyIn(new Date(openedAt), tz) : null;
+      for (const event of ongoing) add(openedKey, event);
       for (const event of this.agenda.events) {
-        // All-day values are UTC-midnight anchored: group and label them in
-        // UTC so the covered day never shifts with the user zone.
-        const evTz = event.is_all_day ? 'UTC' : tz;
-        const d = new Date(event.start);
-        const key = keyIn(d, evTz);
-        if (key !== currentKey) {
-          currentKey = key;
-          const dateLabel = d.toLocaleDateString(locale, { timeZone: evTz, weekday: 'long', day: 'numeric', month: 'long' });
-          let label;
-          if (key === todayKey) {
-            label = interpolate(gettext('Today · %(date)s'), { date: dateLabel }, true);
-          } else if (key === tomorrowKey) {
-            label = interpolate(gettext('Tomorrow · %(date)s'), { date: dateLabel }, true);
-          } else {
-            label = dateLabel;
-          }
-          const month = key.slice(0, 7);
-          currentGroup = {
-            date: key,
-            label,
-            dayNumber: d.toLocaleDateString(locale, { timeZone: evTz, day: 'numeric' }),
-            weekday: d.toLocaleDateString(locale, { timeZone: evTz, weekday: 'short' }),
-            monthLabel: month !== currentMonth
-              ? d.toLocaleDateString(locale, { timeZone: evTz, month: 'long', year: 'numeric' })
-              : null,
-            isToday: key === todayKey,
-            events: [],
-          };
-          currentMonth = month;
-          groups.push(currentGroup);
-        }
-        currentGroup.events.push(event);
+        // All-day values are UTC-midnight anchored: group them in UTC so the
+        // covered day never shifts with the user zone.
+        add(keyIn(new Date(event.start), event.is_all_day ? 'UTC' : tz), event);
       }
-      return groups;
+      // The day's own all-day events come before the timed ones under way.
+      byDay.get(openedKey)?.sort((a, b) => Number(b.is_all_day) - Number(a.is_all_day));
+
+      let currentMonth = null;
+      return [...byDay.keys()].sort().map((key) => {
+        // The key names a day, which parses as UTC midnight.
+        const d = new Date(key);
+        const print = (options) => d.toLocaleDateString(locale, { timeZone: 'UTC', ...options });
+        const dateLabel = print({ weekday: 'long', day: 'numeric', month: 'long' });
+        let label = dateLabel;
+        if (key === todayKey) {
+          label = interpolate(gettext('Today · %(date)s'), { date: dateLabel }, true);
+        } else if (key === tomorrowKey) {
+          label = interpolate(gettext('Tomorrow · %(date)s'), { date: dateLabel }, true);
+        }
+        const month = key.slice(0, 7);
+        const opensMonth = month !== currentMonth;
+        currentMonth = month;
+        return {
+          date: key,
+          label,
+          dayNumber: print({ day: 'numeric' }),
+          weekday: print({ weekday: 'short' }),
+          monthLabel: opensMonth ? print({ month: 'long', year: 'numeric' }) : null,
+          isToday: key === todayKey,
+          events: byDay.get(key),
+        };
+      });
     },
 
     _agendaTime(value) {
@@ -594,15 +640,18 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       return new Date(value).toLocaleTimeString(userLocale(), { timeZone: tz, ...window.userClockOptions() });
     },
 
-    // The two lines of the time column. An event that ends on another day
-    // has no end line: agendaEventDetails() spells out the end date instead.
-    agendaEventTimes(event) {
+    // The two lines of the time column, under the day *day*. An event that
+    // ends on another day than it starts has no end line:
+    // agendaEventDetails() spells out the end date instead. One that started
+    // on an earlier day has no start time to give under this one.
+    agendaEventTimes(event, day) {
       if (event.is_all_day) return { start: pgettext('agenda time column', 'All day'), end: '' };
+      const tz = window.getUserTimeZone ? window.getUserTimeZone() : undefined;
+      const startDay = dayKeyFormatter(tz).format(new Date(event.start));
+      if (startDay < day) return { start: pgettext('agenda time column', 'Ongoing'), end: '' };
       const start = this._agendaTime(event.start);
       if (!event.end) return { start, end: '' };
-      const tz = window.getUserTimeZone ? window.getUserTimeZone() : undefined;
-      const sameDay = dayKeyFormatter(tz).format(new Date(event.start))
-        === dayKeyFormatter(tz).format(new Date(event.end));
+      const sameDay = startDay === dayKeyFormatter(tz).format(new Date(event.end));
       return { start, end: sameDay ? this._agendaTime(event.end) : '' };
     },
 

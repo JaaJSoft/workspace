@@ -144,6 +144,11 @@ msgid "All day"
 msgstr "Journée"
 
 #: ui/static/calendar/ui/js/calendar_events.js
+msgctxt "agenda time column"
+msgid "Ongoing"
+msgstr "En cours"
+
+#: ui/static/calendar/ui/js/calendar_events.js
 msgid "Until %(date)s"
 msgstr "Jusqu’au %(date)s"
 

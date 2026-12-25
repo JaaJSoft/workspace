@@ -102,7 +102,9 @@ def _readable_host(url):
         if host.isascii():
             return url
         user, at, address = parts.netloc.rpartition("@")
-        readable = parts._replace(netloc=user + at + unquote(address)).geturl()
+        name, colon, port = address.partition(":")
+        netloc = user + at + unquote(name) + colon + port
+        readable = parts._replace(netloc=netloc).geturl()
         # A separator the host encoded would, written out, name another host.
         return readable if urlsplit(readable).hostname == host.lower() else url
     except ValueError:

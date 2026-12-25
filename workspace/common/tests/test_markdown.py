@@ -58,10 +58,11 @@ class LinksTests(SimpleTestCase):
         )
 
     def test_a_host_is_never_read_as_another_one(self):
-        # The user name is no part of the host; what the others encode would,
-        # written out, end the host early or make no address at all.
+        # The user name and the port are no part of the host; what the others
+        # encode would, written out, end it early or make no address at all.
         for address, read in (
             ("https://a%2Fb@é.com/x", "https://a%2Fb@é.com/x"),
+            ("https://é.com:%38%30/x", "https://é.com:%38%30/x"),
             ("https://é%2Fb.com/x", "https://%C3%A9%2Fb.com/x"),
             ("https://é%40b.com/x", "https://%C3%A9%40b.com/x"),
             ("https://a.org%EF%BC%8F.com/x", "https://a.org%EF%BC%8F.com/x"),

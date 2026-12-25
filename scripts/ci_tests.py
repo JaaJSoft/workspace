@@ -70,7 +70,7 @@ COVERAGE_FLOORS = {
 STARTUP_SECONDS = 8
 # A module is cut in processes of about this long. Shorter ones spend their
 # time starting, longer ones leave cores idle while the last one ends.
-PROCESS_SECONDS = 40
+PROCESS_SECONDS = 60
 # A process still running then is stuck. Killed before the job's own timeout,
 # it leaves the output that says where.
 STUCK_SECONDS = 600

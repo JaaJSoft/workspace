@@ -980,6 +980,14 @@ class ReadFileForARewriteTests(FileToolFixtures, TestCase):
         self.assertNotIn("Truncated:", shown)
         self.assertTrue(shown.endswith("# Plan\n- one"))
 
+    def test_an_emoji_does_not_keep_a_note_from_being_rewritten(self):
+        note = self.file("party.md", "Party 🎉 on Friday")
+
+        shown = self.call("read_file", {"uuid": str(note.uuid)})
+
+        self.assertIn("Version: ", shown)
+        self.assertTrue(shown.endswith("Party 🎉 on Friday"))
+
     def test_a_document_has_no_version(self):
         from workspace.common.documents import extraction
         from workspace.common.tests.office_fixtures import make_docx

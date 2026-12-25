@@ -15,7 +15,8 @@ const _noteCard = window.createHoverCard({ className: 'note-card-popover', minSp
  */
 function noteCardFileUuidFromHref(href) {
   const [address] = (href || '').split('#');
-  const uuid = new URLSearchParams(address.split('?')[1]).get('file');
+  const [, ...query] = address.split('?');
+  const uuid = new URLSearchParams(query.join('?')).get('file');
   return window.isValidUuid(uuid) ? uuid : null;
 }
 window.noteCardFileUuidFromHref = noteCardFileUuidFromHref;

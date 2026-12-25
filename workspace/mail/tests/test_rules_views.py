@@ -737,6 +737,14 @@ class MailRulePatternTests(_Base):
         self.assertIn("(urgent", str(resp.data["conditions"]))
         self.assertFalse(MailRule.objects.exists())
 
+    def test_a_pattern_the_engine_fails_on_is_refused_too(self):
+        for pattern in ("(" * 500, r"(?V1)[a&&[\PL\pL]]"):
+            with self.subTest(pattern=pattern[:20]):
+                resp = self._create(pattern)
+
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn(pattern, str(resp.data["conditions"][0]))
+
     def test_a_valid_pattern_is_stored_as_written(self):
         resp = self._create(r"^\S+ Urgent")
 

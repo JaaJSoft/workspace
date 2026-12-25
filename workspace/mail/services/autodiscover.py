@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 import httpx2
 from django.core.exceptions import ValidationError
-from django.core.validators import validate_domain_name
+from django.core.validators import DomainNameValidator
 
 from workspace.common.logging import scrub
 from workspace.common.safe_xml import XmlRefused, parse_xml
@@ -93,14 +93,19 @@ def _normalize(domain):
     return domain if _is_hostname(domain) else None
 
 
+# The ASCII form of the validator, unlike the other one, takes a digit in the
+# last label: a private network can have a server at "imap.site.corp1".
+_validate_ascii_name = DomainNameValidator(accept_idna=False)
+
+
 def _is_hostname(value):
     """A dotted ASCII name, which an IP address is not: no top-level domain is
     a number."""
     try:
-        validate_domain_name(value)
+        _validate_ascii_name(value)
     except ValidationError:
         return False
-    return value.isascii()
+    return not value.rpartition(".")[2].isdigit()
 
 
 def _fetch(url):

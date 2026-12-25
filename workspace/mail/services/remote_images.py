@@ -48,12 +48,22 @@ class _RemoteImageFinder(HTMLParser):
                 continue
             if name == "src" and tag == "img" and not _is_inline(value):
                 self.found = True
-            elif name == "style" and any(
-                url.strip() and not _is_inline(url) for url in _css_image_urls(value)
-            ):
+            elif name == "style" and _names_remote_image(value):
                 self.found = True
 
     handle_startendtag = handle_starttag
+
+
+def _names_remote_image(style):
+    try:
+        return any(
+            url.strip() and not _is_inline(url) for url in _css_image_urls(style)
+        )
+    except ValueError:
+        # Python converts no number of more than 4,300 digits. The button is
+        # offered for a style that cannot be read: it may do nothing, where the
+        # images of the message would have no way to show without it.
+        return True
 
 
 def _is_inline(url):

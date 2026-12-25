@@ -660,6 +660,15 @@ class PageLinkListTests(TestCase):
         self.assertIn("(https://example.com/wiki/Python_(language))", links)
         self.assertIn("(https://example.com/wiki/Python_(snake))", links)
 
+    def test_a_link_to_an_impossible_host_does_not_cost_the_page(self):
+        # %EF%BC%8F is a slash of another width, which no host can hold.
+        text = self._fetch(
+            "[a broken link](https://example.org%EF%BC%8F.example/x) and "
+            "[the detail page](https://example.com/detail)"
+        )
+
+        self.assertIn("- [the detail page](https://example.com/detail)", text)
+
     def test_code_is_not_read_for_links(self):
         text = self._fetch("```\n[a sample](https://example.com/sample)\n```")
 
@@ -781,6 +790,16 @@ class FeedFetchTests(TestCase):
 
     def test_feed_served_as_html_is_recognized(self):
         self.assertIn("Newest post", self._fetch(_RSS, content_type="text/html"))
+
+    def test_a_feed_declaring_many_namespaces_is_recognized(self):
+        declared = " ".join(
+            f'xmlns:n{i}="https://example.com/namespaces/{i}"' for i in range(60)
+        )
+        feed = _RSS.replace("<rss ", f"<rss {declared} ")
+
+        text = self._fetch(feed, content_type="text/xml")
+
+        self.assertIn("- 2025-06-03 — [Newest post](https://example.com/posts/2)", text)
 
     @patch("workspace.ai.services.web.trafilatura.extract")
     def test_xml_that_is_not_a_feed_falls_back_to_extraction(self, mock_extract):
@@ -914,7 +933,8 @@ class QueryScopedFetchTests(TestCase):
             _manual_markdown()
             + "\n\n## See also\n\n"
             + " ".join(
-                f"[reference number {i} of the manual](/ref/{i})" for i in range(12)
+                f"[reference number {i} of the manual](https://example.com/ref/{i})"
+                for i in range(12)
             )
         )
 
@@ -926,6 +946,7 @@ class QueryScopedFetchTests(TestCase):
             max_chars=1800,
         )
 
+        self.assertIn("## Links", text)
         self.assertIn("Not on this page: It never says how long a ban lasts.", text)
         self.assertNotIn("truncated at", text)
         self.assertLessEqual(len(text), 1800)

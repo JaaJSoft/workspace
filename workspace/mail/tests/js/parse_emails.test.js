@@ -48,6 +48,13 @@ test('keeps the address of a named recipient, whatever its name holds', () => {
   );
 });
 
+test('an escaped quote does not end the quoted name', () => {
+  assert.deepEqual(parseEmails('"A \\" B" <a@x.com>, <b@x.com>'), ['a@x.com', 'b@x.com']);
+  assert.deepEqual(parseEmails('"A \\", B" <a@x.com>, <b@x.com>'), ['a@x.com', 'b@x.com']);
+  // The backslash is the one escaped here, and the quote closes the name.
+  assert.deepEqual(parseEmails('"A \\\\" <a@x.com>, <b@x.com>'), ['a@x.com', 'b@x.com']);
+});
+
 test('a quote left open does not swallow the lines after it', () => {
   assert.deepEqual(parseEmails('"John <john@x.com>\njane@x.com, bob@x.com'), ['john@x.com', 'jane@x.com', 'bob@x.com']);
 });

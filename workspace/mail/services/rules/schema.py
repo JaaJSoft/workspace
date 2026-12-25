@@ -185,8 +185,10 @@ def unreadable_pattern(node: LeafCondition | GroupCondition) -> str | None:
     if node.op != "matches_regex":
         return None
     try:
-        regex.compile(node.value)
-    except regex.error:
+        # As the rule will run it: the engine fails on some patterns only once
+        # it ignores the case, and not always with an error of its own.
+        regex.compile(node.value, 0 if node.case_sensitive else regex.IGNORECASE)
+    except Exception:
         return node.value
     return None
 

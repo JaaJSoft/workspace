@@ -1578,9 +1578,19 @@ class CleanLlmContentTests(TestCase):
         text = "![image: a cat](https://a.org/cat.png)"
         self.assertEqual(self.clean(text), text)
 
+    def test_strips_an_image_marker_however_long_its_caption(self):
+        caption = "a cat on a wall, " * 200
+        self.assertEqual(
+            self.clean(f"Here. [image: cat.png - {caption}] Done."), "Here. Done."
+        )
+
+    def test_a_marker_left_open_stays_as_written(self):
+        for text in ("Here. [image: a cat", "[image: a cat\n[image: a dog"):
+            self.assertEqual(self.clean(text), text)
+
     def test_markers_left_open_are_read_in_one_pass(self):
         with deadline(5):
-            self.clean("[image:" * 20_000)
+            self.clean("[image:" * 200_000)
 
     def test_empty_string(self):
         self.assertEqual(self.clean(""), "")

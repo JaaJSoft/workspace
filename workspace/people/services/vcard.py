@@ -213,9 +213,11 @@ def normalize_phone(raw):
 
 
 def _parse_birthday(raw):
-    # A time of day can follow the date.
+    # A time of day can follow the date. It is left unread: a leap second, which
+    # the format allows, is no time Python knows.
+    date, *_ = raw.upper().replace("T", " ").split() or [""]
     try:
-        return datetime.datetime.fromisoformat(raw.strip()).date()
+        return datetime.date.fromisoformat(date)
     except ValueError:
         return None
 

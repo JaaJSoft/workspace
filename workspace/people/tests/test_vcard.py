@@ -235,7 +235,14 @@ class ParseEdgeCaseTests(SimpleTestCase):
             )
 
     def test_a_birthday_is_read_with_the_time_that_follows_it(self):
-        for written in ("1985-04-12T00:00:00Z", "19850412T000000", "1985-04-12"):
+        # The third holds a leap second, which a time of day in Python does not.
+        for written in (
+            "1985-04-12T00:00:00Z",
+            "19850412T000000",
+            "19850412T235960Z",
+            "1985-04-12 10:22:00",
+            "1985-04-12",
+        ):
             with self.subTest(written=written):
                 (card,) = parse_vcards(
                     f"BEGIN:VCARD\nVERSION:3.0\nFN:X\nBDAY:{written}\nEND:VCARD\n"

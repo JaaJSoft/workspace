@@ -358,7 +358,7 @@ def _is_feed(content_type: str, content: bytes) -> bool:
         return True
     # Feeds are routinely served as application/xml, text/xml or even
     # text/plain, so the document's own root element is the reliable signal.
-    return looks_like_feed(content[:400])
+    return looks_like_feed(content)
 
 
 def _render_pdf(

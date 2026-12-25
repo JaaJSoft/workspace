@@ -34,6 +34,10 @@ _PARSER = etree.XMLParser(**_PARSER_OPTIONS)
 _RDF_ABOUT = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}about"
 _ENTRY_TAGS = ("item", "entry")
 _ROOT_TAGS = ("rss", "feed", "RDF")
+# How far into a document its root element is looked for, and by how much at a
+# time: a text that opens no element would be read whole.
+_ROOT_WITHIN_BYTES = 64 * 1024
+_ROOT_READ_BYTES = 1024
 _DATE_TAGS = ("pubDate", "published", "updated", "date", "created")
 _SUMMARY_TAGS = ("description", "summary", "subtitle", "content")
 
@@ -53,16 +57,20 @@ class Feed:
     entries: list[FeedEntry]
 
 
-def looks_like_feed(head: bytes) -> bool:
-    """Guess from the first bytes of a document whether it is a feed.
+def looks_like_feed(document: bytes) -> bool:
+    """Whether the root element of *document* is a feed's.
 
     Feeds are routinely served as ``application/xml`` or ``text/xml``, which
-    says nothing about what the document is: its root element does.
+    says nothing about what the document is: its root element does. No more is
+    read than it takes to reach the end of that element's start tag, which the
+    namespaces a feed declares can put far from the first byte.
     """
     parser = etree.XMLPullParser(events=("start",), **_PARSER_OPTIONS)
-    parser.feed(head)
-    root = next((element for _, element in parser.read_events()), None)
-    return root is not None and _localname(root) in _ROOT_TAGS
+    for start in range(0, min(len(document), _ROOT_WITHIN_BYTES), _ROOT_READ_BYTES):
+        parser.feed(document[start : start + _ROOT_READ_BYTES])
+        for _, root in parser.read_events():
+            return _localname(root) in _ROOT_TAGS
+    return False
 
 
 def _localname(element) -> str:

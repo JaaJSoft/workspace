@@ -98,10 +98,15 @@ def _readable_host(url):
     reads ``%C3%A9.com``, no other client does."""
     try:
         parts = urlsplit(url)
+        host = unquote(parts.hostname or "")
+        if host.isascii():
+            return url
+        user, at, address = parts.netloc.rpartition("@")
+        readable = parts._replace(netloc=user + at + unquote(address)).geturl()
+        # A separator the host encoded would, written out, name another host.
+        return readable if urlsplit(readable).hostname == host.lower() else url
     except ValueError:
         return url
-    host = unquote(parts.netloc)
-    return url if host.isascii() else parts._replace(netloc=host).geturl()
 
 
 def links(tokens):

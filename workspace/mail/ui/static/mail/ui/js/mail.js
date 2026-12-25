@@ -538,8 +538,10 @@ function _parseEmails(str) {
   for (const line of str.split('\n')) {
     let entry = '';
     let quoted = false;
+    let escaped = false;
     for (const char of line) {
-      if (char === '"') quoted = !quoted;
+      if (char === '"' && !escaped) quoted = !quoted;
+      escaped = quoted && char === '\\' && !escaped;
       if (!quoted && (char === ',' || char === ';')) {
         entries.push(entry);
         entry = '';

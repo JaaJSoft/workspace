@@ -51,6 +51,8 @@ test('reads a map link whatever the order and the number of its parameters', () 
   for (const text of [
     'https://www.openstreetmap.org/?mlon=2.29448&mlat=48.85837',
     'https://www.openstreetmap.org/?mlat=48.85837&zoom=16&mlon=2.29448#map=16/1.0/1.0',
+    'https://www.openstreetmap.org/?mlat=+48.85837&mlon=+2.29448#map=16/1.0/1.0',
+    'https://maps.google.com/?q=+48.85837,+2.29448',
     'https://www.openstreetmap.org/#layers=N&map=17/48.85837/2.29448',
     'https://maps.google.com/maps?hl=fr&q=48.85837%2C2.29448',
     'https://maps.google.com/?q=48.85837,+2.29448(Tour Eiffel)',

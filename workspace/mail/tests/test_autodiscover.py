@@ -297,6 +297,10 @@ class ServerSelectionTests(SimpleTestCase):
         )
         self.assertEqual(servers.imap.host, "imap.ok.example")
 
+    def test_a_private_network_may_end_its_names_with_a_digit(self):
+        servers = self._discover(self._imap("imap.site.corp1"), self._smtp())
+        self.assertEqual(servers.imap.host, "imap.site.corp1")
+
 
 class PrivateNetworkGuardTests(SimpleTestCase):
     """The real client and guard, with only DNS and TCP replaced."""

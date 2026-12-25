@@ -36,7 +36,8 @@ function photosLinkPosition(text) {
     [query.get('q') || query.get('query') || query.get('ll') || '', PHOTOS_LINKED_PAIR],
     [link.protocol === 'geo:' ? link.pathname : '', PHOTOS_LINKED_PAIR],
   ]) {
-    const match = value.match(pattern);
+    // The "+" of a positive coordinate reads as a space in a query.
+    const match = value.trim().match(pattern);
     if (match) return match;
   }
   return null;

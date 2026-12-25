@@ -213,6 +213,25 @@ class RegexConditionTests(_BaseConditionTests):
         with self.assertLogs("workspace.mail.services.rules.conditions"):
             self.assertFalse(evaluate_node(node, self.msg))
 
+    def test_a_pattern_the_engine_fails_on_leaves_the_other_conditions_alone(self):
+        # Accepted when it is compiled with the case, a TypeError without; and
+        # one nested deeper than the engine can go.
+        for pattern in (r"(?V1)[a&&[\PL\pL]]", "(" * 500 + "a" + ")" * 500):
+            node = parse_conditions(
+                {
+                    "type": "any",
+                    "conditions": [
+                        {"field": "subject", "op": "matches_regex", "value": pattern},
+                        {"field": "from", "op": "contains", "value": "@"},
+                    ],
+                }
+            )
+            with (
+                self.subTest(pattern=pattern[:20]),
+                self.assertLogs("workspace.mail.services.rules.conditions"),
+            ):
+                self.assertTrue(evaluate_node(node, self.msg))
+
     def test_the_words_of_an_html_only_body_are_read_as_shown(self):
         self.msg.body_text = ""
         self.msg.body_html = "<style>.x{}</style><p>Un caf&eacute; <b>a > b</b></p>"

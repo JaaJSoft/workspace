@@ -1,6 +1,7 @@
 from django.test import TestCase
 
 from workspace.ai.services.feeds import looks_like_feed, parse_feed
+from workspace.common.tests.deadline import deadline
 
 RSS = b"""<?xml version="1.0"?>
 <rss version="2.0"><channel>
@@ -66,6 +67,10 @@ class LooksLikeFeedTests(TestCase):
         document = '<?xml version="1.0" encoding="utf-16"?><rss version="2.0"><channel>'
 
         self.assertTrue(looks_like_feed(document.encode("utf-16")))
+
+    def test_a_text_that_opens_no_element_is_not_read_whole(self):
+        with deadline(2):
+            self.assertFalse(looks_like_feed(b"plain text, " * 2_000_000))
 
     def test_an_undeclared_prefix_does_not_hide_a_feed(self):
         self.assertTrue(looks_like_feed(b"<rdf:RDF><channel><title>x"))

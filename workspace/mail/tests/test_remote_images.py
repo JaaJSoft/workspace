@@ -63,6 +63,15 @@ class HasRemoteImagesTests(SimpleTestCase):
             )
         )
 
+    def test_a_style_that_cannot_be_read_counts(self):
+        # Python converts no number of more than 4,300 digits.
+        width = "1" * 5000
+        self.assertTrue(
+            has_remote_images(
+                f'<p style="width:{width}px;background:url(https://t.example/a)">x</p>'
+            )
+        )
+
     def test_a_string_that_quotes_an_image_does_not(self):
         self.assertFalse(
             has_remote_images("<p style='content: \"url(https://t.example/a)\"'>x</p>")

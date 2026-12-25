@@ -110,7 +110,10 @@ def _matches_pattern(values: list, pattern: str, case_sensitive: bool) -> bool:
             regex.search(pattern, value, flags=flags, timeout=REGEX_TIMEOUT_SECONDS)
             for value in values
         )
-    except regex.error, TimeoutError:
+    except Exception:
+        # Besides a timeout and a pattern it refuses, the engine has bugs of its
+        # own that a pattern can reach (a TypeError, a RecursionError). None of
+        # them may take the rule's other conditions along.
         logger.warning("regex eval failed (timeout or bad pattern)")
         return False
 

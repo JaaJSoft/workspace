@@ -243,6 +243,11 @@ class RenderObjectTests(SimpleTestCase):
         text = render_object(self._series(timezone="", ical_extra=extra))
         self.assertIn("TZID:America/New_York", text)
 
+    def test_a_zone_quoted_in_another_parameter_is_not_one(self):
+        extra = 'X-ORIGINAL;X-NOTE=";TZID=America/New_York;":20261005T090000'
+        text = render_object(self._series(timezone="", ical_extra=extra))
+        self.assertNotIn("BEGIN:VTIMEZONE", text)
+
     def test_all_day_event(self):
         event = self._series(
             all_day=True,

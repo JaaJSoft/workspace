@@ -29,7 +29,7 @@ window.calendarRecurrenceMixin = function calendarRecurrenceMixin() {
         // series has a DATE start, so a date-time UNTIL makes the rule invalid
         // for any client that checks - which CalDAV clients do.
         if (this.form.all_day) {
-          parts.push(`UNTIL=${this.form.recurrence_end.replace(/-/g, '')}`);
+          parts.push(`UNTIL=${this.form.recurrence_end.replaceAll('-', '')}`);
         } else {
           const iso = window.wallClockToIso(this.form.recurrence_end + 'T23:59:59', tz);
           parts.push(`UNTIL=${new Date(iso).toISOString().replace(/[-:]|\.\d{3}/g, '')}`);

@@ -1458,9 +1458,11 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     // A location that is a web address (a video call) opens as a link.
     panelLocationUrl() {
       const value = (this.form.location || '').trim();
-      if (!/^https?:\/\/\S+$/i.test(value)) return null;
+      // The parser would take the rest of the sentence into the address.
+      if (value.includes(' ')) return null;
       try {
-        return new URL(value).href;
+        const url = new URL(value);
+        return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
       } catch (e) {
         return null;
       }

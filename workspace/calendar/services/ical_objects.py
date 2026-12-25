@@ -38,6 +38,7 @@ from workspace.common.logging import scrub
 
 from .declared_zones import read_vcalendar
 from .ics_builder import add_event_times
+from .recurrence_rule import contentline
 from .timezones import event_timezone, normalize_all_day, zone_from_tzid
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,6 @@ _RECURRENCE = frozenset({"RRULE", "RDATE", "EXDATE", "EXRULE"})
 _TOP_LEVEL = frozenset({"VCALENDAR", "VEVENT", "VTODO", "VJOURNAL", "VTIMEZONE"})
 
 _NAME_RE = re.compile(r"[A-Za-z0-9-]+")
-_TZID_RE = re.compile(r';TZID=(?:"([^"]*)"|([^;:]*))', re.IGNORECASE)
 _UNFOLD_RE = re.compile(r"\r?\n[ \t]")
 
 # The width of the title and location columns.
@@ -176,7 +176,8 @@ def _vevent(event, master, tzids, cancelled=()):
     verbatim = _recurrence_lines(event.recurrence_rule) if event is master else []
     verbatim += extra
     for line in verbatim:
-        tzids.update(_tzids(line))
+        if tzid := _tzid(line):
+            tzids.add(tzid)
 
     text = vevent.to_ical().decode()
     end = "END:VEVENT\r\n"
@@ -255,19 +256,12 @@ def _property_name(line):
     return match.group(0).upper() if match else ""
 
 
-def _params(line):
-    """The ``NAME;PARAM=...`` part of a content line, before its value."""
-    in_quotes = False
-    for index, char in enumerate(line):
-        if char == '"':
-            in_quotes = not in_quotes
-        elif char == ":" and not in_quotes:
-            return line[:index]
-    return line
-
-
-def _tzids(line):
-    return {quoted or bare for quoted, bare in _TZID_RE.findall(_params(line))}
+def _tzid(line):
+    """The timezone a content line names, or None."""
+    parsed = contentline(line)
+    tzid = parsed[1].get("TZID") if parsed else None
+    # A list when the parameter holds several values, which no zone's name does.
+    return tzid if isinstance(tzid, str) else None
 
 
 # ── Parsing ───────────────────────────────────────────────────────────

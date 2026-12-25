@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 MAX_CHARS = 200_000
 
 _BLANK_RUN_RE = re.compile(r"\n{3,}")
-_TRAILING_SPACE_RE = re.compile(r"[ \t]+\n")
 
 
 def extract_pdf(data: bytes, *, max_chars: int = MAX_CHARS) -> ExtractedDocument:
@@ -39,5 +38,6 @@ def extract_pdf(data: bytes, *, max_chars: int = MAX_CHARS) -> ExtractedDocument
         # reader may do with it, and Tika reads those; one that comes back
         # with nothing to show is genuinely locked.
         raise ValueError("PDF is password-protected")
-    text = _BLANK_RUN_RE.sub("\n\n", _TRAILING_SPACE_RE.sub("\n", document.text))
-    return dataclasses.replace(document, text=text.strip())
+    lines = "\n".join(line.rstrip(" \t") for line in document.text.split("\n"))
+    text = _BLANK_RUN_RE.sub("\n\n", lines).strip()
+    return dataclasses.replace(document, text=text)

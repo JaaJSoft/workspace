@@ -142,6 +142,25 @@ class ReadForQueryTests(SimpleTestCase):
         self.assertIn("  - Rate limiting", text)
         self.assertIn("  - Webhooks", text)
 
+    def test_the_outline_leaves_the_comments_of_a_code_sample_out(self):
+        self.page = "\n\n".join(
+            [
+                "# Install guide",
+                "```sh\n# fetch the package\npip install widget\n```",
+                "Setting it up\n---",
+                "## See [the reference](https://x.org/ref_(v2)) #",
+                *_filler("Token", 40),
+            ]
+        )
+
+        text, _ = self._read(_answers(_ANSWER))
+
+        outline = text.partition("## Page outline")[2]
+        self.assertIn("- Install guide", outline)
+        self.assertIn("  - Setting it up", outline)
+        self.assertIn("  - See the reference\n", outline)
+        self.assertNotIn("fetch the package", outline)
+
     def test_the_missing_note_is_reported(self):
         text, _ = self._read(
             _answers(_ANSWER, missing="It never says how long a ban lasts.")

@@ -5,9 +5,11 @@ dictates what it draws. It is never inlined into a page, only shown through
 an ``<img>``, where a browser runs no script and loads nothing outside it.
 """
 
-import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from io import BytesIO
+from xml.parsers import expat
+from xml.sax.saxutils import quoteattr
 
 from workspace.common.svg import (
     SVG_MIME_TYPE,
@@ -43,10 +45,7 @@ _PAPER = ";".join(
     )
 )
 
-_FENCE = re.compile(r"^```[\w-]*\s*\n(.*?)\n?```$", re.DOTALL)
-# The start tag of the root, quoted values holding a ">" included.
-_ROOT_TAG = re.compile(r"""<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>""")
-_SIZE_ATTRIBUTE = re.compile(r"""\s(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*')""")
+_FENCE = "```"
 
 
 class DrawingError(ValueError):
@@ -63,50 +62,105 @@ def _number(value):
     return f"{value:.6g}"
 
 
+def _unfenced(source):
+    """*source* out of the markdown code block a model may wrap it in."""
+    text = source.strip()
+    if not text.startswith(_FENCE):
+        return text
+    return text.partition("\n")[2].strip().removesuffix(_FENCE).strip()
+
+
+class _RootFinder(HTMLParser):
+    """Where the first ``<svg>`` start tag is, and how it is written.
+
+    An HTML parser, because an XML one stops at the namespaces a model leaves
+    out. It passes over what only quotes a tag: a comment, the prolog.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.tag = None
+        self.position = None
+
+    def handle_starttag(self, tag, attrs):
+        written = self.get_starttag_text()
+        if self.tag is None and tag == "svg" and written.startswith("<svg"):
+            self.tag, self.position = written, self.getpos()
+
+
 def _root_tag(text):
-    match = _ROOT_TAG.search(text)
-    if match is None:
+    """``(tag, end)``: the start tag of the root and where it stops in *text*."""
+    finder = _RootFinder()
+    finder.feed(text)
+    if finder.tag is None:
         raise DrawingError(
             "There is no <svg> element: pass the whole document, from <svg to </svg>."
         )
-    if match.group().endswith("/>"):
+    if finder.tag.endswith("/>"):
         raise DrawingError("The <svg> element is empty: it draws nothing.")
-    return match
+    line, column = finder.position
+    before = sum(len(each) + 1 for each in text.split("\n")[: line - 1])
+    return finder.tag, before + column + len(finder.tag)
 
 
-def _declare_namespaces(tag, text):
-    """*tag* with the namespaces models leave out and a browser needs: without
-    them an ``<img>`` shows nothing, or the document does not parse."""
-    if not re.search(r"\sxmlns\s*=", tag):
-        tag = f'{tag[:4]} xmlns="{SVG_NAMESPACE}"{tag[4:]}'
-    if "xlink:" in text and not re.search(r"\sxmlns:xlink\s*=", tag):
-        tag = f'{tag[:4]} xmlns:xlink="http://www.w3.org/1999/xlink"{tag[4:]}'
-    return tag
+def _attributes(tag):
+    """The attributes of the start tag *tag*, by the name each is written under."""
+    found = {}
+    parser = expat.ParserCreate()
+    parser.StartElementHandler = lambda _name, attributes: found.update(attributes)
+    try:
+        parser.Parse(f"{tag[:-1]}/>", True)
+    except expat.ExpatError as exc:
+        raise _unreadable(exc, tag, exc.lineno) from None
+    return found
 
 
-def _sized(tag, box):
-    """*tag* declaring the viewBox *box* and a display size in its proportions."""
+def _start_tag(attributes):
+    written = "".join(
+        f" {name}={quoteattr(value)}" for name, value in attributes.items()
+    )
+    return f"<svg{written}>"
+
+
+def _declare_namespaces(attributes, text):
+    """*attributes* with the namespaces models leave out and a browser needs:
+    without them an ``<img>`` shows nothing, or the document does not parse."""
+    declared = {"xmlns": SVG_NAMESPACE}
+    if "xlink:" in text:
+        declared["xmlns:xlink"] = "http://www.w3.org/1999/xlink"
+    return declared | attributes
+
+
+def _sized(attributes, box):
+    """*attributes* declaring the viewBox *box* and a display size in its
+    proportions."""
     width, height = fit_size(box[2], box[3], DISPLAY_SIDE)
-    tag = _SIZE_ATTRIBUTE.sub("", tag)
-    if not re.search(r"\sviewBox\s*=", tag):
-        tag = f'{tag[:-1]} viewBox="{" ".join(_number(v) for v in box)}">'
-    return f'{tag[:-1]} width="{width}" height="{height}">'
+    return {
+        "viewBox": " ".join(_number(value) for value in box),
+        **attributes,
+        "width": str(width),
+        "height": str(height),
+    }
+
+
+def _unreadable(reason, text, line):
+    # A line number means little to a model that wrote the document as one
+    # string: the line itself shows it what to fix.
+    lines = text.splitlines()
+    quoted = ""
+    if line and line <= len(lines):
+        quoted = f" The line is: {lines[line - 1].strip()[:200]}"
+    return DrawingError(
+        f"The SVG cannot be read: {reason}.{quoted} Fix it and send the whole "
+        "document again."
+    )
 
 
 def _parsed(text):
     try:
         return parse_svg(text.encode())
     except SvgError as exc:
-        # A line number means little to a model that wrote the document as one
-        # string: the line itself shows it what to fix.
-        lines = text.splitlines()
-        quoted = ""
-        if exc.line and exc.line <= len(lines):
-            quoted = f" The line is: {lines[exc.line - 1].strip()[:200]}"
-        raise DrawingError(
-            f"The SVG cannot be read: {exc}.{quoted} Fix it and send the whole "
-            "document again."
-        ) from None
+        raise _unreadable(exc, text, exc.line) from None
 
 
 def prepare_drawing(source):
@@ -116,25 +170,22 @@ def prepare_drawing(source):
     an image cannot follow the light or dark theme around it, so it carries
     the paper it is drawn on. Raises :class:`DrawingError`.
     """
-    text = source.strip()
-    fenced = _FENCE.match(text)
-    if fenced:
-        text = fenced.group(1).strip()
+    text = _unfenced(source)
     if len(text) > MAX_SOURCE_CHARS:
         raise DrawingError(
             f"The SVG is {len(text)} characters long, over the {MAX_SOURCE_CHARS} "
             "allowed: draw it with fewer, simpler shapes."
         )
 
-    match = _root_tag(text)
+    tag, end = _root_tag(text)
     # The prolog goes, a DOCTYPE being where entities hide, and so does
     # whatever follows the document.
     close = text.rfind("</svg>")
-    stop = close + len("</svg>") if close > match.end() else len(text)
-    body = text[match.end() : stop]
-    tag = _declare_namespaces(match.group(), text)
+    stop = close + len("</svg>") if close >= end else len(text)
+    body = text[end:stop]
+    attributes = _declare_namespaces(_attributes(tag), text)
 
-    root = _parsed(tag + body)
+    root = _parsed(_start_tag(attributes) + body)
     box = view_box(root)
     if box is None:
         width = plain_length(root.get("width"))
@@ -150,7 +201,7 @@ def prepare_drawing(source):
         f'<rect x="{_number(box[0])}" y="{_number(box[1])}" '
         f'width="{_number(box[2])}" height="{_number(box[3])}" style="{_PAPER}"/>'
     )
-    svg = (_sized(tag, box) + backdrop + body).encode()
+    svg = (_start_tag(_sized(attributes, box)) + backdrop + body).encode()
     try:
         png = rasterize_svg(svg)
     except SvgError as exc:

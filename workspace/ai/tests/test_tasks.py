@@ -29,6 +29,7 @@ from workspace.ai.tests.chat_tasks import queue_chat_task
 from workspace.ai.tool_registry import ToolError, ToolRegistry
 from workspace.ai.tools import EditImageParams, GenerateImageParams
 from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.common.tests.deadline import deadline
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.mail.models import MailAccount, MailFolder, MailLabel, MailMessage
 
@@ -1568,6 +1569,18 @@ class CleanLlmContentTests(TestCase):
         """Timestamps in the middle of a message should NOT be stripped."""
         text = "The meeting is at [2026-04-10 14:00] in room 3."
         self.assertEqual(self.clean(text), text)
+
+    def test_strips_an_image_marker_and_the_blank_line_it_leaves(self):
+        self.assertEqual(self.clean("[image: a cat]\n\nHere."), "Here.")
+        self.assertEqual(self.clean("Here.\n[image: a cat]\nDone."), "Here.\nDone.")
+
+    def test_keeps_a_markdown_image_described_as_an_image(self):
+        text = "![image: a cat](https://a.org/cat.png)"
+        self.assertEqual(self.clean(text), text)
+
+    def test_markers_left_open_are_read_in_one_pass(self):
+        with deadline(5):
+            self.clean("[image:" * 20_000)
 
     def test_empty_string(self):
         self.assertEqual(self.clean(""), "")

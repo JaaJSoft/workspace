@@ -11,7 +11,6 @@ from workspace.ai.services.web import (
     SEARCH_CATEGORIES,
     SEARCH_TIME_RANGES,
     FetchError,
-    _absolutize_links,
     _is_url_safe,
     _site_domain,
     fetch_and_extract,
@@ -271,21 +270,6 @@ def _client_returning(resp):
     return client
 
 
-class AbsolutizeLinksTests(TestCase):
-    def test_relative_link_resolved_against_base(self):
-        md = "see [the files](/owner/repo/pull/2/files) for details"
-        out = _absolutize_links(md, "https://example.com/owner/repo/pull/2")
-        self.assertIn("(https://example.com/owner/repo/pull/2/files)", out)
-
-    def test_absolute_link_untouched(self):
-        md = "[docs](https://other.com/a)"
-        self.assertEqual(_absolutize_links(md, "https://example.com/"), md)
-
-    def test_text_without_links_unchanged(self):
-        md = "no links here (just parentheses)"
-        self.assertEqual(_absolutize_links(md, "https://example.com/"), md)
-
-
 class FetchAndExtractTests(TestCase):
     def test_private_url_raises(self):
         with self.assertRaises(ValueError) as ctx:
@@ -316,16 +300,24 @@ class FetchAndExtractTests(TestCase):
         self.assertTrue(kwargs["include_links"])
         self.assertEqual(kwargs["output_format"], "markdown")
 
-    @patch("workspace.ai.services.web.trafilatura.extract")
     @patch("workspace.ai.services.web.httpx2.Client")
-    def test_relative_links_are_absolutized(self, mock_client_cls, mock_extract):
-        resp = _fake_response(text="<html/>", url="https://example.com/a/b")
+    def test_relative_links_are_absolutized(self, mock_client_cls):
+        page = (
+            "<html><body><article><p>"
+            + "A paragraph long enough for the extraction to keep it. " * 5
+            + 'Read <a href="../c">the next part</a>, or the page of '
+            '<a href="/wiki/Python_(language)">the language</a>.</p>'
+            "<pre><code>array[index](argument)</code></pre>"
+            "</article></body></html>"
+        )
+        resp = _fake_response(text=page, url="https://example.com/a/b")
         mock_client_cls.return_value = _client_returning(resp)
-        mock_extract.return_value = "read [more](../c) now"
 
         text = fetch_and_extract("https://example.com/a/b")
 
-        self.assertIn("(https://example.com/c)", text)
+        self.assertIn("[the next part](https://example.com/c)", text)
+        self.assertIn("https://example.com/wiki/Python_(language)", text)
+        self.assertIn("array[index](argument)", text)
 
     @patch("workspace.ai.services.web.trafilatura.extract")
     @patch("workspace.ai.services.web.httpx2.Client")
@@ -380,24 +372,25 @@ class FetchAndExtractTests(TestCase):
         self.assertLessEqual(len(text), 200)
         self.assertIn("read this URL again with part=2", text)
 
-    @patch("workspace.ai.services.web.trafilatura.extract")
     @patch("workspace.ai.services.web.httpx2.Client")
-    def test_links_resolve_against_the_redirected_url(
-        self, mock_client_cls, mock_extract
-    ):
+    def test_links_resolve_against_the_redirected_url(self, mock_client_cls):
         # httpx exposes the URL the redirects landed on; a link relative to it
         # resolves to a different page than the same link read against the
         # URL originally requested.
-        resp = _fake_response(text="<html/>", url="https://cdn.example.com/docs/page")
+        prose = "A paragraph long enough for the extraction to keep the page. " * 5
+        resp = _fake_response(
+            text=(
+                f"<html><body><article><h1>Guide</h1><p>{prose}</p>"
+                f'<p>{prose} See <a href="other">the next page</a>.</p>'
+                "</article></body></html>"
+            ),
+            url="https://cdn.example.com/docs/page",
+        )
         mock_client_cls.return_value = _client_returning(resp)
-        mock_extract.return_value = "see [next](other)"
 
         text = fetch_and_extract("https://example.com/start")
 
-        self.assertIn("(https://cdn.example.com/docs/other)", text)
-        self.assertEqual(
-            mock_extract.call_args.kwargs["url"], "https://cdn.example.com/docs/page"
-        )
+        self.assertIn("[the next page](https://cdn.example.com/docs/other)", text)
 
     @patch("workspace.ai.services.web.trafilatura.extract")
     @patch("workspace.ai.services.web.httpx2.Client")
@@ -625,7 +618,8 @@ class PageLinkListTests(TestCase):
 
     def test_links_are_grouped_by_destination(self):
         text = self._fetch(
-            "See [the detail page](/detail) and [another source](https://other.org/x)."
+            "See [the detail page](https://example.com/detail) and "
+            "[another source](https://other.org/x)."
         )
 
         links = text.partition("## Links")[2]
@@ -637,24 +631,44 @@ class PageLinkListTests(TestCase):
 
     def test_repeated_link_is_listed_once(self):
         text = self._fetch(
-            "[the detail page](/detail) then [the detail page](/detail) again, "
-            "and [the detail page](/detail#section) once more"
+            "[the detail page](https://example.com/detail) then "
+            "[the detail page](https://example.com/detail) again, and "
+            "[the detail page](https://example.com/detail#section) once more"
         )
 
         self.assertEqual(text.count("- [the detail page]"), 1)
 
     def test_navigation_chrome_is_dropped(self):
         # Extraction keeps pagination arrows; they are not a place to go next.
-        text = self._fetch("[»](/next) [1](/p/1) [a real link](/article)")
+        text = self._fetch(
+            "[»](https://example.com/next) [1](https://example.com/p/1) "
+            "[a real link](https://example.com/article)"
+        )
 
         links = text.partition("## Links")[2]
         self.assertIn("[a real link]", links)
         self.assertNotIn("/next", links)
         self.assertNotIn("/p/1", links)
 
+    def test_an_address_holding_parentheses_is_listed_whole(self):
+        text = self._fetch(
+            "[the language](<https://example.com/wiki/Python_(language)>) and "
+            "[the snake](https://example.com/wiki/Python_(snake))"
+        )
+
+        links = text.partition("## Links")[2]
+        self.assertIn("(https://example.com/wiki/Python_(language))", links)
+        self.assertIn("(https://example.com/wiki/Python_(snake))", links)
+
+    def test_code_is_not_read_for_links(self):
+        text = self._fetch("```\n[a sample](https://example.com/sample)\n```")
+
+        self.assertNotIn("## Links", text)
+
     def test_link_list_is_capped_and_says_what_it_dropped(self):
         markdown = " ".join(
-            f"[internal link {i}](/i/{i}) [external link {i}](https://other.org/{i})"
+            f"[internal link {i}](https://example.com/i/{i}) "
+            f"[external link {i}](https://other.org/{i})"
             for i in range(40)
         )
 
@@ -847,7 +861,8 @@ class QueryScopedFetchTests(TestCase):
 
     def test_scoped_read_still_names_its_source_and_its_links(self):
         markdown = _manual_markdown() + (
-            "\n\n## See also\n\n[the rate limit policy](/policy) and "
+            "\n\n## See also\n\n"
+            "[the rate limit policy](https://example.com/policy) and "
             "[the status page](https://status.example.com/)"
         )
 

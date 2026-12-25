@@ -53,6 +53,23 @@ class LooksLikeFeedTests(TestCase):
     def test_html_is_not_a_feed(self):
         self.assertFalse(looks_like_feed(b"<!doctype html><html><head><title>x"))
 
+    def test_a_page_quoting_a_feed_is_not_one(self):
+        for head in (
+            b"<!-- not an <rss> feed --><html><head><title>x",
+            b"<html><body><pre><rss version='2.0'><channel>",
+            b"Write <rss version='2.0'> at the top",
+        ):
+            with self.subTest(head=head):
+                self.assertFalse(looks_like_feed(head))
+
+    def test_a_feed_is_recognized_in_any_encoding(self):
+        document = '<?xml version="1.0" encoding="utf-16"?><rss version="2.0"><channel>'
+
+        self.assertTrue(looks_like_feed(document.encode("utf-16")))
+
+    def test_an_undeclared_prefix_does_not_hide_a_feed(self):
+        self.assertTrue(looks_like_feed(b"<rdf:RDF><channel><title>x"))
+
 
 class ParseFeedTests(TestCase):
     def test_rss_entries(self):
@@ -83,6 +100,17 @@ class ParseFeedTests(TestCase):
         self.assertEqual(feed.title, "RDF Feed")
         self.assertEqual(entry.url, "https://example.com/r/1")
         self.assertEqual(entry.date, "2024-11-05")
+
+    def test_a_summary_quoting_a_comparison_keeps_its_text(self):
+        feed = parse_feed(
+            b"<rss><channel><title>T</title><item><title>if a &lt; b then c &gt; d"
+            b"</title><description>&lt;p title='1 &gt; 0'&gt;Caf&amp;eacute;&lt;/p&gt;"
+            b"</description></item></channel></rss>",
+            "https://example.com/feed.xml",
+        )
+
+        self.assertEqual(feed.entries[0].title, "if a < b then c > d")
+        self.assertEqual(feed.entries[0].summary, "Café")
 
     def test_unparsable_date_is_kept_as_written(self):
         feed = parse_feed(

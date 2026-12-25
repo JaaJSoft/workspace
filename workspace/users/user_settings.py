@@ -2,7 +2,9 @@
 
 from rest_framework import serializers
 
-from .banner_palettes import BANNER_PALETTES, HEX_COLOUR
+from workspace.common.colors import HEX_COLOR
+
+from .banner_palettes import BANNER_PALETTES
 from .settings_registry import not_a_choice
 
 
@@ -10,7 +12,7 @@ class _CustomPalette(serializers.Serializer):
     def get_fields(self):
         # "from" is a keyword, so the stops cannot be class attributes.
         return {
-            stop: serializers.RegexField(HEX_COLOUR) for stop in ("from", "via", "to")
+            stop: serializers.RegexField(HEX_COLOR) for stop in ("from", "via", "to")
         }
 
 

@@ -24,13 +24,14 @@
      activityTab: '{{ activity_initial_tab|default:"all"|escapejs }}',
      activitySearch: '',
      searchOpen: false,
-     get feedUrl() {
-       let u = '{{ activity_feed_url|escapejs }}';
-       let p = [];
-       if (this.activityTab !== 'all') p.push('source=' + this.activityTab);
-       if (this.activitySearch) p.push('q=' + encodeURIComponent(this.activitySearch));
-       return p.length ? u + '?' + p.join('&') : u;
-     }
+     feedUrlOf(tab) {
+       const params = new URLSearchParams();
+       if (tab !== 'all') params.set('source', tab);
+       if (this.activitySearch) params.set('q', this.activitySearch);
+       const query = params.toString();
+       return '{{ activity_feed_url|escapejs }}' + (query ? '?' + query : '');
+     },
+     get feedUrl() { return this.feedUrlOf(this.activityTab); }
    }"
   data-feed="{{ activity_prefix }}"
   @ajax:before="$el.querySelector('#' + $el.dataset.feed).innerHTML = $refs.feedSkeleton.innerHTML"

@@ -182,6 +182,7 @@ function browser(options = {}) {
         { name: 'None', value: '' },
         { name: 'Red', value: '#ef4444' },
       ],
+      URL,
       open: (url) => { visited.push(url); },
       setInterval: () => 1,
       clearInterval() {},

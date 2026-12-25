@@ -45,9 +45,14 @@ class MessagesUpdatedInPlaceTests(PlaywrightTestCase):
         )
 
     def _open(self):
-        self._cursor = queue_position(self.reader.id)
         self.login_as(self.reader)
-        self.page.goto(f"{self.live_server_url}/chat/{self.conversation.pk}")
+        # Opening the conversation reads it, and the reader is told of their
+        # own read too: delivered with what a test does next, it would draw
+        # the receipts of their messages again.
+        read = f"/api/v1/chat/conversations/{self.conversation.pk}/read"
+        with self.page.expect_response(lambda answer: answer.url.endswith(read)):
+            self.page.goto(f"{self.live_server_url}/chat/{self.conversation.pk}")
+        self._cursor = queue_position(self.reader.id)
         expect(self.page.locator(ITEMS).first).to_be_attached()
         # What a reload would replace: every element of the list is marked,
         # and a redraw is an element without the mark.

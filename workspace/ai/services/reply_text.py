@@ -25,14 +25,20 @@ _TIMESTAMP_PREFIX_RE = re.compile(
     r"|\[?\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\]?)\s*"
 )
 # Image stand-ins injected by conversation_history; the model imitates them.
-# Stripped anywhere (never legitimate output); the leading newline run is put back
-# so a standalone marker leaves no blank line, and the `!` lookbehind spares a
-# markdown image whose alt text starts with "image:".
+# Stripped anywhere (never legitimate output), with the newlines that follow so a
+# standalone marker leaves no blank line. The `!` lookbehind spares a markdown
+# image whose alt text starts with "image:". The closing bracket is optional so
+# that a run of markers left open is read once: each would otherwise be tried
+# again up to the end of the line. _drop_image_marker keeps those.
 _IMAGE_MARKER_RE = re.compile(
-    r"(\n*)(?<!!)\[(?:Images sent by the assistant in the message above"
-    r"|image:[^\n]*?)\][ \t]*\n*",
+    r"(?<!!)\[(?:Images sent by the assistant in the message above"
+    r"|image:[^\]\n]*)(?P<closing>\][ \t]*\n*)?",
     re.IGNORECASE,
 )
+
+
+def _drop_image_marker(match: re.Match) -> str:
+    return "" if match["closing"] else match[0]
 
 
 def clean_llm_content(content: str) -> str:
@@ -40,7 +46,7 @@ def clean_llm_content(content: str) -> str:
     content = _RAW_TOOL_CALL_RE.sub("", content)
     # Markers first: _TIMESTAMP_PREFIX_RE is anchored, so a timestamp sitting
     # behind one is only reachable once the marker is gone.
-    content = _IMAGE_MARKER_RE.sub(r"\1", content)
+    content = _IMAGE_MARKER_RE.sub(_drop_image_marker, content)
     content = _TIMESTAMP_PREFIX_RE.sub("", content)
     return content.strip()
 

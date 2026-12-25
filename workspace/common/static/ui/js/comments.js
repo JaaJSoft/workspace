@@ -158,16 +158,14 @@ window.commentsComponent = function commentsComponent(urls, currentUserId, canCo
     handleMentionInput(el, field) {
       const pos = el.selectionStart;
       const text = el.value.substring(0, pos);
-      // A mention starts at the beginning of the text or after whitespace, and
-      // spans Django's username charset so typing a dotted name keeps filtering.
-      const match = text.match(/(?:^|\s)@([\w.@+-]*)$/);
-      if (match) {
+      const typed = mentionBeingTyped(text);
+      if (typed !== null) {
         this.loadMentionUsers();
         this.mentionActive = true;
         this.mentionField = field;
         this.mentionEl = el;
-        this.mentionQuery = match[1].toLowerCase();
-        this.mentionStartPos = pos - match[1].length - 1;
+        this.mentionQuery = typed.toLowerCase();
+        this.mentionStartPos = pos - typed.length - 1;
         this.filterMentionResults();
       } else {
         this.closeMentionDropdown();

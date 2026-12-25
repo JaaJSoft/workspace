@@ -36,6 +36,7 @@ from .services.rules.schema import (
     SchemaError,
     parse_actions,
     parse_conditions,
+    unreadable_pattern,
     validate_tree_limits,
 )
 
@@ -878,6 +879,12 @@ def _validate_conditions(value):
                 "the tree depth and total leaf count are within limits."
             )
         ) from None
+    pattern = unreadable_pattern(node)
+    if pattern is not None:
+        raise serializers.ValidationError(
+            _("This is not a valid regular expression: %(pattern)s")
+            % {"pattern": pattern}
+        )
     return value
 
 

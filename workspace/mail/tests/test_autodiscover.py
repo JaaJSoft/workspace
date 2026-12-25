@@ -185,6 +185,14 @@ class DiscoverTests(SimpleTestCase):
         with FakeWeb({AUTOCONFIG_URL: xxe}):
             self.assertIsNone(discover("example.com"))
 
+    def test_a_file_quoting_a_dtd_is_read(self):
+        quoting = PROVIDER_FILE.replace(
+            b"</emailProvider>",
+            b"<displayName><![CDATA[<!DOCTYPE>]]></displayName></emailProvider>",
+        )
+        with FakeWeb({AUTOCONFIG_URL: quoting}):
+            self.assertEqual(discover("example.com"), EXAMPLE_SERVERS)
+
     def test_other_documents_are_not_configs(self):
         for body in (b"", b"not xml", b"<feed><emailProvider/></feed>"):
             with self.subTest(body=body), FakeWeb({AUTOCONFIG_URL: body}):
@@ -288,6 +296,10 @@ class ServerSelectionTests(SimpleTestCase):
             self._smtp(),
         )
         self.assertEqual(servers.imap.host, "imap.ok.example")
+
+    def test_a_private_network_may_end_its_names_with_a_digit(self):
+        servers = self._discover(self._imap("imap.site.corp1"), self._smtp())
+        self.assertEqual(servers.imap.host, "imap.site.corp1")
 
 
 class PrivateNetworkGuardTests(SimpleTestCase):

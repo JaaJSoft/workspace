@@ -5,7 +5,7 @@ const { loadScript } = require('../../../common/tests/js/loader');
 const SCRIPT = 'workspace/photos/ui/static/photos/ui/js/capture_details.js';
 
 function load(extra = {}) {
-  return loadScript(SCRIPT, extra);
+  return loadScript(SCRIPT, { URL, URLSearchParams, ...extra });
 }
 
 const position = (ctx, text) => {
@@ -45,9 +45,28 @@ test('reads the position out of a map link', () => {
   );
 });
 
+test('reads a map link whatever the order and the number of its parameters', () => {
+  const ctx = load();
+  const eiffel = { latitude: 48.85837, longitude: 2.29448 };
+  for (const text of [
+    'https://www.openstreetmap.org/?mlon=2.29448&mlat=48.85837',
+    'https://www.openstreetmap.org/?mlat=48.85837&zoom=16&mlon=2.29448#map=16/1.0/1.0',
+    'https://www.openstreetmap.org/?mlat=+48.85837&mlon=+2.29448#map=16/1.0/1.0',
+    'https://maps.google.com/?q=+48.85837,+2.29448',
+    'https://www.openstreetmap.org/#layers=N&map=17/48.85837/2.29448',
+    'https://maps.google.com/maps?hl=fr&q=48.85837%2C2.29448',
+    'https://maps.google.com/?q=48.85837,+2.29448(Tour Eiffel)',
+    'www.openstreetmap.org/?mlat=48.85837&mlon=2.29448',
+    'Tour Eiffel https://www.google.com/maps/@48.85837,2.29448,17z',
+    'geo:48.85837,2.29448;u=35',
+  ]) {
+    assert.deepEqual(position(ctx, text), eiffel, text);
+  }
+});
+
 test('refuses what is not a position on Earth', () => {
   const ctx = load();
-  for (const text of ['', 'Paris', '91, 0', '0, 181', '48.8', 'https://example.com/']) {
+  for (const text of ['', 'Paris', '91, 0', '0, 181', '48.8', 'https://example.com/', 'https://www.openstreetmap.org/?mlat=48.8']) {
     assert.equal(ctx.photosParseCoordinates(text), null, text);
   }
 });

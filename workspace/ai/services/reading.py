@@ -30,6 +30,7 @@ from pydantic_ai import NativeOutput
 
 from workspace.ai.prompts.base import prompt
 from workspace.common.logging import scrub
+from workspace.common.markdown import headings, inline_text, syntax_tree
 
 from .llm import run_prompt
 from .paging import check_part, part_count
@@ -50,10 +51,7 @@ OUTLINE_BUDGET_RATIO = 0.25
 QUERY_ECHO_MAX_CHARS = 120
 MISSING_MAX_CHARS = 300
 
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(\S.*?)\s*#*$")
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n+")
-_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
-_WHITESPACE_RE = re.compile(r"\s+")
 
 _SYSTEM = (
     "You are given part of a document and what a reader is looking for in it. "
@@ -99,23 +97,13 @@ class Extraction(BaseModel):
     missing: str = ""
 
 
-def _plain(text: str) -> str:
-    """Flatten markdown links to their anchor so headings read as prose."""
-    return _WHITESPACE_RE.sub(" ", _MD_LINK_RE.sub(lambda m: m[1], text)).strip()
-
-
 def _outline(markdown: str) -> list[tuple[int, str]]:
-    """Collect the document's ``#`` headings, in order, with their depth.
+    """Collect the document's headings, in order, with their depth.
 
     Heading syntax is markdown, not a language: it is read in code so the
     outline is the document's own, exact and free.
     """
-    found = []
-    for line in markdown.splitlines():
-        heading = _HEADING_RE.match(line.strip())
-        if heading:
-            found.append((len(heading[1]), _plain(heading[2])))
-    return found
+    return [(level, title) for level, title in headings(syntax_tree(markdown)) if title]
 
 
 def _render_outline(outline: list[tuple[int, str]], max_chars: int) -> str:
@@ -202,7 +190,7 @@ def _render(
     unread: str = "",
 ) -> str:
     """Lay out the extract — lead, outline, findings, gap note — within budget."""
-    asked = _fit(_WHITESPACE_RE.sub(" ", query).strip(), QUERY_ECHO_MAX_CHARS)
+    asked = _fit(" ".join(query.split()), QUERY_ECHO_MAX_CHARS)
     lead = (
         f'Read for "{asked}". Below is what the page says on that, condensed '
         "from it and grouped by the section it comes from — not the page "
@@ -217,7 +205,7 @@ def _render(
     spent = 0
     for finding in findings:
         text = finding.text.strip()
-        label = _plain(finding.section).lstrip("#").strip()
+        label = inline_text(finding.section.strip().lstrip("#"))
         heading = f"### {label}" if label and label != section else ""
         cost = len(text) + len(heading) + 4
         if spent + cost > budget:

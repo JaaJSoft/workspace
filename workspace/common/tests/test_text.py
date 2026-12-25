@@ -4,7 +4,7 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-from workspace.common.text import caseless, fold_text
+from workspace.common.text import caseless, fold_text, words
 
 # Shared with tests/js/text.test.js: foldText on the page folds them alike.
 EXAMPLES = json.loads(
@@ -71,3 +71,14 @@ class CaselessTests(SimpleTestCase):
 
     def test_folds_beyond_ascii(self):
         self.assertEqual(caseless("ΣΟΦΙΑ Straße"), caseless("σοφια strasse"))
+
+
+class WordsTests(SimpleTestCase):
+    def test_words_come_in_order_without_what_separates_them(self):
+        self.assertEqual(
+            words("l'été, foo_bar-12 (x)"), ["l", "été", "foo_bar", "12", "x"]
+        )
+
+    def test_nothing_gives_nothing(self):
+        self.assertEqual(words(None), [])
+        self.assertEqual(words(" - "), [])

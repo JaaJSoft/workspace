@@ -8,33 +8,55 @@ const PHOTOS_MEDIA_BATCH_API = '/api/v1/photos/media/batch';
 // What a field of the dialog starts from: nothing changes until asked.
 const PHOTOS_CAPTURE_KEEP = 'keep';
 
+// Neither map documents a parser for its links, and a coordinate pair is a
+// format of nobody's: these read the few places a position is written in.
+const PHOTOS_DEGREES = '([-+]?\\d{1,3}(?:\\.\\d+)?)';
+const PHOTOS_TYPED_PAIR = new RegExp(`^${PHOTOS_DEGREES}\\s*[,; ]\\s*${PHOTOS_DEGREES}$`);
+// What follows is a label or an accuracy: "40.68,-74.04(Liberty)", "43.3,5.4;u=35".
+const PHOTOS_LINKED_PAIR = new RegExp(`^${PHOTOS_DEGREES},\\s*${PHOTOS_DEGREES}`);
+const PHOTOS_GOOGLE_PIN = new RegExp(`!3d${PHOTOS_DEGREES}!4d${PHOTOS_DEGREES}`);
+const PHOTOS_GOOGLE_VIEW = new RegExp(`@${PHOTOS_DEGREES},${PHOTOS_DEGREES}`);
+
+function photosLinkPosition(text) {
+  let link;
+  try {
+    link = new URL(text.includes(':') ? text : `https://${text}`);
+  } catch (e) {
+    return null;
+  }
+  const query = link.searchParams;
+  // OpenStreetMap: a marker (?mlat=..&mlon=..) wins over the view (#map=z/lat/lon).
+  const view = (new URLSearchParams(link.hash.slice(1)).get('map') || '').split('/').slice(1);
+  // Google Maps: the dropped pin (!3d..!4d..), then the view (@lat,lon), then ?q=lat,lon.
+  for (const [value, pattern] of [
+    [`${query.get('mlat')},${query.get('mlon')}`, PHOTOS_LINKED_PAIR],
+    [view.join(','), PHOTOS_LINKED_PAIR],
+    [link.pathname, PHOTOS_GOOGLE_PIN],
+    [link.pathname, PHOTOS_GOOGLE_VIEW],
+    [query.get('q') || query.get('query') || query.get('ll') || '', PHOTOS_LINKED_PAIR],
+    [link.protocol === 'geo:' ? link.pathname : '', PHOTOS_LINKED_PAIR],
+  ]) {
+    // The "+" of a positive coordinate reads as a space in a query.
+    const match = value.trim().match(pattern);
+    if (match) return match;
+  }
+  return null;
+}
+
 // "lat, lon" as typed or copied (the properties panel's own format), a
 // geo: URI, or a link to OpenStreetMap or Google Maps. Returns
 // { latitude, longitude }, or null when the text holds no valid position.
 function photosParseCoordinates(text) {
   const value = String(text || '').trim();
   if (!value) return null;
-  const number = '([-+]?\\d{1,3}(?:\\.\\d+)?)';
-  const patterns = [
-    // OpenStreetMap: ?mlat=..&mlon=.. (a marker) wins over #map=z/lat/lon (the view).
-    new RegExp(`[?&]mlat=${number}&mlon=${number}`),
-    new RegExp(`#map=\\d+(?:\\.\\d+)?/${number}/${number}`),
-    // Google Maps: the dropped pin (!3d..!4d..), then the view (@lat,lon), then ?q=lat,lon.
-    new RegExp(`!3d${number}!4d${number}`),
-    new RegExp(`@${number},${number}`),
-    new RegExp(`[?&](?:q|query|ll)=${number}(?:,|%2C)\\s*${number}`, 'i'),
-    new RegExp(`^geo:${number},${number}`, 'i'),
-    new RegExp(`^${number}\\s*[,; ]\\s*${number}$`),
-  ];
-  for (const pattern of patterns) {
-    const match = value.match(pattern);
-    if (!match) continue;
-    const latitude = Number(match[1]);
-    const longitude = Number(match[2]);
-    if (Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) return { latitude, longitude };
-    return null;
-  }
-  return null;
+  // A map's share button copies the name of the place in front of its link.
+  const match = value.match(PHOTOS_TYPED_PAIR)
+    || [value, ...value.split(' ')].map(photosLinkPosition).find(Boolean);
+  if (!match) return null;
+  const latitude = Number(match[1]);
+  const longitude = Number(match[2]);
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  return { latitude, longitude };
 }
 
 // The signed number of minutes a shift of `days`, `hours`, `minutes`

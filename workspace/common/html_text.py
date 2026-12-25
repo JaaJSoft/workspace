@@ -1,8 +1,4 @@
-"""Plain text of an HTML body, for a message that carries no text part.
-
-The list preview, full-text search, the reply quote and the assistant all read
-``body_text``. A message sent as HTML only would leave every one of them empty.
-"""
+"""The plain text of a piece of HTML, laid out as its blocks were."""
 
 import re
 
@@ -28,6 +24,8 @@ _LINE_TAGS = {
 }
 _PARAGRAPH_TAGS = {"p", "blockquote", "pre", "h1", "h2", "h3", "h4", "h5", "h6"}
 _CELL_TAGS = {"td", "th"}
+# Elements whose text is for the browser.
+_UNSHOWN_TAGS = {"script", "style"}
 
 _SPACES = re.compile(r"\s+")
 _BLANK_LINES = re.compile(r"\n{3,}")
@@ -112,7 +110,7 @@ def html_to_text(html):
                 builder.text("- ", preformatted=True)
             if tag == "pre":
                 preformatted += 1
-            if tag:
+            if tag and tag not in _UNSHOWN_TAGS:
                 builder.text(element.text, preformatted)
             continue
         if tag == "pre":

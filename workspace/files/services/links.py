@@ -23,6 +23,12 @@ from ..models import File, FileLink, FileLinkState
 from .content_reading import read_text_content
 from .scanning.policy import exclude_blocked
 
+# Read with patterns rather than with mistune for the time it takes: 12 ms
+# against 895 for a note of 1 MB, the most that is read, and 0.12 against 8.2
+# for one of 8 KB. What the syntax tree would know and they do not: a link
+# written in a code block counts, and a reference link ([text][1], its address
+# further down) is missed. The editor writes neither.
+
 # Matches the ``?file=<uuid>`` / ``&file=<uuid>`` token the autocomplete emits.
 _LINK_RE = re.compile(rf"[?&]file=({UUID_PATTERN})")
 

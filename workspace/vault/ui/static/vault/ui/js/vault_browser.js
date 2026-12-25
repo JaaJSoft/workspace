@@ -1366,11 +1366,15 @@ window.vaultBrowser = (function () {
         // A stored value decides the destination, so the scheme is checked
         // here: javascript: and data: are the two that turn a saved address
         // into code running on this page.
-        if (!/^https?:\/\//i.test(uri || '')) {
+        let address = null;
+        try {
+          address = new URL(uri);
+        } catch (err) { /* no address: refused below */ }
+        if (!address || !['http:', 'https:'].includes(address.protocol)) {
           this.error = gettext('That entry does not hold a web address.');
           return;
         }
-        window.open(uri, '_blank', 'noopener,noreferrer');
+        window.open(address.href, '_blank', 'noopener,noreferrer');
       },
 
       cancelCopy: function () {

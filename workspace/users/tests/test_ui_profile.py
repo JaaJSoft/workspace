@@ -44,7 +44,7 @@ class ProfileAsyncFeedTests(TestCase):
         reload_url = reverse(
             "users_ui:profile_by_username", kwargs={"username": "profuser"}
         )
-        self.assertContains(resp, f"let u = '{feed_url}';")
+        self.assertContains(resp, f"return '{feed_url}' + ")
         self.assertContains(resp, "activityTab: 'all'")
         self.assertRegex(
             resp.content.decode(), rf'(?s)x-ref="feedFailed".*?href="{reload_url}"'

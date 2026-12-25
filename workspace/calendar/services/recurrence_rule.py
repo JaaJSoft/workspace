@@ -127,7 +127,7 @@ def _rule_lines(rule_text):
     return [line.strip() for line in rule_text.splitlines() if line.strip()]
 
 
-def _contentline(line):
+def contentline(line):
     """Split one content line into ``(NAME, parameters, value)``.
 
     ``RDATE;TZID=America/New_York:20260501T090000`` ->
@@ -163,7 +163,7 @@ def _rrule_parts(line):
     an unreadable line, a body icalendar refuses - which is the answer the
     strict readers want for all four.
     """
-    parsed = _contentline(line)
+    parsed = contentline(line)
     if parsed is None:
         return None
     name, params, value = parsed
@@ -176,7 +176,7 @@ def _rrule_bodies(rule_text):
     """The value of every RRULE line in *rule_text*, in order."""
     bodies = []
     for line in _rule_lines(rule_text):
-        parsed = _contentline(line)
+        parsed = contentline(line)
         if parsed is not None and parsed[0] == "RRULE":
             bodies.append(parsed[2])
     return bodies
@@ -300,7 +300,7 @@ def _normalize_for_parse(rule_text, zone):
     """
     out, excluded = [], set()
     for line in _rule_lines(rule_text):
-        parsed = _contentline(line)
+        parsed = contentline(line)
         if parsed is None:
             raise ValueError("a line is not a property")
         prop, params, value = parsed
@@ -478,7 +478,7 @@ def _rdate_instants(rule_text, zone):
     """
     instants = []
     for line in _rule_lines(rule_text):
-        parsed = _contentline(line)
+        parsed = contentline(line)
         if parsed is None or parsed[0] != "RDATE":
             continue
         try:
@@ -819,7 +819,7 @@ def continue_after(rule_text, dtstart, instant, tz=None):
     out = []
     for line in _rule_lines(rule_text):
         name = line.partition(":")[0]
-        parsed = _contentline(line)
+        parsed = contentline(line)
         parts = _recur_parts(parsed[2]) if parsed and parsed[0] == "RRULE" else None
         if parts is None or "COUNT" not in parts:
             out.append(line)
@@ -845,7 +845,7 @@ def truncate_before(rule_text, instant):
     out = []
     for line in _rule_lines(rule_text):
         name, _sep, body = line.partition(":")
-        parsed = _contentline(line)
+        parsed = contentline(line)
         prop, params = (parsed[0], parsed[1]) if parsed else ("", {})
         parts = _recur_parts(parsed[2]) if prop == "RRULE" else None
         if parts is not None:

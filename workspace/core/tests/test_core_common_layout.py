@@ -67,7 +67,7 @@ def _text_offences(path):
     for match in re.finditer(r"\{%\s*(?:include|extends)\s+['\"]([a-z_]+)/", text):
         if match.group(1) in _other_apps():
             offences.append(f"template path {match.group(1)}/")
-    if re.search(r"/api/v1/", text):
+    if "/api/v1/" in text:
         offences.append("hard-coded /api/v1/ endpoint")
     for match in re.finditer(rf"[\"'`]/({apps_alt})(?:/|[\"'`?#])", text):
         offences.append(f"hard-coded /{match.group(1)}/ path")

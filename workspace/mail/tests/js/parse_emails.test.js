@@ -35,6 +35,30 @@ test('returns a single entry when there is no separator', () => {
   assert.deepEqual(parseEmails('a@b.com'), ['a@b.com']);
 });
 
+test('splits on lines', () => {
+  assert.deepEqual(parseEmails('a@b.com\r\nc@d.com\n\ne@f.com\n'), ['a@b.com', 'c@d.com', 'e@f.com']);
+  assert.deepEqual(parseEmails('a@b.com,\r\n c@d.com'), ['a@b.com', 'c@d.com']);
+});
+
+test('keeps the address of a named recipient, whatever its name holds', () => {
+  assert.deepEqual(parseEmails('"Doe, John" <john@x.com>, jane@x.com'), ['john@x.com', 'jane@x.com']);
+  assert.deepEqual(
+    parseEmails('John Doe <john@x.com>; "A; B <c>" <ab@x.com>; <c@x.com>'),
+    ['john@x.com', 'ab@x.com', 'c@x.com']
+  );
+});
+
+test('an escaped quote does not end the quoted name', () => {
+  assert.deepEqual(parseEmails('"A \\" B" <a@x.com>, <b@x.com>'), ['a@x.com', 'b@x.com']);
+  assert.deepEqual(parseEmails('"A \\", B" <a@x.com>, <b@x.com>'), ['a@x.com', 'b@x.com']);
+  // The backslash is the one escaped here, and the quote closes the name.
+  assert.deepEqual(parseEmails('"A \\\\" <a@x.com>, <b@x.com>'), ['a@x.com', 'b@x.com']);
+});
+
+test('a quote left open does not swallow the lines after it', () => {
+  assert.deepEqual(parseEmails('"John <john@x.com>\njane@x.com, bob@x.com'), ['john@x.com', 'jane@x.com', 'bob@x.com']);
+});
+
 test('passes arrays through, dropping falsy entries', () => {
   assert.deepEqual(parseEmails(['a@b.com', '', null, undefined, 'c@d.com']), ['a@b.com', 'c@d.com']);
 });

@@ -10,6 +10,10 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
+import regex
+
+from workspace.common.html_text import html_to_text
+
 from .schema import (
     BOOL_FIELDS,
     DATE_FIELDS,
@@ -71,11 +75,8 @@ def _text_field_values(message, field: str) -> list:
     if field == "body":
         text = message.body_text or ""
         if not text and message.body_html:
-            # Best-effort plain extraction so users can match on body even
-            # when the message only has an HTML part.
-            import re
-
-            text = re.sub(r"<[^>]+>", " ", message.body_html)
+            # A message synced before its HTML part was read for a text body.
+            text = html_to_text(message.body_html)
         return [text]
     if field == "folder":
         return [message.folder.name if message.folder_id else ""]
@@ -100,7 +101,26 @@ def _normalize(s: str, case_sensitive: bool) -> str:
     return s if case_sensitive else (s or "").lower()
 
 
+def _matches_pattern(values: list, pattern: str, case_sensitive: bool) -> bool:
+    # The case is the engine's to ignore: a pattern put in lower case says
+    # something else, \S becoming \s.
+    flags = 0 if case_sensitive else regex.IGNORECASE
+    try:
+        return any(
+            regex.search(pattern, value, flags=flags, timeout=REGEX_TIMEOUT_SECONDS)
+            for value in values
+        )
+    except Exception:
+        # Besides a timeout and a pattern it refuses, the engine has bugs of its
+        # own that a pattern can reach (a TypeError, a RecursionError). None of
+        # them may take the rule's other conditions along.
+        logger.warning("regex eval failed (timeout or bad pattern)")
+        return False
+
+
 def _eval_text(values: list, op: str, value: Any, case_sensitive: bool) -> bool:
+    if op == "matches_regex":
+        return _matches_pattern(values, value, case_sensitive)
     if op == "in_list":
         needles = [_normalize(v, case_sensitive) for v in value]
         haystacks = [_normalize(v, case_sensitive) for v in values]
@@ -117,15 +137,6 @@ def _eval_text(values: list, op: str, value: Any, case_sensitive: bool) -> bool:
             return True
         if op == "ends_with" and hay.endswith(needle):
             return True
-        if op == "matches_regex":
-            try:
-                import regex
-
-                if regex.search(needle, hay, timeout=REGEX_TIMEOUT_SECONDS):
-                    return True
-            except Exception:
-                logger.warning("regex eval failed (timeout or bad pattern)")
-                return False
     return False
 
 

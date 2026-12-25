@@ -182,6 +182,7 @@ function browser(options = {}) {
         { name: 'None', value: '' },
         { name: 'Red', value: '#ef4444' },
       ],
+      URL,
       open: (url) => { visited.push(url); },
       setInterval: () => 1,
       clearInterval() {},
@@ -2062,6 +2063,27 @@ test('a stored address that is not a web address is never opened', async () => {
   await component.runAction({ id: 'open_uri' }, component.entries[0]);
   assert.deepStrictEqual(Array.from(visited), []);
   assert.match(component.error, /web address/i);
+});
+
+test('the address opened is the one that was checked', async () => {
+  // Handed over as written, `https:example.org` would resolve against this page.
+  for (const [stored, opened] of [
+    ['https://example.org/a?b=1', 'https://example.org/a?b=1'],
+    ['HTTP://example.org', 'http://example.org/'],
+    ['https:example.org', 'https://example.org/'],
+  ]) {
+    const { component, visited } = browser({
+      api: {
+        listEntries: async () => [Object.assign(entryWith('e-1'), { fields: { uri: 'ct' } })],
+        fetchEntryActions: async () => ({ 'e-1': [{ id: 'open_uri', bulk: false }] }),
+      },
+      crypto: { open: async () => new TextEncoder().encode(stored) },
+    });
+    component.init();
+    await component.load();
+    await component.runAction({ id: 'open_uri' }, component.entries[0]);
+    assert.deepStrictEqual(Array.from(visited), [opened]);
+  }
 });
 
 test('a lock takes the secret back off the clipboard', async () => {

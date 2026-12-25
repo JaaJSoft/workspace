@@ -699,3 +699,65 @@ class MailRuleCreateRaceTests(TransactionTestCase):
             dict(MailRule.objects.values_list("name", "position")),
             {"first": 0, "other": 1, "mine": 2},
         )
+
+
+class MailRulePatternTests(_Base):
+    """A pattern is checked when the rule is written, not when it runs."""
+
+    def _conditions(self, pattern):
+        return {
+            "type": "all",
+            "conditions": [
+                {**FROM_NEWS, "case_sensitive": False},
+                {
+                    "field": "subject",
+                    "op": "matches_regex",
+                    "value": pattern,
+                    "case_sensitive": False,
+                },
+            ],
+        }
+
+    def _create(self, pattern):
+        return self.client.post(
+            "/api/v1/mail/rules",
+            {
+                "account": str(self.account.uuid),
+                "name": "r",
+                "conditions": self._conditions(pattern),
+                "actions": [{"type": "add_label", "label_id": str(self.label.uuid)}],
+            },
+            format="json",
+        )
+
+    def test_a_pattern_that_cannot_be_read_is_refused_and_named(self):
+        resp = self._create("(urgent")
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("(urgent", str(resp.data["conditions"]))
+        self.assertFalse(MailRule.objects.exists())
+
+    def test_a_pattern_the_engine_fails_on_is_refused_too(self):
+        for pattern in ("(" * 500, r"(?V1)[a&&[\PL\pL]]"):
+            with self.subTest(pattern=pattern[:20]):
+                resp = self._create(pattern)
+
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn(pattern, str(resp.data["conditions"][0]))
+
+    def test_a_valid_pattern_is_stored_as_written(self):
+        resp = self._create(r"^\S+ Urgent")
+
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["conditions"], self._conditions(r"^\S+ Urgent"))
+
+    def test_an_update_is_checked_too(self):
+        uuid = self._create("urgent").data["uuid"]
+
+        resp = self.client.patch(
+            f"/api/v1/mail/rules/{uuid}",
+            {"conditions": self._conditions("[a-")},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, 400)

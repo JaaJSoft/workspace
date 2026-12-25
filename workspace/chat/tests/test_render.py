@@ -17,6 +17,10 @@ class RenderMessageBodyTest(TestCase):
         self.assertIn("<strong>bold</strong>", html)
         self.assertIn("<em>italic</em>", html)
 
+    def test_a_bare_url_keeps_the_parenthesis_it_opened(self):
+        url = "https://en.wikipedia.org/wiki/Python_(programming_language)"
+        self.assertIn(f'href="{url}"', render_message_body(f"see {url}"))
+
     def test_strikethrough(self):
         html = render_message_body("~~deleted~~")
         self.assertIn("<del>deleted</del>", html)

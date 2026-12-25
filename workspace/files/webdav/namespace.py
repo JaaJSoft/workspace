@@ -15,7 +15,6 @@ bookmark. They are not translated, and renaming one breaks those.
 """
 
 import posixpath
-import re
 import unicodedata
 from collections import Counter
 
@@ -137,8 +136,7 @@ def _shared(user):
 
 # How much of a file's id tells it apart: its end, which is the random part.
 _ID_LENGTH = 8
-# What every address made by ``_told_apart`` reads like, once folded.
-_TOLD_APART = re.compile(r" \(.+ [0-9a-f]{8,}\)(\.[^.]*)?$")
+_HEX_DIGITS = frozenset("0123456789abcdef")
 
 
 def _told_apart(file_obj, length):
@@ -147,6 +145,21 @@ def _told_apart(file_obj, length):
     stem, extension = posixpath.splitext(file_obj.name)
     tail = file_obj.uuid.hex[-length:] if length else file_obj.uuid.hex
     return f"{stem} ({file_obj.owner.username} {tail}){extension}"
+
+
+def _reads_told_apart(name):
+    """Whether *name* reads like an address ``_told_apart`` makes."""
+    name = caseless(name)
+    for stem in (name, name.rpartition(".")[0]):
+        owner, _, tail = stem.removesuffix(")").rpartition(" ")
+        if (
+            stem.endswith(")")
+            and len(tail) >= _ID_LENGTH
+            and _HEX_DIGITS.issuperset(tail)
+            and owner.partition(" (")[2]
+        ):
+            return True
+    return False
 
 
 def _addresses(file_obj):
@@ -158,7 +171,7 @@ def _addresses(file_obj):
     over the day that one is told apart.
     """
     told_apart = (_told_apart(file_obj, _ID_LENGTH), _told_apart(file_obj, None))
-    if _TOLD_APART.search(caseless(file_obj.name)):
+    if _reads_told_apart(file_obj.name):
         return told_apart
     return (file_obj.name, *told_apart)
 
@@ -193,7 +206,7 @@ def shared_listing(user):
 
 def shared_file(user, name):
     """The file ``/Shared`` lists as *name* for *user*, or None."""
-    if _TOLD_APART.search(caseless(name)):
+    if _reads_told_apart(name):
         listing = shared_listing(user)
         return next(
             (

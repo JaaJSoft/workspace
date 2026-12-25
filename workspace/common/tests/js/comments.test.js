@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadScript } = require('./loader');
+const { loadScripts } = require('./loader');
 
 const LIST_URL = '/api/v1/things/t-uuid/comments';
 const ITEM_URL = '/api/v1/things/comments';
@@ -30,7 +30,7 @@ function make({ canComment = true, fetchImpl, mentions = MENTIONS_URL } = {}) {
     calls.push({ url, method: opts.method || 'GET' });
     return page([]);
   };
-  const ctx = loadScript('workspace/common/static/ui/js/comments.js', {
+  const ctx = loadScripts(['workspace/common/static/ui/js/text.js', 'workspace/common/static/ui/js/comments.js'], {
     fetch: fetchImpl || defaultFetch,
     getCSRFToken: () => 'tok',
   });

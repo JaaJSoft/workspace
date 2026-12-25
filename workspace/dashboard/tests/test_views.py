@@ -867,7 +867,7 @@ class IndexViewTests(TestCase):
         self.client.login(username="viewuser", password="pass123")
         resp = self.client.get("/")
         self.assertContains(resp, "Recent Activity")
-        self.assertContains(resp, "let u = '/dashboard/activity';")
+        self.assertContains(resp, "return '/dashboard/activity' + ")
         self.assertContains(resp, "activityTab: 'all'")
         self.assertRegex(resp.content.decode(), r'(?s)x-ref="feedFailed".*?href="/"')
 

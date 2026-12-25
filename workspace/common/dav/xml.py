@@ -5,12 +5,13 @@ Parses request bodies and builds ``multistatus`` answers. Protocol extensions
 prefix with ``register_prefix`` so responses stay readable.
 """
 
-import re
 from http import HTTPStatus
 from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
 from django.http import HttpResponse
+
+from ..safe_xml import DtdRefused, XmlRefused, parse_xml
 
 DAV = "DAV:"
 
@@ -61,31 +62,15 @@ class DavError(Exception):
         return xml_response(root, status=self.status)
 
 
-_DTD = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
-
-
-def declares_dtd(body):
-    """Whether the XML *body* carries a DTD.
-
-    No DAV message needs one, in either direction, and it is the door to
-    entity-expansion attacks: a parser is never handed one.
-    """
-    return _DTD.search(body) is not None
-
-
 def parse_body(body):
-    """Parse a request body into its root element; None when the body is empty.
-
-    A DTD is refused outright: no DAV request needs one, and it is the door to
-    entity-expansion attacks.
-    """
+    """Parse a request body into its root element; None when the body is empty."""
     if not body or not body.strip():
         return None
-    if declares_dtd(body):
-        raise DavError(400, message="DTDs are not accepted.")
     try:
-        return ET.fromstring(body)
-    except ET.ParseError as exc:
+        return parse_xml(body)
+    except DtdRefused as exc:
+        raise DavError(400, message="DTDs are not accepted.") from exc
+    except XmlRefused as exc:
         raise DavError(400, message="Malformed XML body.") from exc
 
 

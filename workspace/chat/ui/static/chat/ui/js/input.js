@@ -615,13 +615,11 @@ window.chatInputMixin = function chatInputMixin() {
         text = ta.value.substring(0, ta.selectionStart);
       }
 
-      // Find the last '@' that starts a mention (preceded by start-of-string or
-      // whitespace), spanning Django's username charset so a dotted name keeps filtering.
-      const match = text.match(/(?:^|\s)@([\w.@+-]*)$/);
-      if (match) {
+      const typed = mentionBeingTyped(text);
+      if (typed !== null) {
         this.mentionActive = true;
-        this.mentionQuery = match[1].toLowerCase();
-        this.mentionStartPos = text.length - match[1].length - 1; // position of '@'
+        this.mentionQuery = typed.toLowerCase();
+        this.mentionStartPos = text.length - typed.length - 1; // position of '@'
         this.filterMentionResults();
       } else {
         this.closeMentionDropdown();

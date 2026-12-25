@@ -234,6 +234,21 @@ class ParseEdgeCaseTests(SimpleTestCase):
                 f"BEGIN:VCARD\nVERSION:4.0\nFN:X\nUID:{'u' * 256}\nEND:VCARD\n"
             )
 
+    def test_a_birthday_is_read_with_the_time_that_follows_it(self):
+        # The third holds a leap second, which a time of day in Python does not.
+        for written in (
+            "1985-04-12T00:00:00Z",
+            "19850412T000000",
+            "19850412T235960Z",
+            "1985-04-12 10:22:00",
+            "1985-04-12",
+        ):
+            with self.subTest(written=written):
+                (card,) = parse_vcards(
+                    f"BEGIN:VCARD\nVERSION:3.0\nFN:X\nBDAY:{written}\nEND:VCARD\n"
+                )
+                self.assertEqual(card.fields["birthday"], datetime.date(1985, 4, 12))
+
     def test_partial_birthday_is_kept_as_extra(self):
         (card,) = parse_vcards(
             "BEGIN:VCARD\nVERSION:4.0\nFN:X\nBDAY:--0412\nEND:VCARD\n"

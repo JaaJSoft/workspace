@@ -139,6 +139,16 @@ class MultistatusParsingTests(SimpleTestCase):
         with self.assertRaises(ProviderError):
             list(_parse_multistatus(body, self.source._entry_path_from_href))
 
+    def test_a_dtd_in_another_encoding_is_refused(self):
+        body = (
+            '<?xml version="1.0" encoding="utf-16"?>'
+            '<!DOCTYPE multistatus [<!ENTITY docs "Documents">]>'
+            '<multistatus xmlns="DAV:"/>'
+        ).encode("utf-16")
+
+        with self.assertRaises(ProviderError):
+            list(_parse_multistatus(body, self.source._entry_path_from_href))
+
     def test_garbage_is_a_provider_error(self):
         with self.assertRaises(ProviderError):
             list(_parse_multistatus(b"<html>nope", self.source._entry_path_from_href))

@@ -32,6 +32,19 @@ class ParseBodyTests(SimpleTestCase):
             parse_body(body)
         self.assertEqual(ctx.exception.status, 400)
 
+    def test_a_dtd_is_refused_in_another_encoding(self):
+        body = (
+            '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE x [<!ENTITY a "aaaa">]>'
+            '<propfind xmlns="DAV:">&a;</propfind>'
+        ).encode("utf-16")
+        with self.assertRaises(DavError) as ctx:
+            parse_body(body)
+        self.assertEqual(ctx.exception.status, 400)
+
+    def test_a_quoted_dtd_is_text(self):
+        body = b'<note xmlns="DAV:"><![CDATA[<!DOCTYPE html>]]></note>'
+        self.assertEqual(parse_body(body).text, "<!DOCTYPE html>")
+
 
 class RequestedPropertiesTests(SimpleTestCase):
     def test_empty_body_means_allprop(self):

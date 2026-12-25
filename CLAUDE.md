@@ -15,6 +15,7 @@ This file is read with every request, so it only holds what every change needs a
 | A blob, an upload, an attachment | `backend/stored-files.md` |
 | A template, a component, a script | `frontend/alpine.md`, `frontend/javascript.md`, `frontend/ui-kit.md`, `frontend/translations.md` |
 | A menu or a button that acts on a file | `frontend/file-actions.md` |
+| What reads a text in a known format, or a regular expression | `backend/regular-expressions.md` |
 | Tests | `project/tests.md`, `project/js-tests.md` |
 
 - **A topic file also comes in by itself** when a file its `paths:` name is opened, edited or created on its own: with the Read, Edit and Write tools, or a plain `cat`, `head`, `sed -n` or `grep` of that one file. It does not through a pipe, a search over a folder, a script or `git show`, nor for a worktree outside the project folder.
@@ -320,6 +321,12 @@ A user's preference is read and written through `workspace.users.services.settin
 ### File formats and protocols - `backend/file-formats.md`
 
 A binary format is read, and a protocol spoken, by a maintained library, never by a parser written for the occasion. When none fits, stop and ask.
+
+### Regular expressions - `backend/regular-expressions.md`
+
+- **A regular expression is the last resort**, in Python and in JS: a string method, the standard library, Django or the browser, a library already here, then a new one come first. The one exception is a real performance gain, with its figures in a comment above it.
+- A structured text (HTML, XML, Markdown, CSS, a URL, a date, an email address, a vCard) is read by its parser, never with a pattern, not even for one attribute of it.
+- One that stays is a named constant, stays linear on hostile input, validates with `fullmatch`, and is tested on what breaks it.
 
 ### Python - `backend/python.md`
 

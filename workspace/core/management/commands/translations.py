@@ -1,7 +1,6 @@
 """Extract and compile the gettext catalogs of the workspace modules."""
 
 import contextlib
-import re
 from pathlib import Path
 
 from django.apps import apps
@@ -20,14 +19,24 @@ _DJANGOJS_IGNORE = ["tests", "vendor", "locale"]
 
 # msgmerge stamps the extraction time in every catalog it touches, even when
 # no message changed.
-_POT_DATE_RE = re.compile(r'^"POT-Creation-Date: .*\\n"$', re.MULTILINE)
+_POT_DATE = '"POT-Creation-Date: '
 
-# The placeholders xgettext writes in a new catalog's header. The fuzzy flag
-# goes with them: msgfmt drops a fuzzy header, Plural-Forms included.
-_HEADER_PLACEHOLDER_RE = re.compile(
-    r'^(#.*\n)+|^"(Report-Msgid-Bugs-To|PO-Revision-Date|Last-Translator|Language-Team): .*\\n"\n',
-    re.MULTILINE,
+# The placeholders xgettext writes in a new catalog's header. The fuzzy flag,
+# a comment like the others, goes with them: msgfmt drops a fuzzy header,
+# Plural-Forms included.
+_HEADER_PLACEHOLDERS = (
+    "#",
+    '"Report-Msgid-Bugs-To: ',
+    '"PO-Revision-Date: ',
+    '"Last-Translator: ',
+    '"Language-Team: ',
 )
+
+
+def _without_lines(text, prefixes):
+    return "".join(
+        line for line in text.splitlines(keepends=True) if not line.startswith(prefixes)
+    )
 
 
 def workspace_modules():
@@ -50,7 +59,7 @@ def translated_languages():
 def tidy_new_header(text, language):
     """Fill in a catalog makemessages just created: its header is a template."""
     header, sep, messages = text.partition("\n\n")
-    header = _HEADER_PLACEHOLDER_RE.sub("", header)
+    header = _without_lines(header, _HEADER_PLACEHOLDERS)
     header = header.replace(
         '"Project-Id-Version: PACKAGE VERSION\\n"', '"Project-Id-Version: workspace\\n"'
     )
@@ -139,5 +148,5 @@ class Command(BaseCommand):
             if old is None:
                 language = po.parent.parent.name
                 po.write_text(tidy_new_header(new, language), encoding="utf-8")
-            elif _POT_DATE_RE.sub("", new) == _POT_DATE_RE.sub("", old):
+            elif _without_lines(new, _POT_DATE) == _without_lines(old, _POT_DATE):
                 po.write_text(old, encoding="utf-8")

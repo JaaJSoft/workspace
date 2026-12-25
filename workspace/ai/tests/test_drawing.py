@@ -122,6 +122,30 @@ class PrepareDrawingTests(SimpleTestCase):
 
         self.assertTrue(drawing.svg.startswith(b"<svg "))
 
+    def test_a_drawing_quoted_in_a_comment_is_not_the_drawing(self):
+        drawing = prepare_drawing(
+            '<!-- <svg viewBox="0 0 1 1"> --><!-- > -->'
+            f'<svg {NS} viewBox="0 0 100 50">{SQUARE}</svg>'
+        )
+
+        self.assertEqual(view_box(_root(drawing)), (0, 0, 100, 50))
+        self.assertNotIn(b"<!--", drawing.svg)
+
+    def test_a_fence_left_open_is_dropped(self):
+        drawing = prepare_drawing(
+            f'```svg title=x\n<svg {NS} viewBox="0 0 100 50">{SQUARE}</svg>'
+        )
+
+        self.assertTrue(drawing.svg.startswith(b"<svg "))
+
+    def test_an_attribute_quoting_a_size_keeps_it(self):
+        drawing = prepare_drawing(
+            f"<svg {NS} viewBox='0 0 100 50' aria-label='a width=\"5\" > b' "
+            f'width="100%">{SQUARE}</svg>'
+        )
+
+        self.assertEqual(_root(drawing).get("aria-label"), 'a width="5" > b')
+
     def test_an_entity_does_not_survive(self):
         with self.assertRaises(DrawingError):
             prepare_drawing(

@@ -2,9 +2,8 @@
 
 import json
 import logging
-import re
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx2
 import trafilatura
@@ -12,6 +11,8 @@ from django.conf import settings
 
 from workspace.common.documents.extraction import ExtractedDocument
 from workspace.common.logging import scrub
+from workspace.common.markdown import links as markdown_links
+from workspace.common.markdown import syntax_tree
 from workspace.common.url_guard import (
     ResponseTooLarge,
     UnsafeUrl,
@@ -188,18 +189,6 @@ FALLBACK_PARSE_CHARS = 200_000
 
 _FEED_CONTENT_TYPES = ("rss+xml", "atom+xml", "rdf+xml", "feed+json")
 
-_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
-_WHITESPACE_RE = re.compile(r"\s+")
-
-
-def _absolutize_links(markdown: str, base_url: str) -> str:
-    """Rewrite relative markdown link targets against *base_url*.
-
-    Extraction preserves hrefs exactly as the page wrote them, and most sites
-    write them relative — a link the reader cannot fetch is no link at all.
-    """
-    return _MD_LINK_RE.sub(lambda m: f"[{m[1]}]({urljoin(base_url, m[2])})", markdown)
-
 
 def _truncate(text: str, max_chars: int) -> str:
     """Cap *text* at *max_chars*, marker included.
@@ -240,9 +229,8 @@ def _collect_links(markdown: str, final_url: str) -> tuple[list, list]:
     same: list[tuple[str, str]] = []
     external: list[tuple[str, str]] = []
 
-    for match in _MD_LINK_RE.finditer(markdown):
-        url = match[2].split("#", 1)[0]
-        anchor = _WHITESPACE_RE.sub(" ", match[1]).strip()
+    for anchor, target in markdown_links(syntax_tree(markdown)):
+        url = target.split("#", 1)[0]
         # Anchors of one or two characters are pagination and breadcrumb
         # arrows — navigation chrome that survived extraction.
         if (
@@ -254,8 +242,8 @@ def _collect_links(markdown: str, final_url: str) -> tuple[list, list]:
         seen.add(url)
         if len(anchor) > ANCHOR_MAX_CHARS:
             anchor = anchor[: ANCHOR_MAX_CHARS - 1].rstrip() + "…"
-        target = same if _bare_host(url) == base_host else external
-        target.append((anchor, url))
+        group = same if _bare_host(url) == base_host else external
+        group.append((anchor, url))
 
     return same, external
 
@@ -370,7 +358,7 @@ def _is_feed(content_type: str, content: bytes) -> bool:
         return True
     # Feeds are routinely served as application/xml, text/xml or even
     # text/plain, so the document's own root element is the reliable signal.
-    return looks_like_feed(content[:400])
+    return looks_like_feed(content)
 
 
 def _render_pdf(
@@ -470,19 +458,16 @@ def _render_html(
     page: str, final_url: str, max_chars: int, query: str = "", part: int = 1
 ) -> str:
     # Links are kept: they are how a reader moves from this page to the ones
-    # it references, and a text-only extraction leaves no way back. They
-    # resolve against the URL the redirects landed on, not the one asked for.
-    text = _absolutize_links(
-        trafilatura.extract(
-            page,
-            include_links=True,
-            include_images=False,
-            include_tables=True,
-            output_format="markdown",
-            url=final_url,
-        )
-        or "",
-        final_url,
+    # it references, and a text-only extraction leaves no way back. The
+    # extraction resolves them, against the URL the redirects landed on rather
+    # than the one asked for.
+    text = trafilatura.extract(
+        page,
+        include_links=True,
+        include_images=False,
+        include_tables=True,
+        output_format="markdown",
+        url=final_url,
     )
     if not text:
         text = _strip_tags(page)

@@ -7,7 +7,8 @@ reads the file's stored content (bounded) and delegates to it.
 
 from __future__ import annotations
 
-import re
+from workspace.common.html_text import html_to_text
+from workspace.common.markdown import syntax_tree, text_of
 
 from .content_reading import read_text_content
 
@@ -15,16 +16,8 @@ from .content_reading import read_text_content
 # a large blob on every hover.
 _EXCERPT_SCAN_MAX_BYTES = 8192
 
-_HEADING_RE = re.compile(r"^#{1,6}(\s|$)")
-_LIST_OR_QUOTE_RE = re.compile(r"^\s*([-*+>]|\d+\.)\s+")
-# Matches paired inline emphasis/code markers and captures the inner text.
-# Alternatives (in order of precedence):
-#   \*\*(.+?)\*\*  - bold (**...**)
-#   \*(.+?)\*      - italic (*...*)
-#   `(.+?)`        - inline code (`...`)
-#   \b_(.+?)_\b    - underscore emphasis only at word boundaries,
-#                    so intra-word underscores (profit_margin) are left intact.
-_EMPHASIS_RE = re.compile(r"\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`|\b_(.+?)_\b")
+# What holds no line to show: its text is a title, a rule or an address.
+_SKIPPED_BLOCKS = frozenset({"heading", "thematic_break", "blank_line"})
 
 
 def _strip_frontmatter(lines):
@@ -38,28 +31,36 @@ def _strip_frontmatter(lines):
     return lines
 
 
+def _lines(tokens):
+    """The lines of text a document shows, block after block, titles left out."""
+    for token in tokens:
+        kind = token["type"]
+        if kind in _SKIPPED_BLOCKS:
+            continue
+        if kind == "block_html":
+            yield from html_to_text(token["raw"]).splitlines()
+        elif kind == "block_code":
+            yield from token["raw"].splitlines()
+        elif kind in ("table_head", "table_row"):
+            yield " ".join(text_of(cell["children"]) for cell in token["children"])
+        elif kind in ("paragraph", "block_text"):
+            yield from text_of(token["children"]).splitlines()
+        else:
+            yield from _lines(token.get("children", ()))
+
+
 def first_line_from_text(text, max_len=160) -> str:
     """Return the first real content line from markdown/plain text.
 
     Skips a leading YAML frontmatter block, markdown headings, and blank
-    lines. Strips leading list/quote markers and inline emphasis/code markers.
-    Returns ``""`` when there is no real line. Truncates to ``max_len``.
+    lines, and drops the markup of the line. Returns ``""`` when there is no
+    real line. Truncates to ``max_len``.
     """
     if not text:
         return ""
-    lines = _strip_frontmatter(text.splitlines())
-    for raw in lines:
-        line = raw.strip()
-        if not line or _HEADING_RE.match(line):
-            continue
-        line = _LIST_OR_QUOTE_RE.sub("", line, count=1).strip()
-        line = _EMPHASIS_RE.sub(
-            lambda m: next(g for g in m.groups() if g is not None), line
-        ).strip()
-        if not line:
-            continue
-        return line[:max_len]
-    return ""
+    body = "\n".join(_strip_frontmatter(text.splitlines()))
+    lines = (line.strip() for line in _lines(syntax_tree(body)))
+    return next(filter(None, lines), "")[:max_len]
 
 
 def first_content_line(file_obj, max_len=160) -> str:

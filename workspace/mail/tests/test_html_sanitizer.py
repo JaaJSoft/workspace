@@ -157,8 +157,9 @@ class HostileHtmlTests(SimpleTestCase):
     def test_a_style_full_of_spaces_is_scanned_once(self):
         style = f"background:image-set('{' ' * 2_000}x"
 
+        # The string is left open: a browser closes it, and asks for the image.
         with deadline(SECONDS):
-            self.assertFalse(has_remote_images(f'<p style="{style}">Hello</p>'))
+            self.assertTrue(has_remote_images(f'<p style="{style}">Hello</p>'))
 
 
 class SmallHtmlTests(SimpleTestCase):

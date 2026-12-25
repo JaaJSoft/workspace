@@ -7,10 +7,8 @@ few kilobytes of reading here.
 """
 
 import math
-import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from datetime import timezone as dt_timezone
 from numbers import Rational
 
 from django.utils import timezone
@@ -21,7 +19,6 @@ from PIL import ExifTags, Image
 _QUARTER_TURN_ORIENTATIONS = frozenset({5, 6, 7, 8})
 
 _DATETIME_FORMATS = ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S")
-_OFFSET_RE = re.compile(r"^(?P<sign>[+-])(?P<hours>\d{2}):(?P<minutes>\d{2})$")
 _MAX_OFFSET = timedelta(hours=14)
 
 CAMERA_FIELD_LENGTH = 128
@@ -149,13 +146,11 @@ def _capture_time(raw_datetime, raw_offset, default_tz):
 
 
 def _utc_offset(raw):
-    match = _OFFSET_RE.match(raw)
-    if match is None:
+    try:
+        zone = datetime.strptime(raw, "%z").tzinfo
+    except ValueError:
         return None
-    delta = timedelta(hours=int(match["hours"]), minutes=int(match["minutes"]))
-    if delta > _MAX_OFFSET or int(match["minutes"]) >= 60:
-        return None
-    return dt_timezone(-delta if match["sign"] == "-" else delta)
+    return zone if abs(zone.utcoffset(None)) <= _MAX_OFFSET else None
 
 
 def _number(value):

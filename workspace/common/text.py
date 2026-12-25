@@ -1,6 +1,14 @@
 """Text normalization: substring search, caseless name matching."""
 
+import re
 import unicodedata
+
+_WORD = re.compile(r"\w+")
+
+
+def words(text):
+    """The words of *text*, in order: what a search cuts a query into."""
+    return _WORD.findall(text or "")
 
 
 class _WithoutAccents(dict):

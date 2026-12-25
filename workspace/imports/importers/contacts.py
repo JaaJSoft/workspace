@@ -8,7 +8,7 @@ never seen and would import the whole book again.
 
 import base64
 import logging
-import re
+from io import StringIO
 from itertools import batched
 
 from django.conf import settings
@@ -24,7 +24,7 @@ from workspace.common.serializers import unreachable
 from workspace.people.models import PersonList
 from workspace.people.queries import user_persons
 from workspace.people.services.lists import add_members, create_list
-from workspace.people.services.vcard import VCardError
+from workspace.people.services.vcard import VCardError, content_lines, says_group
 from workspace.people.services.vcard_import import import_vcards
 
 from ..models import ImportJobItem
@@ -43,16 +43,6 @@ logger = logging.getLogger(__name__)
 # Cards per fetch: round trips against response size.
 FETCH_BATCH = 50
 
-_FOLD_RE = re.compile(r"\r?\n[ \t]")
-_GROUP_KIND_RE = re.compile(
-    r"^(?:X-ADDRESSBOOKSERVER-)?KIND(?:;[^:\r\n]*)?:[ \t]*group[ \t]*\r?$",
-    re.IGNORECASE | re.MULTILINE,
-)
-_PHOTO_URL_RE = re.compile(
-    r"^PHOTO(?:;[^:\r\n]*)?:(?P<url>https?://\S+?)[ \t]*(?=\r?$)",
-    re.IGNORECASE | re.MULTILINE,
-)
-
 _LIST_NAME_MAX = PersonList._meta.get_field("name").max_length
 
 # Subtypes Pillow can decode into an avatar; anything else (svg+xml, heic...)
@@ -60,13 +50,12 @@ _LIST_NAME_MAX = PersonList._meta.get_field("name").max_length
 _INLINABLE_PHOTO_SUBTYPES = frozenset({"jpeg", "png", "gif", "webp", "bmp", "tiff"})
 
 
-def unfold(text):
-    """The card with its continuation lines joined back (RFC 6350 3.2)."""
-    return _FOLD_RE.sub("", text)
-
-
 def is_group_card(text):
-    return _GROUP_KIND_RE.search(unfold(text)) is not None
+    try:
+        return any(says_group(line) for line in content_lines(text))
+    except VCardError:
+        # The import of the card says what is wrong with it.
+        return False
 
 
 def categories(person):
@@ -98,22 +87,42 @@ def file_in_category_lists(person, scope):
     return created
 
 
+def _links_a_photo(line):
+    return line.name.upper() == "PHOTO" and line.value.strip().lower().startswith(
+        ("http://", "https://")
+    )
+
+
 def inline_linked_photo(text, fetch_photo):
     """The card with a photo given by URL swapped for the image itself, so the
     People import stores it as the avatar like an inline one. The card is
     returned untouched when it links no photo or the photo cannot be had."""
-    unfolded = unfold(text)
-    match = _PHOTO_URL_RE.search(unfolded)
-    if match is None:
+    try:
+        lines = list(content_lines(text))
+    except VCardError:
         return text
-    fetched = fetch_photo(match.group("url"))
+    position = next((i for i, line in enumerate(lines) if _links_a_photo(line)), None)
+    if position is None:
+        return text
+    linked = lines[position]
+    fetched = fetch_photo(linked.value.strip())
     if fetched is None:
         return text
     data, subtype = fetched
     if subtype not in _INLINABLE_PHOTO_SUBTYPES:
         return text
-    line = f"PHOTO:data:image/{subtype};base64,{base64.b64encode(data).decode()}"
-    return unfolded[: match.start()] + line + unfolded[match.end() :]
+    name = f"{linked.group}.PHOTO" if linked.group else "PHOTO"
+    image = base64.b64encode(data).decode()
+    # Every other line stays as the server wrote it, folds included.
+    written = list(StringIO(text))
+    following = lines[position + 1 :]
+    return "".join(
+        [
+            *written[: linked.lineNumber - 1],
+            f"{name}:data:image/{subtype};base64,{image}\r\n",
+            *(written[following[0].lineNumber - 1 :] if following else ()),
+        ]
+    )
 
 
 def book_of(owner, group_id):

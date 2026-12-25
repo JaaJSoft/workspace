@@ -1,7 +1,6 @@
-import re
-
 from django.utils.translation import gettext_lazy as _
 
+from workspace.common.colors import HEX_COLOR
 from workspace.users.services.settings import get_setting
 
 BANNER_PALETTES = {
@@ -55,8 +54,6 @@ BANNER_PALETTES = {
     },
 }
 
-HEX_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
-
 
 def gradient_from_palette_value(value):
     """Return a CSS linear-gradient string for a raw ``banner_palette`` value, or None."""
@@ -67,7 +64,7 @@ def gradient_from_palette_value(value):
         return f"linear-gradient(135deg, {p['from']}, {p['via']}, {p['to']})"
     if isinstance(value, dict):
         f, v, t = value.get("from"), value.get("via"), value.get("to")
-        if all(HEX_COLOUR.match(c or "") for c in (f, v, t)):
+        if all(HEX_COLOR.match(c or "") for c in (f, v, t)):
             return f"linear-gradient(135deg, {f}, {v}, {t})"
     return None
 

@@ -114,6 +114,32 @@ class ThreadPanelTests(PlaywrightTestCase):
         posted = Message.objects.get(body=sent)
         self.assertEqual(posted.thread_root_id, self.root.uuid)
 
+    def test_a_conversation_still_loading_leaves_the_focus_to_the_thread(self):
+        # The conversation's composer took the focus once it had loaded: the
+        # rest of what was being typed in the thread went to the conversation.
+        pins = re.compile("pinned=true")
+        # The last thing an opening waits for.
+        held = []
+        self.page.route(pins, held.append)
+        self._open_conversation()
+        self._open_thread()
+        composer = self.page.locator('[data-testid="thread-composer"] .chat-rich-input')
+        composer.click()
+        self.page.keyboard.type("typed before, ")
+        for _ in range(100):
+            if held:
+                break
+            self.page.wait_for_timeout(50)
+        self.assertEqual(len(held), 1)
+
+        with self.page.expect_response(pins):
+            held[0].continue_()
+        # The composer takes the focus a couple of ticks after the answer.
+        self.page.wait_for_timeout(300)
+        self.page.keyboard.type("and after")
+
+        expect(composer).to_have_text("typed before, and after")
+
     def test_a_reply_sent_while_the_panel_still_loads_shows_in_it(self):
         # The panel's first load and the refresh after a post ask for the same
         # URL. Sent while the load was out, the refresh got the load's answer,

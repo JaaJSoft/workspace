@@ -1,9 +1,5 @@
-import re
-
 from django.db.models import BooleanField, FloatField, Value
 from django.db.models.expressions import RawSQL
-
-_WORD_CHAR = re.compile(r"[^\W_]")
 
 
 class PostgresFulltext:
@@ -17,7 +13,7 @@ class PostgresFulltext:
     def apply(self, qs, query, *, pg_column, **_):
         # Punctuation alone leaves no word to look for, and an empty tsquery
         # matches nothing anyway (with a NOTICE per statement).
-        if not _WORD_CHAR.search(query or ""):
+        if not any(char.isalnum() for char in query or ""):
             return qs.none().annotate(search_rank=Value(0.0, output_field=FloatField()))
         # Qualify the tsvector column with the base table. When the queryset
         # joins another FTS-indexed table (which also has a search_tsv column,

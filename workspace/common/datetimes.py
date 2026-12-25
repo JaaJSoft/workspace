@@ -5,7 +5,6 @@ nobody types an offset. Interpreting them as UTC silently books meetings in
 the wrong hour, so they are anchored in the caller's timezone instead.
 """
 
-import re
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -15,10 +14,6 @@ from django.utils import timezone
 # the sign inverted).
 _LATEST_ZONE = ZoneInfo("Etc/GMT+12")
 
-# "2026-10-04 00:30 (Europe/Paris)": the shape the AI tools print times in,
-# which models copy verbatim into their next tool call.
-_TRAILING_ZONE = re.compile(r"^(?P<dt>.+?)\s*\((?P<zone>[A-Za-z0-9_+\-/]+)\)$")
-
 # The clocks a time of day can be read on, the first one the default.
 TIME_FORMATS = ("24h", "12h")
 
@@ -26,16 +21,19 @@ TIME_FORMATS = ("24h", "12h")
 def parse_local_datetime(value: str, tz):
     """Parse an ISO 8601 datetime, interpreting naive values in *tz*.
 
-    A trailing ``(Area/City)`` zone name overrides *tz*. Returns ``None`` when
-    the string cannot be parsed, so callers can report the bad input rather
-    than raise.
+    A trailing ``(Area/City)`` zone name overrides *tz*: the AI tools print
+    times that way, and models copy them into their next call. Returns
+    ``None`` when the string cannot be parsed, so callers can report the bad
+    input rather than raise.
     """
-    if match := _TRAILING_ZONE.match(value):
+    if value.endswith(")"):
+        value, _, zone = value[:-1].rpartition("(")
+        value = value.rstrip()
         try:
-            tz = ZoneInfo(match["zone"])
-        except ZoneInfoNotFoundError, ValueError:
+            tz = ZoneInfo(zone)
+        except ZoneInfoNotFoundError, ValueError, OSError:
+            # OSError: a name too long for the file system it is looked up in.
             return None
-        value = match["dt"]
     try:
         dt = datetime.fromisoformat(value)
     except ValueError:

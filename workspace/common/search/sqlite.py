@@ -1,9 +1,7 @@
-import re
-
 from django.db.models import BooleanField, FloatField, Value
 from django.db.models.expressions import RawSQL
 
-_WORD_RE = re.compile(r"\w+", re.UNICODE)
+from ..text import words
 
 
 def to_fts5_match(query):
@@ -13,8 +11,7 @@ def to_fts5_match(query):
     string (implicit AND between them). This neutralizes FTS5 operators
     ("-", "*", quotes, NEAR) that would otherwise raise 'fts5: syntax error'.
     """
-    tokens = _WORD_RE.findall(query or "")
-    return " ".join(f'"{t}"' for t in tokens)
+    return " ".join(f'"{word}"' for word in words(query))
 
 
 class SqliteFtsFulltext:

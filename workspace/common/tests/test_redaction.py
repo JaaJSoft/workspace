@@ -12,6 +12,7 @@ from workspace.common.redaction import (
     SecretRedactingFilter,
     is_sensitive_name,
 )
+from workspace.common.tests.deadline import deadline
 
 _Point = namedtuple("_Point", "x y")
 
@@ -232,6 +233,15 @@ class SecretRedactingFilterTests(TestCase):
         self.assertEqual(
             record.getMessage(), "share link refused: user=alice has_password=True"
         )
+
+    def test_redacts_a_secret_whose_name_follows_digits(self):
+        self.assertEqual(
+            self._render("1password=hunter2 ok"), f"1password={REDACTED} ok"
+        )
+
+    def test_a_long_word_is_read_in_one_pass(self):
+        with deadline(5):
+            self._render("a" * 60_000 + " x=1")
 
     def test_leaves_an_ordinary_message_untouched(self):
         self.assertEqual(self._render("synced %s folders", 3), "synced 3 folders")

@@ -48,7 +48,12 @@ _DESCRIBES_A_SECRET = re.compile(
 )
 
 # name=value in a message, whether already formatted or still a format string.
-_ASSIGNMENT = re.compile(r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>[^\s,;]+)")
+# A name is looked for from its first letter only: tried from each letter of a
+# long run of them, the scan would be quadratic.
+_ASSIGNMENT = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<digits>[0-9]*)"
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>[^\s,;]+)"
+)
 
 # A printf conversion, so an assignment whose value is still a placeholder can
 # be told apart from one carrying a literal.
@@ -148,7 +153,7 @@ class SecretRedactingFilter(logging.Filter):
                 value
             ):
                 return match.group(0)
-            return f"{match.group('name')}={REDACTED}"
+            return f"{match.group('digits')}{match.group('name')}={REDACTED}"
 
         return _ASSIGNMENT.sub(replace, message)
 

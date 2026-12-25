@@ -88,6 +88,39 @@ test('marks an ampersand as a whole entity', () => {
   assert.equal(highlightMatch('Tom & Jerry', '&'), `Tom ${mark('&amp;')} Jerry`);
 });
 
+// An entity is one character to whoever reads the text: a hit inside it would
+// break it apart and show `Tom &amp; Jerry`.
+test('a term found inside an entity only is no hit', () => {
+  for (const [text, escaped, terms] of [
+    ['Tom & Jerry', 'Tom &amp; Jerry', ['amp', 'mp', 'p;']],
+    ['a < b', 'a &lt; b', ['lt', 't;']],
+    ["it's", 'it&#39;s', ['39', '#3', '&#39']],
+    ['say "hi"', 'say &quot;hi&quot;', ['quo', 'quot']],
+  ]) {
+    for (const term of terms) {
+      assert.equal(highlightMatch(text, term), escaped, `${term} in ${text}`);
+    }
+  }
+});
+
+test('a term is still marked next to an entity that holds it', () => {
+  assert.equal(
+    highlightMatch('amp & amplifier', 'amp'),
+    `${mark('amp')} &amp; ${mark('amp')}lifier`
+  );
+});
+
+test('text that spells an entity out is matched as it reads', () => {
+  assert.equal(highlightMatch('write &amp; here', '&amp;'), `write ${mark('&amp;amp;')} here`);
+  assert.equal(highlightMatch('write &amp; here', 'amp'), `write &amp;${mark('amp')}; here`);
+});
+
+test('escape: false leaves the entities of the body whole', () => {
+  const html = '<p>Tom &amp; Jerry, &#x27;ok&#x27;</p>';
+  assert.equal(highlightMatch(html, 'amp', { escape: false }), html);
+  assert.equal(highlightMatch(html, 'x27', { escape: false }), html);
+});
+
 test('escapes the query for HTML before neutralizing its regex metacharacters', () => {
   assert.equal(
     highlightMatch('total (a & b) due', '(a & b)'),

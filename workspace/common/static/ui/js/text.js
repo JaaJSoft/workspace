@@ -11,6 +11,15 @@ function foldText(text) {
     .replace(/\p{Mn}/gu, '')
     .toUpperCase()
     .toLowerCase()
-    .replace(/ß/g, 'ss')
-    .replace(/ς/g, 'σ');
+    .replaceAll('ß', 'ss')
+    .replaceAll('ς', 'σ');
+}
+
+// What is typed of the @mention `text` ends on, '' right after the '@', or null
+// when it ends on none. A mention starts at the beginning of the text or after
+// whitespace, and spans Django's username charset, so typing a dotted name
+// keeps filtering.
+function mentionBeingTyped(text) {
+  const match = text.match(/(?:^|\s)@([\w.@+-]*)$/);
+  return match ? match[1] : null;
 }

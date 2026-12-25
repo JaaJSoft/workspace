@@ -38,6 +38,16 @@ class ParseLocalDatetimeTests(SimpleTestCase):
             parse_local_datetime("2026-10-04 00:30 (Mars/Olympus)", PARIS)
         )
 
+    def test_a_parenthesis_that_names_no_zone_returns_none(self):
+        for value in (
+            "2026-10-04 00:30 ()",
+            "2026-10-04 00:30)",
+            "(Europe/Paris)",
+            f"2026-10-04 00:30 ({'a' * 5000})",
+        ):
+            with self.subTest(value=value[:30]):
+                self.assertIsNone(parse_local_datetime(value, PARIS))
+
     def test_unparseable_string_returns_none(self):
         self.assertIsNone(parse_local_datetime("next tuesday", PARIS))
         self.assertIsNone(parse_local_datetime("", PARIS))

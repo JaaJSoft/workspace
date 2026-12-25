@@ -1,12 +1,14 @@
 import mistune
 
+from workspace.common.markdown import balanced_url
+
 from .reference_links import link_task_references
 
 # escape=True: raw HTML in the description is escaped, so user input can
 # never inject markup into the panel.
 _markdown = mistune.create_markdown(
     escape=True,
-    plugins=["strikethrough", "url", "table", "task_lists"],
+    plugins=["strikethrough", balanced_url, "table", "task_lists"],
 )
 
 

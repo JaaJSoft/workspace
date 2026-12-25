@@ -1,5 +1,3 @@
-import re
-
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db.models import Q
@@ -10,6 +8,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from workspace.common.colors import HEX_COLOR
 from workspace.common.serializers import (
     ApiModelSerializer,
     ManyInOneQuery,
@@ -43,8 +42,6 @@ from .services.references import KEY_RE
 
 User = get_user_model()
 
-_HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-
 
 def _validate_hex_color(value):
     """Raise unless *value* is empty or a #rrggbb hex string.
@@ -53,7 +50,7 @@ def _validate_hex_color(value):
     style, so no caller can slip through a CSS value (url(), a keyword)
     the picker never offers.
     """
-    if value and not _HEX_COLOR.match(value):
+    if value and not HEX_COLOR.match(value):
         raise serializers.ValidationError(_("Color must be a #rrggbb value."))
     return value
 

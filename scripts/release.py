@@ -39,7 +39,7 @@ def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
 
 
 def validate_version(version: str) -> None:
-    if not re.match(r"^\d+\.\d+\.\d+$", version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         print(f"Error: invalid version format '{version}'. Expected X.Y.Z")
         sys.exit(1)
 

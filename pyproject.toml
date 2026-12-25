@@ -186,6 +186,9 @@ dev = [
     # The dataset and the report of scripts/agent_evals.py. Each release pins
     # the pydantic-ai-slim of the same number, so the two are bumped together.
     "pydantic-evals>=2.71.0",
+    # Carries the traceback of a failed test out of a `--parallel` worker:
+    # without it the whole run stops on "cannot pickle 'traceback' object".
+    "tblib>=3.1.0",
     # An independent QR code reader. workspace/common/qr.py draws the codes
     # itself, so the tests read them back with somebody else's decoder rather
     # than trust the drawing. Never imported by application code.
@@ -279,6 +282,8 @@ ignore = [
 source = ["workspace"]
 branch = true
 parallel = true
+# Also measures the workers of `manage.py test --parallel`.
+concurrency = ["thread", "multiprocessing"]
 omit = [
     "*/migrations/*",
     "*/tests/*",

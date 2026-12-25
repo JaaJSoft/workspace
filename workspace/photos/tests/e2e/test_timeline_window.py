@@ -163,10 +163,12 @@ class WindowTestCase(PlaywrightTestCase):
             state = self._settled()
             if state["atEnd"] and not state["more"]:
                 if let_go:
-                    self.assertGreater(state["stubs"], 0)
-                else:
-                    self.assertEqual(state["stubs"], 0)
-                    self.assertEqual(state["tiles"], self.order)
+                    # A pass lands late on a busy machine: waited for, where
+                    # a grid that never lets go fails on the timeout.
+                    self.page.wait_for_selector(STUBS, state="attached")
+                    return self._state()
+                self.assertEqual(state["stubs"], 0)
+                self.assertEqual(state["tiles"], self.order)
                 return state
         raise AssertionError("the listing never ended")
 

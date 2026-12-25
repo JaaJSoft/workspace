@@ -25,7 +25,9 @@ from workspace.mail.tests.imap_fake import FakeImapServer, fake_imap, raw_messag
 
 User = get_user_model()
 
-SECONDS = 15
+# Tells a loop without end from a slow machine: the longest shape takes ten
+# seconds of processor time by itself, more when other tests share the machine.
+SECONDS = 30
 
 
 def large(html):

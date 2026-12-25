@@ -31,14 +31,24 @@ too, so the dispatch they exist to prove is exercised by every test. Unlike the
 settings above they never go through the environment: a subprocess a test
 starts (``manage.py migrate``, a gunicorn boot) would inherit the switch without
 the runner marker, and vault.E002 would refuse to start it.
+
+The test database starts from a copy of the one an earlier run migrated
+(``workspace.test_database``), unless a migration changed since.
+
+Browser tests run under ``--parallel`` too, in forked workers. They need their
+database on disk, and under the other start methods Django gives each worker one
+in memory.
 """
 
+import multiprocessing
 import os
 import shutil
 import tempfile
 
 from django.test.runner import DiscoverRunner, ParallelTestSuite, _init_worker
 from django.test.utils import override_settings
+
+from workspace.settings.env import env_bool
 
 VAULT_TEST_SWITCHES = {"VAULT_TEST_SUITES": True, "VAULT_TEST_RUNNER_ACTIVE": True}
 
@@ -183,6 +193,29 @@ class MediaRootTestRunner(DiscoverRunner):
     """Points ``MEDIA_ROOT`` at a throwaway directory for the whole run."""
 
     parallel_test_suite = MediaRootParallelTestSuite
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.parallel > 1 and env_bool("E2E"):
+            multiprocessing.set_start_method("fork", force=True)
+
+    def setup_databases(self, **kwargs):
+        from django.db import connection
+
+        from workspace.test_database import create_databases
+
+        create = super().setup_databases
+        if self.keepdb:
+            return create(**kwargs)
+
+        def create_with(keepdb):
+            self.keepdb = keepdb
+            try:
+                return create(**kwargs)
+            finally:
+                self.keepdb = False
+
+        return create_databases(create_with, connection, kwargs.get("aliases"))
 
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)

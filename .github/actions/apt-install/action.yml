@@ -1,8 +1,9 @@
 name: Install Ubuntu packages
 description: >-
-  apt-get install on a GitHub-hosted runner, reaching the Ubuntu archive
-  through a mirror outside ubuntu.com when the runner cannot resolve the
-  ubuntu.com hosts it is configured with.
+  apt-get install on a GitHub-hosted runner, from the packages an earlier run
+  on main kept in the cache, or else from the Ubuntu archive, through a mirror
+  outside ubuntu.com when the runner cannot resolve the ubuntu.com hosts it is
+  configured with.
 
 inputs:
   packages:
@@ -12,7 +13,36 @@ inputs:
 runs:
   using: composite
   steps:
+    # The packages are those of one version of the runner's image, which brings
+    # part of what they need.
+    - name: Name the kept packages
+      id: name
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: echo "key=apt-$RUNNER_ARCH-$ImageOS-$ImageVersion-$(sha256sum <<<"$PACKAGES" | cut -c1-12)" >>"$GITHUB_OUTPUT"
+
+    - name: Restore the kept packages
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/debs
+        key: ${{ steps.name.outputs.key }}
+
+    # Without a source: knowing the same version from the archive, apt would
+    # download it from there all the same.
+    - name: Install the kept packages
+      id: kept
+      if: steps.cache.outputs.cache-hit == 'true'
+      continue-on-error: true
+      shell: bash
+      run: >-
+        sudo DEBIAN_FRONTEND=noninteractive apt-get
+        -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null
+        install -y --no-install-recommends "$RUNNER_TEMP"/debs/*.deb
+
     - name: Install ${{ inputs.packages }}
+      if: steps.kept.outcome != 'success'
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
@@ -43,6 +73,21 @@ runs:
           printf '%s%s\tpriority:9\n' "$kept" "$FALLBACK_MIRROR" | sudo tee "$mirrors" >/dev/null
         fi
         sudo apt-get -o Acquire::Retries=3 update
+        # Downloaded where the cache takes them from: some images empty apt's
+        # own directory after every install.
+        debs="$RUNNER_TEMP/debs"
+        rm -rf "$debs"
+        mkdir -p "$debs/partial"
         # The package list is split into words on purpose.
         # shellcheck disable=SC2086
-        sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y $PACKAGES
+        sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 \
+          -o Dir::Cache::archives="$debs" -o APT::Keep-Downloaded-Packages=true install -y $PACKAGES
+        sudo rm -rf "$debs/partial" "$debs/lock"
+
+    # Written from main alone, where every pull request reads them.
+    - name: Keep the packages
+      if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/debs
+        key: ${{ steps.name.outputs.key }}

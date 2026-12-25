@@ -40,6 +40,10 @@ class ExtractUrlsTests(TestCase):
         urls = extract_urls("Visit https://example.com.")
         self.assertEqual(urls, ["https://example.com"])
 
+    def test_the_scheme_can_be_written_in_capitals(self):
+        urls = extract_urls("[the page](HTTPS://example.com/a)")
+        self.assertEqual(urls, ["HTTPS://example.com/a"])
+
     def test_a_closing_parenthesis_the_url_opened_is_kept(self):
         wikipedia = "https://en.wikipedia.org/wiki/Python_(programming_language)"
         for text in (

@@ -34,7 +34,7 @@ def extract_urls(text: str, *, max_urls: int = 5) -> list[str]:
     urls = dict.fromkeys(
         url
         for _, url in links(_syntax_tree(text))
-        if url.startswith(("http://", "https://"))
+        if url.lower().startswith(("http://", "https://"))
     )
     return list(urls)[:max_urls]
 

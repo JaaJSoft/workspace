@@ -17,7 +17,6 @@ on:
       - '!.github/**'
       - '.github/workflows/docker.yml'
       - '.github/actions/python-env/**'
-      - '.github/scripts/**'
       - '!.claude/**'
       - '!.gitignore'
       - '!workspace/**/tests/**'
@@ -32,7 +31,6 @@ on:
       - '!.github/**'
       - '.github/workflows/docker.yml'
       - '.github/actions/python-env/**'
-      - '.github/scripts/**'
       - '!.claude/**'
       - '!.gitignore'
       - '!workspace/**/tests/**'
@@ -153,15 +151,26 @@ jobs:
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
 
-      # Runs on the checkout, not on the image, so next to the build. It is in
-      # both legs rather than in a job of its own: the image is checked against
-      # the database it leaves, and a service container lives and dies with its
-      # job.
-      - name: Start the migration from SQLite to PostgreSQL
-        run: >-
-          .github/scripts/background.sh start migration
-          .github/scripts/migrate_to_postgres.sh
-          postgres://workspace:workspace@localhost:5432/workspace
+      # The PostgreSQL chain runs in both legs rather than in a job of its own:
+      # the container smoke test below needs a migrated, seeded database to talk
+      # to, and a service container lives and dies with its job. It runs the
+      # checkout, not the image, so it takes no longer than the build next to it.
+      - name: Migrate a seeded SQLite database to PostgreSQL
+        id: migration
+        background: true
+        env:
+          POSTGRES_URL: postgres://workspace:workspace@localhost:5432/workspace
+        run: |
+          # In a checkout of its own: this one is the build context of the image
+          # being built meanwhile, and a file written here could end up in it.
+          git worktree add --detach "$RUNNER_TEMP/migration" HEAD
+          cd "$RUNNER_TEMP/migration"
+          python="$GITHUB_WORKSPACE/.venv/bin/python"
+
+          "$python" manage.py migrate
+          "$python" manage.py pg_migration_smoke --seed
+          "$python" manage.py migrate_to_postgres "$POSTGRES_URL"
+          DATABASE_URL="$POSTGRES_URL" "$python" manage.py pg_migration_smoke --verify
 
       - name: Build image
         id: build
@@ -185,18 +194,18 @@ jobs:
           # the other caches out of the repository's allowance.
           cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.arch) || '' }}
 
-      # The checks of the image run at the same time, next to the scan. Each is
-      # a function of the script, which says what it is about.
-      - name: Start the checks of the image that need no database
-        run: |
-          for check in sqlite broker secret-key compose; do
-            .github/scripts/background.sh start "$check" .github/scripts/check_image.sh "$check"
-          done
+      - name: Wait for the migrated database
+        wait: migration
+
+      # From here to the wait below, the scan and the checks of the image run at
+      # the same time: each names its containers and its ports apart from the
+      # others'.
 
       # amd64 only. Both images install the same Debian packages at the same
       # versions, so a second scan reports the same CVEs - and two SARIF uploads
       # sharing a category overwrite one another anyway.
       - name: Scan image for vulnerabilities (Trivy)
+        background: true
         if: matrix.arch == 'amd64'
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -212,6 +221,218 @@ jobs:
           # Persist the vuln DB across runs so we don't hit GHCR rate limits.
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db,public.ecr.aws/aquasecurity/trivy-db
 
+      # The image carries its own interpreter for the sake of its SQLite. On
+      # the default database, a SQLite the app warns about (common.W003) means
+      # the image went back to a distribution's.
+      - name: Check the image runs a SQLite the app supports
+        background: true
+        run: |
+          docker run --rm workspace:ci python -c \
+            'import sqlite3, sys; print("Python", sys.version.split()[0], "on SQLite", sqlite3.sqlite_version)'
+          out=$(docker run --rm --network host \
+            -e REDIS_URL=redis://127.0.0.1:6379 \
+            -e SECRET_KEY=smoke-test-key-not-secret \
+            workspace:ci python manage.py check 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          if grep -q 'common.W003' <<< "$out"; then
+            echo "The image runs a SQLite older than the app supports" >&2; exit 1
+          fi
+
+      - name: Run image against PostgreSQL and smoke HTTP endpoints
+        background: true
+        run: |
+          # --network host lets the container reach the postgres and redis
+          # services mapped on the runner at 127.0.0.1, AND lets the runner
+          # curl the gunicorn process at 127.0.0.1:8001 (8000 is the
+          # Compose deployment's).
+          docker run -d --name workspace-smoke --network host \
+            -e GUNICORN_BIND=127.0.0.1:8001 \
+            -e DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace \
+            -e REDIS_URL=redis://127.0.0.1:6379 \
+            -e ALLOWED_HOSTS=127.0.0.1,localhost \
+            -e SECRET_KEY=smoke-test-key-not-secret \
+            workspace:ci
+
+          trap 'echo "--- container logs ---"; \
+                docker logs workspace-smoke 2>&1 || true; \
+                docker rm -f workspace-smoke >/dev/null 2>&1 || true' EXIT
+
+          # Wait up to 90s for gunicorn (with gevent workers) to come up.
+          for i in $(seq 1 90); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8001/health/startup; then
+              echo "Container ready after ${i}s"
+              break
+            fi
+            sleep 1
+          done
+
+          # /health/startup hits the DB (SELECT 1) through the gevent pool.
+          # /health/ready hits DB+cache. /login renders a real template
+          # against PostgreSQL-backed contenttypes + permissions.
+          # The API answers compact JSON, {"status":"ok"} without whitespace;
+          # the regex takes the indented form as well.
+          curl -fsS http://127.0.0.1:8001/health/startup | grep -qE '"status"[[:space:]]*:[[:space:]]*"ok"'
+          curl -fsS http://127.0.0.1:8001/health/ready   | grep -qE '"status"[[:space:]]*:[[:space:]]*"ok"'
+          curl -fsS http://127.0.0.1:8001/login          | grep -q '<form'
+
+      - name: Run the worker and the scheduler from the image
+        background: true
+        run: |
+          # The worker gets a CPU limit below the runner's core count: Celery's
+          # own default would fork one child per core of the host, and the
+          # pool must be sized from the limit instead.
+          docker run -d --name workspace-worker --cpus 1 --network host \
+            -e PROCESS_TYPE=worker \
+            -e DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace \
+            -e REDIS_URL=redis://127.0.0.1:6379 \
+            -e SECRET_KEY=smoke-test-key-not-secret \
+            workspace:ci
+          docker run -d --name workspace-beat --network host \
+            -e PROCESS_TYPE=beat \
+            -e DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace \
+            -e REDIS_URL=redis://127.0.0.1:6379 \
+            -e SECRET_KEY=smoke-test-key-not-secret \
+            workspace:ci
+          # A single-node deployment runs the scheduler inside its one worker.
+          docker run -d --name workspace-worker-beat --cpus 1 --network host \
+            -e PROCESS_TYPE=worker \
+            -e CELERY_WORKER_BEAT=1 \
+            -e DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace \
+            -e REDIS_URL=redis://127.0.0.1:6379 \
+            -e SECRET_KEY=smoke-test-key-not-secret \
+            workspace:ci
+
+          trap 'for c in workspace-worker workspace-beat workspace-worker-beat; do
+                  echo "--- $c logs ---"; docker logs "$c" 2>&1 || true
+                  docker rm -f "$c" >/dev/null 2>&1 || true
+                done' EXIT
+
+          logged() { docker logs "$1" 2>&1 | grep -q "$2"; }
+          for i in $(seq 1 90); do
+            if logged workspace-worker ' ready\.' && logged workspace-beat 'beat: Starting' \
+              && logged workspace-worker-beat ' ready\.' && logged workspace-worker-beat 'beat: Starting'; then
+              echo "Worker and scheduler up after ${i}s"
+              break
+            fi
+            sleep 1
+          done
+
+          logged workspace-worker ' ready\.' \
+            || { echo "The worker never reported ready" >&2; exit 1; }
+          logged workspace-beat 'beat: Starting' \
+            || { echo "The scheduler never started" >&2; exit 1; }
+          logged workspace-worker 'concurrency: 1 (prefork)' \
+            || { echo "The worker pool was not sized from its 1-CPU limit" >&2; exit 1; }
+          logged workspace-worker-beat ' ready\.' \
+            || { echo "The worker with CELERY_WORKER_BEAT=1 never reported ready" >&2; exit 1; }
+          logged workspace-worker-beat 'beat: Starting' \
+            || { echo "CELERY_WORKER_BEAT=1 did not start the scheduler inside the worker" >&2; exit 1; }
+          if logged workspace-worker 'beat: Starting'; then
+            echo "The worker without CELERY_WORKER_BEAT started a scheduler" >&2; exit 1
+          fi
+
+      # On the in-memory broker every task is dropped, each process holding a
+      # queue of its own: the three must say so and stop, not run idle.
+      - name: Refuse to start on the in-memory broker
+        background: true
+        run: |
+          for process in web worker beat; do
+            status=0
+            out=$(timeout 90 docker run --rm \
+              -e PROCESS_TYPE="$process" \
+              -e ALLOWED_HOSTS=127.0.0.1,localhost \
+              -e SECRET_KEY=smoke-test-key-not-secret \
+              workspace:ci 2>&1) || status=$?
+            if [ "$status" -eq 0 ] || [ "$status" -eq 124 ]; then
+              echo "$out"; echo "PROCESS_TYPE=$process ran on the in-memory broker" >&2; exit 1
+            fi
+            grep -q 'core.E001' <<< "$out" \
+              || { echo "$out"; echo "PROCESS_TYPE=$process stopped without saying why" >&2; exit 1; }
+            echo "PROCESS_TYPE=$process refused to start (exit $status)"
+          done
+
+      # The image runs with DEBUG off unless told otherwise, so a missing key
+      # or one anyone can read must stop every process before it serves.
+      - name: Refuse to start without a secret key of its own
+        background: true
+        run: |
+          for key in "" "change-me-to-a-real-secret-key"; do
+            for process in web worker beat; do
+              status=0
+              out=$(timeout 90 docker run --rm \
+                -e PROCESS_TYPE="$process" \
+                -e SECRET_KEY="$key" \
+                -e REDIS_URL=redis://127.0.0.1:6379 \
+                workspace:ci 2>&1) || status=$?
+              if [ "$status" -eq 0 ] || [ "$status" -eq 124 ]; then
+                echo "$out"; echo "PROCESS_TYPE=$process ran with SECRET_KEY='$key'" >&2; exit 1
+              fi
+              grep -q 'SECRET_KEY is unset or still a published placeholder' <<< "$out" \
+                || { echo "$out"; echo "PROCESS_TYPE=$process stopped without saying why" >&2; exit 1; }
+              echo "PROCESS_TYPE=$process refused SECRET_KEY='$key' (exit $status)"
+            done
+          done
+
+      # The file the Docker Compose guide hands out, run as is on the image
+      # built above: what an operator gets from `docker compose up`.
+      - name: Run the reference Docker Compose deployment
+        background: true
+        env:
+          WORKSPACE_IMAGE: workspace:ci
+          SECRET_KEY: smoke-test-key-not-secret
+          ALLOWED_HOSTS: 127.0.0.1,localhost
+          COMPOSE_FILE: docs/deployments/docker-compose/docker-compose.yml
+          COMPOSE_PROJECT_NAME: workspace-compose
+        run: |
+          # The .env file an operator writes next to it. An interval entry first
+          # fires one interval after the scheduler starts: a short one is seen
+          # sooner.
+          echo "MAIL_SYNC_INTERVAL=5" > docs/deployments/docker-compose/.env
+
+          # Docker Hub's anonymous rate limit fails shared runners: the same
+          # image comes from the mirror, under the name the file asks for.
+          redis=$(docker compose config --images | grep redis)
+          docker pull -q "mirror.gcr.io/library/$redis"
+          docker tag "mirror.gcr.io/library/$redis" "$redis"
+
+          docker compose up -d
+          trap 'docker compose ps -a; docker compose logs --no-color || true
+                docker compose down -v -t 1 >/dev/null 2>&1 || true' EXIT
+
+          for i in $(seq 1 120); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8000/health/startup; then
+              echo "Compose deployment ready after ${i}s"
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/health/ready | grep -qE '"status"[[:space:]]*:[[:space:]]*"ok"'
+
+          # Sent from the web container, run by the worker, its result read
+          # back through Redis: the round trip of every task a request sends.
+          docker compose exec -T web python manage.py shell -c '
+          from workspace.celery import app
+          result = app.send_task("core.db_maintenance")
+          print("Task result:", result.get(timeout=60))
+          '
+
+          scheduled_ran() {
+            docker compose logs --no-color celery-worker 2>&1 \
+              | grep -q 'mail.sync_all_accounts\[.*\] succeeded'
+          }
+          for i in $(seq 1 120); do
+            if scheduled_ran; then
+              echo "The worker ran a task sent by the scheduler after ${i}s"
+              break
+            fi
+            sleep 1
+          done
+          scheduled_ran || { echo "No task from the scheduler reached the worker" >&2; exit 1; }
+
+      # Fails when one of them did: nothing is pushed below unless all passed.
+      - name: Wait for the scan and the checks
+        wait-all:
+
       - name: Upload Trivy SARIF to GitHub code scanning
         # always() so results upload even if an earlier step (e.g. smoke) fails.
         if: always() && matrix.arch == 'amd64'
@@ -219,19 +440,6 @@ jobs:
         with:
           sarif_file: trivy-results.sarif
           category: trivy-image
-
-      - name: Wait for the migration to PostgreSQL
-        run: .github/scripts/background.sh wait migration
-
-      - name: Start the checks of the image on the migrated database
-        run: |
-          for check in web worker; do
-            .github/scripts/background.sh start "$check" .github/scripts/check_image.sh "$check"
-          done
-
-      # Nothing is pushed below unless every one of them passed.
-      - name: Wait for the checks of the image
-        run: .github/scripts/background.sh wait sqlite broker secret-key web worker compose
 
       - name: Log in to GitHub Container Registry
         if: env.SHOULD_PUSH == 'true'
@@ -309,7 +517,6 @@ jobs:
   publish:
     name: Publish manifest
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     needs: [build]
     # `env` is not one of the contexts a job-level `if` can read, so the
     # SHOULD_PUSH condition is spelled out again here rather than reused.

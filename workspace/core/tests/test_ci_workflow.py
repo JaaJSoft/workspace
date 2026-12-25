@@ -24,8 +24,6 @@ from fnmatch import fnmatch
 from django.conf import settings
 
 WORKFLOW = settings.BASE_DIR / ".github" / "workflows" / "tests.yml"
-DOCKER_WORKFLOW = WORKFLOW.with_name("docker.yml")
-IMAGE_CHECKS = settings.BASE_DIR / ".github" / "scripts" / "check_image.sh"
 LOCK = settings.BASE_DIR / "uv.lock"
 
 IMAGE_RE = re.compile(
@@ -136,17 +134,3 @@ class MatrixCoverageTests(unittest.TestCase):
         self.assertEqual(
             set(root.glob(pattern)), set((root / "workspace").rglob("*.test.js"))
         )
-
-
-class ImageCheckTests(unittest.TestCase):
-    def test_every_check_of_the_image_is_started_and_waited_for(self):
-        """One started and never waited for fails without anyone knowing."""
-        checks = re.findall(
-            r"^check_([\w-]+)\(\)", IMAGE_CHECKS.read_text(encoding="utf-8"), re.M
-        )
-        workflow = DOCKER_WORKFLOW.read_text(encoding="utf-8")
-        started = re.findall(r"for check in ([\w -]+); do", workflow)
-        waited = re.search(r"background\.sh wait (sqlite[\w -]+)$", workflow, re.M)[1]
-
-        self.assertCountEqual(" ".join(started).split(), checks)
-        self.assertCountEqual(waited.split(), checks)

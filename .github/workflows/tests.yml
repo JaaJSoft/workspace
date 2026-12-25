@@ -26,7 +26,6 @@ on:
       - '!.github/**'
       - '.github/workflows/tests.yml'
       - '.github/actions/**'
-      - '.github/scripts/**'
       - '!.claude/**'
       - '!Dockerfile'
       - '!.dockerignore'
@@ -52,7 +51,6 @@ on:
       - '!.github/**'
       - '.github/workflows/tests.yml'
       - '.github/actions/**'
-      - '.github/scripts/**'
       - '!.claude/**'
       - '!Dockerfile'
       - '!.dockerignore'
@@ -142,8 +140,7 @@ jobs:
               - 'uv.lock'
               - '.github/workflows/tests.yml'
               - '.github/actions/**'
-              - '.github/scripts/**'
-            # The vector index and what its pgvector backend runs on, the
+                    # The vector index and what its pgvector backend runs on, the
             # vault envelope rotation, whose conditional UPDATE leans on
             # PostgreSQL's pre-update semantics, the accent-folding lookup,
             # whose PostgreSQL SQL calls f_unaccent, the array form of a long
@@ -209,8 +206,7 @@ jobs:
               - 'uv.lock'
               - '.github/workflows/tests.yml'
               - '.github/actions/**'
-              - '.github/scripts/**'
-            # The imports code, what it writes into (people, files) and the
+                    # The imports code, what it writes into (people, files) and the
             # shared plumbing, plus the dependency manifests.
             nextcloud:
               - 'workspace/imports/**'
@@ -367,14 +363,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # Poster frames, video metadata, faces in videos and the frames a
-      # vision model is shown run ffmpeg and ffprobe; their tests skip without
-      # the binaries, which would leave that code uncovered.
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
         with:
-          packages: ${{ contains(fromJSON('["ai", "files", "photos"]'), matrix.module) && '--no-install-recommends ffmpeg' || '' }}
           save-cache: ${{ github.event_name == 'push' && strategy.job-index == 0 }}
+
+      # Poster frames, video metadata, faces in videos and the frames a
+      # vision model is shown run ffmpeg and ffprobe; their tests skip without
+      # the binaries, which would leave that code uncovered.
+      - name: Install ffmpeg
+        if: contains(fromJSON('["ai", "files", "photos"]'), matrix.module)
+        uses: ./.github/actions/apt-install
+        timeout-minutes: 10
+        with:
+          packages: --no-install-recommends ffmpeg
 
       - name: Restore the migrated test database
         uses: ./.github/actions/test-database
@@ -479,6 +481,10 @@ jobs:
 
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
+
+      - name: Install davfs2
+        uses: ./.github/actions/apt-install
+        timeout-minutes: 10
         with:
           packages: davfs2
 
@@ -654,9 +660,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # As in the test matrix: the media tests of files run the binaries.
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
+
+      # As in the test matrix: the media tests of files run the binaries.
+      - name: Install ffmpeg
+        uses: ./.github/actions/apt-install
+        timeout-minutes: 10
         with:
           packages: --no-install-recommends ffmpeg
 

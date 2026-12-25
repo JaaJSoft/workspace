@@ -7,11 +7,6 @@ inputs:
   sync-args:
     description: The arguments of uv sync, space-separated.
     default: --frozen
-  packages:
-    description: >-
-      The Ubuntu packages the job needs too, with any apt-get install option,
-      space-separated. They install while Python does.
-    default: ''
   save-cache:
     description: >-
       Whether this job saves uv's download cache when the lockfile changed.
@@ -21,35 +16,6 @@ inputs:
 runs:
   using: composite
   steps:
-    # The Ubuntu archive hangs for minutes one run out of ten. The packages are
-    # those of one version of the runner's image, which brings what they need.
-    - name: Name the kept packages
-      if: inputs.packages != ''
-      id: debs
-      shell: bash
-      env:
-        PACKAGES: ${{ inputs.packages }}
-      run: |
-        echo "key=apt-$RUNNER_ARCH-${ImageOS:-none}-${ImageVersion:-none}-$(echo "$PACKAGES" | sha256sum | cut -c1-12)" >>"$GITHUB_OUTPUT"
-        echo "APT_DEBS=$RUNNER_TEMP/debs" >>"$GITHUB_ENV"
-
-    - name: Restore the kept packages
-      if: inputs.packages != ''
-      id: kept-debs
-      uses: actions/cache/restore@v6
-      with:
-        path: ${{ runner.temp }}/debs
-        key: ${{ steps.debs.outputs.key }}
-
-    - name: Start installing ${{ inputs.packages }}
-      if: inputs.packages != ''
-      shell: bash
-      env:
-        PACKAGES: ${{ inputs.packages }}
-      # The package list is split into words on purpose.
-      # shellcheck disable=SC2086
-      run: .github/scripts/background.sh start apt timeout 600 .github/scripts/apt_install.sh $PACKAGES
-
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
@@ -74,17 +40,3 @@ runs:
       # The argument list is split into words on purpose.
       # shellcheck disable=SC2086
       run: uv sync $SYNC_ARGS
-
-    # A package missing without a word would only show as skipped tests.
-    - name: Wait for ${{ inputs.packages }}
-      if: inputs.packages != ''
-      shell: bash
-      run: .github/scripts/background.sh wait apt
-
-    # Written from main alone, where every pull request reads them.
-    - name: Keep the packages
-      if: inputs.packages != '' && github.event_name == 'push' && steps.kept-debs.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
-      with:
-        path: ${{ runner.temp }}/debs
-        key: ${{ steps.debs.outputs.key }}

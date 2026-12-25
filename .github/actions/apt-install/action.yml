@@ -1,0 +1,93 @@
+name: Install Ubuntu packages
+description: >-
+  apt-get install on a GitHub-hosted runner, from the packages an earlier run
+  on main kept in the cache, or else from the Ubuntu archive, through a mirror
+  outside ubuntu.com when the runner cannot resolve the ubuntu.com hosts it is
+  configured with.
+
+inputs:
+  packages:
+    description: The packages to install, with any apt-get install option, space-separated.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The packages are those of one version of the runner's image, which brings
+    # part of what they need.
+    - name: Name the kept packages
+      id: name
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: echo "key=apt-$RUNNER_ARCH-$ImageOS-$ImageVersion-$(sha256sum <<<"$PACKAGES" | cut -c1-12)" >>"$GITHUB_OUTPUT"
+
+    - name: Restore the kept packages
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/debs
+        key: ${{ steps.name.outputs.key }}
+
+    # Without a source: knowing the same version from the archive, apt would
+    # download it from there all the same.
+    - name: Install the kept packages
+      id: kept
+      if: steps.cache.outputs.cache-hit == 'true'
+      continue-on-error: true
+      shell: bash
+      run: >-
+        sudo DEBIAN_FRONTEND=noninteractive apt-get
+        -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null
+        install -y --no-install-recommends "$RUNNER_TEMP"/debs/*.deb
+
+    - name: Install ${{ inputs.packages }}
+      if: steps.kept.outcome != 'success'
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        FALLBACK_MIRROR: https://mirrors.edge.kernel.org/ubuntu/
+      run: |
+        set -euo pipefail
+        # The runner reads the archive through the hosts listed in
+        # apt-mirrors.txt, all of them under ubuntu.com. When they stop
+        # resolving from the runner while every other host still does, apt
+        # waits out a DNS timeout per file on each of them in turn: the step
+        # hangs for most of an hour, then fails. Keep the hosts that resolve
+        # and add an official mirror outside ubuntu.com after them, which apt
+        # only reaches when every host before it failed - including one that
+        # resolved here and stops resolving a minute later.
+        mirrors=/etc/apt/apt-mirrors.txt
+        if [ -f "$mirrors" ]; then
+          kept=""
+          while IFS= read -r line || [ -n "$line" ]; do
+            host=$(printf '%s\n' "$line" | sed -nE 's#^[a-z+]+://([^/[:space:]]+).*#\1#p')
+            # A second run in the same job finds the fallback already listed.
+            case "$line" in "$FALLBACK_MIRROR"*) continue ;; esac
+            if [ -n "$host" ] && timeout 15 getent hosts "$host" >/dev/null; then
+              kept+="$line"$'\n'
+            else
+              echo "::warning title=Ubuntu archive::${host:-$line} does not resolve, apt falls back on ${FALLBACK_MIRROR}"
+            fi
+          done < "$mirrors"
+          printf '%s%s\tpriority:9\n' "$kept" "$FALLBACK_MIRROR" | sudo tee "$mirrors" >/dev/null
+        fi
+        sudo apt-get -o Acquire::Retries=3 update
+        # Downloaded where the cache takes them from: some images empty apt's
+        # own directory after every install.
+        debs="$RUNNER_TEMP/debs"
+        rm -rf "$debs"
+        mkdir -p "$debs/partial"
+        # The package list is split into words on purpose.
+        # shellcheck disable=SC2086
+        sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 \
+          -o Dir::Cache::archives="$debs" -o APT::Keep-Downloaded-Packages=true install -y $PACKAGES
+        sudo rm -rf "$debs/partial" "$debs/lock"
+
+    # Written from main alone, where every pull request reads them.
+    - name: Keep the packages
+      if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/debs
+        key: ${{ steps.name.outputs.key }}

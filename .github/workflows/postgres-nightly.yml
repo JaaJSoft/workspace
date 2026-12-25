@@ -42,9 +42,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # As in the test matrix: the media tests skip without ffmpeg.
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
+
+      # As in the test matrix: the media tests skip without the binaries.
+      - name: Install ffmpeg
+        uses: ./.github/actions/apt-install
+        timeout-minutes: 10
         with:
           packages: --no-install-recommends ffmpeg
 

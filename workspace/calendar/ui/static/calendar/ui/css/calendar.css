@@ -365,10 +365,10 @@
   padding: 0.5rem 1.5rem 3rem;
 }
 
-.agenda-loading {
-  display: flex;
-  justify-content: center;
-  padding: 3rem 1rem;
+/* Placeholder rows, drawn with the classes of the real ones. */
+.agenda-skeleton {
+  --cal-color: var(--color-base-300);
+  pointer-events: none;
 }
 
 /* Month banner, printed above the first day of each month. */

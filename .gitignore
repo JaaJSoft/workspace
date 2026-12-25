@@ -131,6 +131,7 @@ test_db*.sqlite3*
 /NUL
 .claude/*
 !.claude/skills/
+!.claude/rules/
 /thumbnails/
 /tmp/
 /faces/

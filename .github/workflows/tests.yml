@@ -14,7 +14,7 @@ name: Run Tests
 # github.ref is the branch on a push and refs/pull/<n>/merge on a PR.
 on:
   push:
-    branches: [ main, claude/dreamy-brown-373zmw ]
+    branches: [ main ]
     paths:
       - '**'
       - '!**.md'

@@ -33,6 +33,8 @@ os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
 from django.contrib.auth import get_user_model  # noqa: E402
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase  # noqa: E402
 
+from .browsers import launch  # noqa: E402
+
 E2E_ENABLED = os.environ.get("E2E", "").lower() in {"1", "true", "yes", "on"}
 
 # A phone: touch input and no hover, so ``hover:`` and ``group-hover:``
@@ -95,7 +97,7 @@ class PlaywrightTestCase(StaticLiveServerTestCase):
 
         cls._playwright = sync_playwright().start()
         browser_type = getattr(cls._playwright, cls.BROWSER_NAME)
-        cls.browser = browser_type.launch(headless=cls.HEADLESS)
+        cls.browser = launch(browser_type, headless=cls.HEADLESS)
 
     @classmethod
     def tearDownClass(cls):

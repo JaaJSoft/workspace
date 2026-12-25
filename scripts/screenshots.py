@@ -139,14 +139,13 @@ def demo_environment():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def chromium_path():
+def _launch(chromium):
+    from workspace.common.tests.e2e.browsers import launch
+
     explicit = os.environ.get("SCREENSHOTS_CHROMIUM")
     if explicit:
-        return explicit
-    default = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")) / "chromium"
-    if default.is_file():
-        return str(default)
-    return None  # let Playwright resolve its own managed install
+        return chromium.launch(executable_path=explicit)
+    return launch(chromium)
 
 
 def capture(base_url, context, only=None):
@@ -158,7 +157,7 @@ def capture(base_url, context, only=None):
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=chromium_path())
+        browser = _launch(p.chromium)
         ctx = browser.new_context(**CONTEXT_OPTIONS)
         page = ctx.new_page()
 

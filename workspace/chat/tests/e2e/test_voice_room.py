@@ -14,6 +14,7 @@ from playwright.sync_api import expect
 
 from workspace.chat.models import Conversation, ConversationMember
 from workspace.common.tests.e2e.base import PlaywrightTestCase
+from workspace.common.tests.e2e.browsers import launch
 
 
 class VoiceRoomNavigationTests(PlaywrightTestCase):
@@ -29,7 +30,8 @@ class VoiceRoomNavigationTests(PlaywrightTestCase):
         super().setUpClass()
         cls.browser.close()
         browser_type = getattr(cls._playwright, cls.BROWSER_NAME)
-        cls.browser = browser_type.launch(
+        cls.browser = launch(
+            browser_type,
             headless=cls.HEADLESS,
             args=[
                 "--use-fake-ui-for-media-stream",

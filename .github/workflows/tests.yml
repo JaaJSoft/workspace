@@ -71,6 +71,9 @@ concurrency:
 permissions:
   contents: read
 
+# The account runs some twenty jobs at a time, every workflow and every pull
+# request together: past that a job waits for a runner. So a job fills the four
+# cores of its runner (--parallel), and what takes seconds shares one.
 jobs:
   # Detects which parts of the tree changed so jobs that only exercise a
   # slice of it (ruff, djlint, JS unit tests, the davfs2 mount, the live
@@ -81,6 +84,7 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     name: Detect changed areas
+    timeout-minutes: 5
     outputs:
       python: ${{ steps.filter.outputs.python }}
       js: ${{ steps.filter.outputs.js }}
@@ -135,8 +139,8 @@ jobs:
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/tests.yml'
-              - '.github/actions/apt-install/**'
-            # The vector index and what its pgvector backend runs on, the
+              - '.github/actions/**'
+                    # The vector index and what its pgvector backend runs on, the
             # vault envelope rotation, whose conditional UPDATE leans on
             # PostgreSQL's pre-update semantics, the accent-folding lookup,
             # whose PostgreSQL SQL calls f_unaccent, the array form of a long
@@ -201,8 +205,8 @@ jobs:
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/tests.yml'
-              - '.github/actions/apt-install/**'
-            # The imports code, what it writes into (people, files) and the
+              - '.github/actions/**'
+                    # The imports code, what it writes into (people, files) and the
             # shared plumbing, plus the dependency manifests.
             nextcloud:
               - 'workspace/imports/**'
@@ -250,32 +254,10 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
-    name: Lint (ruff)
+    name: Lint
     needs: changes
-    if: needs.changes.outputs.python == 'true'
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      # ruff-action resolves the ruff version from the exact pin in
-      # pyproject.toml, so CI and local runs always use the same release.
-      - name: Ruff check
-        uses: astral-sh/ruff-action@v4.1.0
-        with:
-          args: check --output-format=github
-
-      - name: Ruff format check
-        uses: astral-sh/ruff-action@v4.1.0
-        with:
-          args: format --check --diff
-
-  djlint:
-    runs-on: ubuntu-latest
-    name: Lint (djlint)
-    needs: changes
-    if: needs.changes.outputs.templates == 'true'
+    if: needs.changes.outputs.python == 'true' || needs.changes.outputs.templates == 'true'
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -285,168 +267,28 @@ jobs:
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
 
+      - name: Ruff check
+        if: needs.changes.outputs.python == 'true'
+        run: uv run ruff check --output-format=github
+
+      - name: Ruff format check
+        if: ${{ !cancelled() && needs.changes.outputs.python == 'true' }}
+        run: uv run ruff format --check --diff
+
       - name: djlint check
+        if: ${{ !cancelled() && needs.changes.outputs.templates == 'true' }}
         run: |
           uv run djlint workspace --lint
           uv run djlint workspace --check
 
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # Each entry pins a per-module line+branch coverage floor, rounded
-        # down to the nearest multiple of 5 and sitting at least 3 points
-        # below the current baseline to absorb flakiness.
-        # To raise a threshold, update the number here - never lower it.
-        include:
-          - module: ai
-            min_coverage: 55
-          - module: calendar
-            min_coverage: 75
-          - module: chat
-            min_coverage: 55
-          - module: common
-            min_coverage: 75
-          - module: core
-            min_coverage: 45
-          - module: dashboard
-            min_coverage: 95
-          - module: files
-            min_coverage: 65
-          - module: imports
-            min_coverage: 90
-          - module: mail
-            min_coverage: 55
-          - module: notes
-            min_coverage: 45
-          - module: notifications
-            min_coverage: 80
-          - module: people
-            min_coverage: 90
-          - module: photos
-            min_coverage: 95
-          - module: projects
-            min_coverage: 85
-          - module: users
-            min_coverage: 85
-          - module: vault
-            min_coverage: 95
-    name: Tests (${{ matrix.module }})
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up the Python environment
-        uses: ./.github/actions/python-env
-
-      # Poster frames, video metadata, faces in videos and the frames a
-      # vision model is shown run ffmpeg and ffprobe; their tests skip without
-      # the binaries, which would leave that code uncovered.
-      - name: Install ffmpeg
-        if: contains(fromJSON('["ai", "files", "photos"]'), matrix.module)
-        uses: ./.github/actions/apt-install
-        timeout-minutes: 10
-        with:
-          packages: --no-install-recommends ffmpeg
-
-      - name: Run Django test suite with coverage
-        env:
-          PYTHONWARNINGS: default
-        run: |
-          uv run coverage run manage.py test workspace.${{ matrix.module }} -v 2
-
-      - name: Module coverage report
-        if: always()
-        run: |
-          uv run coverage combine || true
-          uv run coverage report \
-            --include='workspace/${{ matrix.module }}/*' \
-            --fail-under=${{ matrix.min_coverage }}
-
-  e2e:
-    # Pinned to the Ubuntu release of the container below, never ubuntu-latest:
-    # setup-python takes its interpreter from the host's tool cache, built
-    # against the host's OpenSSL, and runs it inside the container. On a newer
-    # host `import ssl` fails with "version `OPENSSL_3.x' not found".
-    runs-on: ubuntu-24.04
-    # The official Playwright image ships Chromium and its system libraries,
-    # so the job skips `playwright install --with-deps` entirely. The image tag
-    # must match the playwright version pinned in uv.lock - the Python package
-    # only drives the browser build it was released with. core's
-    # test_ci_workflow pins the two together, and the runner to the image.
-    container:
-      image: mcr.microsoft.com/playwright/python:v1.66.0-noble
-    strategy:
-      fail-fast: false
-      matrix:
-        # Only modules that actually have tests/e2e/ test cases.
-        module:
-          - calendar
-          - chat
-          - common
-          - core
-          - dashboard
-          - files
-          - imports
-          - mail
-          - notes
-          - people
-          - photos
-          - projects
-          - users
-          - vault
-    name: E2E (${{ matrix.module }})
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up the Python environment
-        uses: ./.github/actions/python-env
-
-      - name: Run E2E tests
-        env:
-          E2E: '1'
-          PYTHONWARNINGS: default
-          # The Playwright image runs this job as root while $HOME is
-          # /github/home, owned by pwuser. Firefox refuses to start in that
-          # situation and prints this exact workaround; Chromium does not care,
-          # which is why it only surfaced when a suite first drove Firefox.
-          HOME: /root
-        run: |
-          uv run python manage.py test workspace.${{ matrix.module }}.tests.e2e -v 2
-
   js:
     runs-on: ubuntu-latest
+    name: JS unit tests
     needs: changes
     if: needs.changes.outputs.js == 'true'
-    # A suite takes seconds; a test awaiting a promise nobody resolves keeps
+    # The suites take seconds; a test awaiting a promise nobody resolves keeps
     # node alive until GitHub's six-hour cap otherwise.
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        # Only modules that actually have tests/js/ test cases.
-        module:
-          - calendar
-          - chat
-          - common
-          - core
-          - dashboard
-          - files
-          - imports
-          - mail
-          - notes
-          - people
-          - photos
-          - projects
-          - users
-          - vault
-    name: JS (${{ matrix.module }})
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -463,18 +305,174 @@ jobs:
       # library, which the built bundle closes over where nothing can see it.
       # Without this the test skips, and a skipped guard is no guard.
       - name: Install frontend dependencies
-        if: matrix.module == 'vault'
         run: npm ci
         working-directory: scripts/frontend
 
+      # node runs the files side by side, one process per core.
       - name: Run JS unit tests
-        run: node --test "workspace/${{ matrix.module }}/tests/js/**/*.test.js"
+        run: node --test "workspace/*/tests/js/**/*.test.js"
+
+  test:
+    runs-on: ubuntu-latest
+    name: Tests (${{ matrix.module }})
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The longest first: they start before the others wait for a runner.
+        # Each entry pins a per-module line+branch coverage floor, rounded
+        # down to the nearest multiple of 5 and sitting at least 3 points
+        # below the current baseline to absorb flakiness.
+        # To raise a threshold, update the number here - never lower it.
+        include:
+          - module: photos
+            min_coverage: 95
+          - module: files
+            min_coverage: 65
+          - module: mail
+            min_coverage: 55
+          - module: common
+            min_coverage: 75
+          - module: core
+            min_coverage: 45
+          - module: ai
+            min_coverage: 55
+          - module: projects
+            min_coverage: 85
+          - module: calendar
+            min_coverage: 75
+          - module: vault
+            min_coverage: 95
+          - module: chat
+            min_coverage: 55
+          - module: imports
+            min_coverage: 90
+          - module: users
+            min_coverage: 85
+          - module: people
+            min_coverage: 90
+          - module: notes
+            min_coverage: 45
+          - module: dashboard
+            min_coverage: 95
+          - module: notifications
+            min_coverage: 80
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up the Python environment
+        uses: ./.github/actions/python-env
+        with:
+          save-cache: ${{ github.event_name == 'push' && strategy.job-index == 0 }}
+
+      # Poster frames, video metadata, faces in videos and the frames a
+      # vision model is shown run ffmpeg and ffprobe; their tests skip without
+      # the binaries, which would leave that code uncovered.
+      - name: Install ffmpeg
+        if: contains(fromJSON('["ai", "files", "photos"]'), matrix.module)
+        uses: ./.github/actions/apt-install
+        timeout-minutes: 10
+        with:
+          packages: --no-install-recommends ffmpeg
+
+      - name: Restore the migrated test database
+        uses: ./.github/actions/test-database
+        with:
+          save: ${{ strategy.job-index == 0 }}
+
+      - name: Run Django test suite with coverage
+        env:
+          PYTHONWARNINGS: default
+        run: |
+          uv run coverage run manage.py test workspace.${{ matrix.module }} --parallel -v 2
+
+      - name: Module coverage report
+        if: always()
+        run: |
+          uv run coverage combine -q || true
+          uv run coverage report \
+            --include='workspace/${{ matrix.module }}/*' \
+            --fail-under=${{ matrix.min_coverage }}
+
+  e2e:
+    # Pinned to the Ubuntu release of the container below, never ubuntu-latest:
+    # setup-python takes its interpreter from the host's tool cache, built
+    # against the host's OpenSSL, and runs it inside the container. On a newer
+    # host `import ssl` fails with "version `OPENSSL_3.x' not found".
+    runs-on: ubuntu-24.04
+    # The official Playwright image ships its browsers and their system
+    # libraries, so the job skips `playwright install --with-deps` entirely.
+    # Firefox and WebKit included: the vault's crypto tests replay their
+    # vectors in all three, and skip the ones that are missing. The image tag
+    # must match the playwright version pinned in uv.lock - the Python package
+    # only drives the browser build it was released with. core's
+    # test_ci_workflow pins the two together, and the runner to the image.
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.66.0-noble
+    name: E2E (${{ matrix.module }}${{ matrix.files && format(', {0}', matrix.files) }})
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only modules that actually have tests/e2e/ test cases, the longest
+        # first. The vault takes two jobs: its files are cut on their first
+        # letter, one pattern being the opposite of the other.
+        include:
+          - module: vault
+            files: test_[e-l]*.py
+          - module: vault
+            files: test_[!e-l]*.py
+          - module: files
+          - module: chat
+          - module: photos
+          - module: core
+          - module: users
+          - module: people
+          - module: notes
+          - module: projects
+          - module: calendar
+          - module: mail
+          - module: common
+          - module: dashboard
+          - module: imports
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up the Python environment
+        uses: ./.github/actions/python-env
+        with:
+          save-cache: ${{ github.event_name == 'push' && strategy.job-index == 0 }}
+
+      # The image's SQLite is not the runner's, so it has a database of its own.
+      - name: Restore the migrated test database
+        uses: ./.github/actions/test-database
+        with:
+          save: ${{ strategy.job-index == 0 }}
+
+      - name: Run E2E tests
+        env:
+          E2E: '1'
+          PYTHONWARNINGS: default
+          # The Playwright image runs this job as root while $HOME is
+          # /github/home, owned by pwuser. Firefox refuses to start in that
+          # situation and prints this exact workaround; Chromium does not care,
+          # which is why it only surfaced when a suite first drove Firefox.
+          HOME: /root
+        run: |
+          uv run python manage.py test workspace.${{ matrix.module }}.tests.e2e -p '${{ matrix.files || 'test*.py' }}' --parallel -v 2
 
   webdav-mount:
     runs-on: ubuntu-latest
     name: WebDAV (davfs2 mount)
     needs: changes
     if: needs.changes.outputs.webdav == 'true'
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -489,6 +487,9 @@ jobs:
         timeout-minutes: 10
         with:
           packages: davfs2
+
+      - name: Restore the migrated test database
+        uses: ./.github/actions/test-database
 
       # The test runner already wraps mount.davfs in `sudo -n` when the
       # binary is not SUID; the GitHub-hosted runner ships with passwordless
@@ -511,6 +512,7 @@ jobs:
     name: Imports (live Nextcloud)
     needs: changes
     if: needs.changes.outputs.nextcloud == 'true'
+    timeout-minutes: 15
     services:
       nextcloud:
         # Pulled through mirror.gcr.io: anonymous Docker Hub pulls from shared
@@ -531,6 +533,9 @@ jobs:
 
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
+
+      - name: Restore the migrated test database
+        uses: ./.github/actions/test-database
 
       # The container answers HTTP before its first-run install is over.
       - name: Wait for Nextcloud to finish installing
@@ -568,6 +573,7 @@ jobs:
     name: Mail (live IMAP)
     needs: changes
     if: needs.changes.outputs.mail == 'true'
+    timeout-minutes: 15
     services:
       imap:
         # Pulled through mirror.gcr.io: anonymous Docker Hub pulls from shared
@@ -586,6 +592,9 @@ jobs:
 
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
+
+      - name: Restore the migrated test database
+        uses: ./.github/actions/test-database
 
       - name: Start the IMAP server without extensions
         run: |
@@ -620,7 +629,7 @@ jobs:
         run: |
           uv run python manage.py test workspace.mail.tests.test_imap_live -v 2
 
-  # moto runs the object storage tests in every Django job. Here the same cases
+  # moto runs the object storage tests in the test matrix. Here the same cases
   # run against a real S3-compatible server, where an implementation's edge
   # cases live: conditional writes, multipart rules, keys that name a
   # directory. versitygw is configured from the environment alone, so it runs
@@ -630,6 +639,7 @@ jobs:
     name: Storage (live S3)
     needs: changes
     if: needs.changes.outputs.storage == 'true'
+    timeout-minutes: 15
     services:
       s3:
         # Pulled through mirror.gcr.io, see the nextcloud service above.
@@ -652,6 +662,16 @@ jobs:
 
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
+
+      # As in the test matrix: the media tests of files run the binaries.
+      - name: Install ffmpeg
+        uses: ./.github/actions/apt-install
+        timeout-minutes: 10
+        with:
+          packages: --no-install-recommends ffmpeg
+
+      - name: Restore the migrated test database
+        uses: ./.github/actions/test-database
 
       # The service container answers once it listens; an anonymous request
       # gets a 403, which is enough to know it is up.
@@ -677,64 +697,18 @@ jobs:
         run: |
           uv run python manage.py test workspace.common.tests.test_storage workspace.files.tests.test_object_storage workspace.files.tests.test_verify_file_storage workspace.files.tests.test_relocations workspace.files.tests.test_signed_downloads workspace.files.tests.test_storage_migration workspace.core.tests.test_copy_blobs -v 2
 
-  # The files suite a second time, every blob of it in a bucket: the same
-  # tests on both backends is what keeps them behaving alike. Tests that can
-  # only hold on a disk skip themselves (common.tests.media).
-  files-s3:
-    runs-on: ubuntu-latest
-    name: Tests (files on S3)
-    needs: changes
-    if: needs.changes.outputs.storage == 'true'
-    services:
-      s3:
-        # Pulled through mirror.gcr.io, see the nextcloud service above.
-        image: mirror.gcr.io/versity/versitygw:v1.8.0
-        env:
-          ROOT_ACCESS_KEY_ID: ci-s3-user
-          ROOT_SECRET_ACCESS_KEY: ci-s3-password-7d1e
-          VGW_BACKEND: posix
-          VGW_BACKEND_ARG: /tmp/vgw
-          # The runner prints a service's output after the job: a line per
-          # request would bury the test report under thousands of them.
-          VGW_QUIET: 'true'
-        ports:
-          - 7070:7070
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up the Python environment
-        uses: ./.github/actions/python-env
-
-      - name: Wait for the S3 server
-        run: |
-          for _ in $(seq 1 30); do
-            if curl -sS -o /dev/null http://localhost:7070/; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "The S3 server did not come up in time" >&2
-          exit 1
-
-      # As in the files job of the test matrix: the media tests run the
-      # binaries.
-      - name: Install ffmpeg
-        uses: ./.github/actions/apt-install
-        timeout-minutes: 10
-        with:
-          packages: --no-install-recommends ffmpeg
-
+      # The files suite a second time, every blob of it in a bucket: the same
+      # tests on both backends is what keeps them behaving alike. Tests that can
+      # only hold on a disk skip themselves (common.tests.media).
       - name: Run the files tests with every blob on the S3 server
+        if: ${{ !cancelled() }}
         env:
           WORKSPACE_TEST_STORAGE: s3
           WORKSPACE_S3_ENDPOINT_URL: http://localhost:7070
           WORKSPACE_S3_ACCESS_KEY_ID: ci-s3-user
           WORKSPACE_S3_SECRET_ACCESS_KEY: ci-s3-password-7d1e
           PYTHONWARNINGS: default
-        run: uv run python manage.py test workspace.files -v 2
+        run: uv run python manage.py test workspace.files --parallel -v 2
 
   # Every other job keeps its event logs in memory and wakes its streams in
   # the same process, so this is the one place the Redis half runs: the log as
@@ -745,6 +719,7 @@ jobs:
     name: Stream (live Redis)
     needs: changes
     if: needs.changes.outputs.stream == 'true'
+    timeout-minutes: 15
     services:
       redis:
         # Pulled through mirror.gcr.io, see the nextcloud service above. The
@@ -766,6 +741,9 @@ jobs:
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
 
+      - name: Restore the migrated test database
+        uses: ./.github/actions/test-database
+
       - name: Run the stream tests against the Redis server
         env:
           # Named apart from REDIS_URL on purpose: the cache and the sessions
@@ -785,6 +763,7 @@ jobs:
     name: Vectors (pgvector)
     needs: changes
     if: needs.changes.outputs.vectors == 'true'
+    timeout-minutes: 15
     services:
       postgres:
         # Pulled through mirror.gcr.io, see the nextcloud service above.

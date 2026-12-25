@@ -10,14 +10,16 @@ runner has to be the image's Ubuntu release too: setup-python hands the
 container an interpreter built for the host, linked against the host's
 OpenSSL, and `import ssl` fails when the container's is older.
 
-The E2E and JS jobs also enumerate their modules by hand, so a module whose
+The Django and E2E jobs also enumerate their modules by hand, so a module whose
 tests land after the matrix was written is never run - and the workflow stays
-green while doing it. Those lists are checked against the tree here.
+green while doing it. Those lists are checked against the tree here, and so is
+the pattern the JS job finds its files with.
 """
 
 import re
 import tomllib
 import unittest
+from fnmatch import fnmatch
 
 from django.conf import settings
 
@@ -37,7 +39,9 @@ UBUNTU_RUNNERS = {
     "resolute": "ubuntu-26.04",
 }
 JOB_RE = re.compile(r"^  (?P<name>[\w-]+):\n(?P<body>(?:(?:    .*)?\n)*)", re.M)
-MATRIX_MODULES_RE = re.compile(r"^ +module:\n(?P<items>(?:^ +- [\w.-]+\n)+)", re.M)
+MATRIX_ENTRY_RE = re.compile(
+    r"^ +- module: (?P<module>\w+)\n(?: +files: (?P<files>\S+)\n)?", re.M
+)
 
 
 def _locked_playwright_version():
@@ -55,20 +59,23 @@ def _job_body(job):
     )
 
 
-def _matrix_modules(job):
-    """The `module:` list of a workflow job, as a set."""
-    items = MATRIX_MODULES_RE.search(_job_body(job))["items"]
-    return {line.strip(" -") for line in items.splitlines()}
+def _matrix(job):
+    """The entries of a workflow job's matrix: a module, and which of its test
+    files."""
+    return [
+        (m["module"], m["files"] or "test*.py")
+        for m in MATRIX_ENTRY_RE.finditer(_job_body(job))
+    ]
 
 
-def _modules_with_tests(subdir, pattern):
-    """Modules holding at least one `tests/<subdir>/` file matching `pattern`."""
+def _test_files(browser):
+    """The (module, name) of every test file, the browser ones or the others."""
     root = settings.BASE_DIR / "workspace"
-    return {
-        module.name
-        for module in root.iterdir()
-        if module.is_dir() and any((module / "tests" / subdir).rglob(pattern))
-    }
+    return [
+        (path.relative_to(root).parts[0], path.name)
+        for path in root.glob("*/tests/**/test_*.py")
+        if ("e2e" in path.parts) == browser
+    ]
 
 
 class PlaywrightImageTests(unittest.TestCase):
@@ -93,16 +100,37 @@ class PlaywrightImageTests(unittest.TestCase):
 
 
 class MatrixCoverageTests(unittest.TestCase):
-    def test_js_matrix_lists_every_module_with_js_tests(self):
-        self.assertEqual(
-            _matrix_modules("js"),
-            _modules_with_tests("js", "*.test.js"),
-            "update the `js` matrix in tests.yml - a module's JS tests are unrun or its job is empty",
-        )
+    def test_every_test_file_runs_in_one_job_of_its_matrix(self):
+        for job, files in (
+            ("test", _test_files(browser=False)),
+            ("e2e", _test_files(browser=True)),
+        ):
+            entries = _matrix(job)
+            for module, name in files:
+                with self.subTest(job=job, module=module, file=name):
+                    jobs = [
+                        entry
+                        for entry in entries
+                        if entry[0] == module and fnmatch(name, entry[1])
+                    ]
+                    self.assertEqual(
+                        len(jobs), 1, f"update the `{job}` matrix in tests.yml"
+                    )
 
-    def test_e2e_matrix_lists_every_module_with_e2e_tests(self):
+    def test_no_job_of_a_matrix_is_empty(self):
+        for job, files in (
+            ("test", _test_files(browser=False)),
+            ("e2e", _test_files(browser=True)),
+        ):
+            for module, pattern in _matrix(job):
+                with self.subTest(job=job, module=module, files=pattern):
+                    self.assertTrue(
+                        any(m == module and fnmatch(n, pattern) for m, n in files)
+                    )
+
+    def test_the_js_job_finds_every_js_test(self):
+        pattern = re.search(r'node --test "(?P<glob>[^"]+)"', _job_body("js"))["glob"]
+        root = settings.BASE_DIR
         self.assertEqual(
-            _matrix_modules("e2e"),
-            _modules_with_tests("e2e", "test_*.py"),
-            "update the `e2e` matrix in tests.yml - a module's E2E tests are unrun or its job is empty",
+            set(root.glob(pattern)), set((root / "workspace").rglob("*.test.js"))
         )

@@ -7,6 +7,11 @@ inputs:
   sync-args:
     description: The arguments of uv sync, space-separated.
     default: --frozen
+  save-cache:
+    description: >-
+      Whether this job saves uv's download cache when the lockfile changed.
+      Packing it takes half a minute, so one job per kind of runner is enough.
+    default: 'false'
 
 runs:
   using: composite
@@ -16,8 +21,17 @@ runs:
       with:
         python-version: '3.14'
 
+    # uv hard-links the packages out of its cache, which takes both on one
+    # filesystem. In a container job the runner's temporary directory, setup-uv's
+    # default, is a mount of its own: uv then copies them, ten times slower.
+    - name: Keep uv's cache next to the checkout
+      shell: bash
+      run: echo "UV_CACHE_DIR=$(dirname "$GITHUB_WORKSPACE")/uv-cache" >>"$GITHUB_ENV"
+
     - name: Set up uv
       uses: astral-sh/setup-uv@v10.4.2
+      with:
+        save-cache: ${{ inputs.save-cache }}
 
     - name: Install dependencies
       shell: bash

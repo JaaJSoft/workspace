@@ -19,6 +19,7 @@ import unittest
 from django.test import override_settings
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
+from workspace.common.tests.e2e.browsers import is_installed, launch
 
 VECTORS = json.loads(
     (pathlib.Path(__file__).resolve().parent.parent / "crypto_vectors.json").read_text(
@@ -221,10 +222,7 @@ class EngineChecks:
         # missing browser.
         try:
             with sync_playwright() as probe:
-                executable = pathlib.Path(
-                    getattr(probe, cls.BROWSER_NAME).executable_path
-                )
-            installed = executable.exists()
+                installed = is_installed(getattr(probe, cls.BROWSER_NAME))
         except Exception:  # pragma: no cover - depends on the machine
             installed = False
         if not installed:
@@ -387,7 +385,8 @@ class CryptoBundleBrowserTests(EngineChecks, PlaywrightTestCase):
         insecure origin.
         """
         port = self.live_server_url.rsplit(":", 1)[1]
-        browser = self._playwright.chromium.launch(
+        browser = launch(
+            self._playwright.chromium,
             headless=self.HEADLESS,
             args=["--host-resolver-rules=MAP vault-insecure.test 127.0.0.1"],
         )

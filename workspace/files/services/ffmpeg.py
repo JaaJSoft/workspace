@@ -14,7 +14,10 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from contextlib import ExitStack, contextmanager
+from fractions import Fraction
+from itertools import pairwise
 
 from workspace.common.storage.backend import BlobTooLarge
 
@@ -91,6 +94,18 @@ def input_args(path):
     ]
 
 
+def _output(command, timeout):
+    """What *command* prints, its errors left out: a damaged video has ffmpeg
+    write a few lines for each packet, hundreds of MB to hold for nothing."""
+    return subprocess.run(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+        check=True,
+    ).stdout
+
+
 def probe(path, *, timeout=PROBE_TIMEOUT):
     """ffprobe's report on the container and the streams of the file at *path*."""
     if not FFPROBE:
@@ -106,10 +121,7 @@ def probe(path, *, timeout=PROBE_TIMEOUT):
         *input_args(path),
     ]
     try:
-        result = subprocess.run(
-            command, capture_output=True, timeout=timeout, check=True
-        )
-        report = json.loads(result.stdout or b"{}")
+        report = json.loads(_output(command, timeout) or b"{}")
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
         raise MediaToolError(str(exc)) from exc
     if not isinstance(report, dict):
@@ -242,12 +254,122 @@ def extract_frame(path, *, at, max_size, timeout=FRAME_TIMEOUT):
         "pipe:1",
     ]
     try:
-        result = subprocess.run(
-            command, capture_output=True, timeout=timeout, check=True
-        )
+        return _output(command, timeout)
     except (subprocess.SubprocessError, OSError) as exc:
         raise MediaToolError(str(exc)) from exc
-    return result.stdout
+
+
+# The unit types, in a codec's stream, of the pictures that decode without any
+# other. The container's own keyframe flag says less: in H.264 it also marks
+# where an open GOP or an intra refresh starts, which a decoder asked for the
+# keyframes alone may leave out.
+_STANDALONE_UNITS = {"h264": "5", "hevc": "16-21"}
+
+# A video can hold millions of pictures of a few bytes: their times would fill
+# the memory. This many is one a second for a day.
+_MAX_KEYFRAMES = 100_000
+
+
+def keyframe_times(path, report, *, limit=_MAX_KEYFRAMES, timeout=PROBE_TIMEOUT):
+    """When the pictures of the video at *path* that decode without any other
+    are shown, in ffmpeg's clock (see :func:`sample_frames`), in order. The
+    first *limit* of them.
+
+    Empty for a codec they are not told apart in, or when they cannot be
+    listed. The file is read, nothing is decoded.
+    """
+    units = _STANDALONE_UNITS.get(video_stream(report).get("codec_name"))
+    if units is None or not FFMPEG:
+        return []
+    command = [
+        FFMPEG,
+        "-nostdin",
+        "-v",
+        "error",
+        *input_args(path),
+        "-an",
+        "-sn",
+        "-dn",
+        "-c",
+        "copy",
+        "-bsf:v",
+        f"filter_units=pass_types={units}",
+        "-frames:v",
+        str(limit),
+        "-f",
+        "framecrc",
+        "pipe:1",
+    ]
+    try:
+        return _packet_times(_output(command, timeout).decode("ascii"))
+    except subprocess.SubprocessError, OSError, ValueError, IndexError:
+        return []
+
+
+def _packet_times(listing):
+    """The time of each packet of a framecrc *listing*, in order.
+
+    The line ``#tb 0: 1/19200`` gives the unit of the times, and a packet reads
+    ``stream, dts, pts, duration, size, checksum``. One before zero is left
+    out: a trimmed video keeps the pictures its first one is decoded from, and
+    no player shows them.
+    """
+    unit, times = Fraction(0), []
+    for line in listing.splitlines():
+        if line.startswith("#tb"):
+            unit = Fraction(line.partition(":")[2].strip())
+        elif not line.startswith("#"):
+            times.append(float(int(line.split(",")[2]) * unit))
+    return sorted(at for at in times if at >= 0)
+
+
+# How much longer than the pace asked for the video may go without a keyframe:
+# one every 30 frames, at 29.97 a second, is one every 1.001 s.
+_KEYFRAME_TOLERANCE = 1.05
+# Seconds between two keyframes, on average, below which the pictures between
+# them are too few to be worth leaving out. Some cameras write nothing else.
+_KEYFRAME_MIN_SPACING = 0.25
+
+
+def _keyframe_slack(path, report, interval, timeout):
+    """How early or late a frame may be taken, in seconds, for the video at
+    *path* to be read from its keyframes alone at a pace of *interval*.
+
+    None when it has to be decoded whole: its keyframes are too far apart, too
+    close together, or unknown. And when it has only one, a clip too short for
+    the pace to tell: every change of scene in it would go unseen.
+    """
+    length = duration(report)
+    if length is None:
+        return None
+    most = int(min(length / _KEYFRAME_MIN_SPACING, _MAX_KEYFRAMES))
+    times = keyframe_times(path, report, limit=most + 1, timeout=timeout)
+    if not 2 <= len(times) <= most:
+        return None
+    # Nothing stands before the first one: the frame due at the start waits for
+    # it, twice as late as between two keyframes.
+    stretches = pairwise([-times[0], *times, length])
+    longest = max(after - before for before, after in stretches)
+    return longest / 2 if longest <= interval * _KEYFRAME_TOLERANCE else None
+
+
+def _selection(interval, slack, scene, scene_gap):
+    """The expression by which ffmpeg's ``select`` filter takes a frame.
+
+    Its register 0 holds when the next one is due. A frame taken within *slack*
+    of that leaves the due times after it where they were, so that keyframes
+    met early or late do not change how many are taken.
+    """
+    restart = "isnan(prev_selected_t)"
+    if scene is not None:
+        # The scene score compares every decoded frame with the one before:
+        # only asked for when wanted.
+        restart += f"+gt(scene,{scene})*gte(t-prev_selected_t,{scene_gap:.3f})"
+    return (
+        f"if({restart},st(0,t+{interval:.3f}),"
+        f"if(gte(t,ld(0)-{slack:.3f}),"
+        f"st(0,max(ld(0),t-{slack:.3f})+{interval:.3f})))"
+    )
 
 
 _PTS_TIME = re.compile(rb"\bpts_time:\s*(-?[0-9.]+)")
@@ -255,6 +377,7 @@ _PTS_TIME = re.compile(rb"\bpts_time:\s*(-?[0-9.]+)")
 
 def sample_frames(
     path,
+    report,
     on_frame,
     *,
     size,
@@ -266,12 +389,18 @@ def sample_frames(
 ):
     """Hand frames of the video at *path* to *on_frame*; return their times.
 
-    A frame is taken at the start, then whenever *interval* seconds have
-    passed since the last one taken. With *scene*, one is also taken at every
-    scene change (ffmpeg's scene score above *scene*) at least *scene_gap*
-    seconds after the last one. At most *max_frames* are taken, from the
-    start: the budget runs out before the end of a video with more scene
-    changes than it allows.
+    *report* is what :func:`probe` says of the video. A frame is taken at the
+    start, then whenever *interval* seconds have passed since the last one
+    taken. With *scene*, one is also taken at every scene change (ffmpeg's
+    scene score above *scene*) at least *scene_gap* seconds after the last one.
+    At most *max_frames* are taken, from the start: the budget runs out before
+    the end of a video with more scene changes than it allows.
+
+    A video that has a keyframe at least every *interval* seconds is read from
+    those alone, a few pictures to decode where it holds hundreds. Frames are
+    taken at the same pace, each within half the time between two keyframes of
+    when it was due. A scene change is seen at the first keyframe after it, and
+    what comes after the last keyframe is not.
 
     *on_frame* receives ``(index, pixels)``: RGB24 bytes of exactly *size*
     (width, height, see :func:`display_size` and :func:`fit`), displayed the
@@ -283,11 +412,20 @@ def sample_frames(
     if not FFMPEG:
         raise MediaToolError("ffmpeg is not installed")
     width, height = size
-    selection = f"isnan(prev_selected_t)+gte(t-prev_selected_t,{interval:.3f})"
-    if scene is not None:
-        # The scene score compares every decoded frame with the one before:
-        # only asked for when wanted.
-        selection += f"+gt(scene,{scene})*gte(t-prev_selected_t,{scene_gap:.3f})"
+    deadline = time.monotonic() + timeout
+    decoder = []
+    # A file can be made to take long to list: what is left of the time has to
+    # be enough to decode it.
+    slack = _keyframe_slack(path, report, interval, timeout / 4)
+    if slack is not None:
+        # Not `-discard nokey`, which has an MP4 read by its index and spares
+        # the rest of the file: ffmpeg then gives a keyframe the time of
+        # another picture, a few frames away.
+        decoder += ["-skip_frame", "nokey"]
+        # A decoder holds a few pictures per thread and starts one per core:
+        # hundreds of MB at 4K, for a handful of pictures one thread reads fast.
+        decoder += ["-threads", "1"]
+    selection = _selection(interval, slack or 0, scene, scene_gap)
     command = [
         FFMPEG,
         "-nostdin",
@@ -296,6 +434,7 @@ def sample_frames(
         # showinfo reports each frame's time at the info level.
         "-v",
         "info",
+        *decoder,
         *input_args(path),
         "-an",
         "-sn",
@@ -335,7 +474,7 @@ def sample_frames(
         expired.set()
         process.kill()
 
-    timer = threading.Timer(timeout, expire)
+    timer = threading.Timer(deadline - time.monotonic(), expire)
     timer.start()
     index = 0
     finished = False

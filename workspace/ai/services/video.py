@@ -60,6 +60,7 @@ def _extract(path, att):
 
     ffmpeg.sample_frames(
         path,
+        report,
         on_frame,
         size=size,
         interval=interval,

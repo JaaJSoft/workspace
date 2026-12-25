@@ -2,6 +2,7 @@
 
 import math
 import re
+import time
 import tracemalloc
 from unittest.mock import patch
 
@@ -25,7 +26,12 @@ from workspace.mail.tests.imap_fake import FakeImapServer, fake_imap, raw_messag
 
 User = get_user_model()
 
-SECONDS = 15
+# Tells a loop without end from a slow machine: the longest shape takes ten
+# seconds of processor time by itself, more when other tests share the machine.
+SECONDS = 30
+
+# The same for what is cleaned in place, which is promised to take one second.
+SECONDS_IN_PLACE = 4
 
 
 def large(html):
@@ -75,27 +81,62 @@ class HostileHtmlTests(SimpleTestCase):
 
     def test_what_is_cleaned_in_place_is_too_small_to_last(self):
         room = html_sanitizer.IN_PLACE_LENGTH
-        few = html_sanitizer.IN_PLACE_COST // room
         attributes = " ".join(f"a{i:x}" for i in range(room // 7))
+        tags = 1_100
         for name, html in {
             "a tag full of attributes": f"<p {attributes}>x</p>",
             "ampersands": "&amp;" * (room // 5),
+            "ampersands on their own": "&" * room,
+            "no-break spaces": "\xa0" * room,
+            "no-break spaces in one value": f"<p class='{'\xa0' * (room - 20)}'>x",
             "blocks left open": "<div>" * 2_400,
-            "a tag written again in each block": (
-                f"<p><b class='{'x' * (room - few * 15)}'>{'<p>x' * (few - 2)}"
-            ),
-            "quotes written again in each block": (
-                f"<p><b class='{'"' * (room - few * 15)}'>{'<p>x' * (few - 2)}"
+            "bare tags written again in each block": (
+                f"<p>{''.join(f'<b a{i:x}>' for i in range(tags))}{'<p>x' * tags}"
             ),
         }.items():
             with (
                 self.subTest(shape=name),
                 patch.object(html_sanitizer, "_clean_apart") as apart,
-                deadline(SECONDS),
             ):
-                sanitize_mail_html(html)
+                spent = -time.thread_time()
+                cleaned = sanitize_mail_html(html)
+                spent += time.thread_time()
 
                 apart.assert_not_called()
+                self.assertLess(spent, SECONDS_IN_PLACE)
+                self.assertLess(len(cleaned), html_sanitizer.MOST_OUTPUT)
+
+    def test_a_value_written_again_in_each_block_is_not_cleaned_in_place(self):
+        # Every character html5ever is slow to write, not the no-break space alone.
+        for character in ("\xa0", "&", "&nbsp;", "\xab", "x"):
+            value = character * (90_000 // len(character))
+            html = f"<p><b class='{value}'>{'<div>x</div>' * 150}"
+            with (
+                self.subTest(character=character),
+                patch.object(
+                    html_sanitizer, "_clean_apart", return_value=("apart", set())
+                ),
+            ):
+                spent = -time.thread_time()
+                cleaned = sanitize_mail_html(html)
+                spent += time.thread_time()
+
+                self.assertEqual(cleaned, "apart")
+                self.assertLess(spent, SECONDS_IN_PLACE)
+
+    def test_a_small_body_that_grows_past_the_limits_is_stored_as_its_text(self):
+        for character in ("\xa0", "&"):
+            html = f"<p>Start<b class='{character * 95_000}'>{'<div>x</div>' * 150}End"
+            with (
+                self.subTest(character=character),
+                patch.object(html_sanitizer, "SECONDS", 1),
+                self.assertLogs(html_sanitizer.logger, "WARNING"),
+            ):
+                cleaned = sanitize_mail_html(html)
+
+                self.assertIn("Start", cleaned)
+                self.assertIn("End", cleaned)
+                self.assertLess(len(cleaned), 1_000)
 
     def test_a_tag_left_open_is_not_written_at_every_block(self):
         few, many = f"<b class='{'x' * 100_000}'>", f"<b class='{'x' * 1_000}'>"
@@ -118,6 +159,27 @@ class HostileHtmlTests(SimpleTestCase):
 
         with deadline(SECONDS):
             self.assertFalse(has_remote_images(f'<p style="{style}">Hello</p>'))
+
+
+class SmallHtmlTests(SimpleTestCase):
+    def test_an_ordinary_message_is_cleaned_in_place(self):
+        body = (
+            '<p>Prix\xa0: 10&nbsp;\u20ac &amp; port <a href="https://e.com/?a=1&amp;b=2">'
+            "voir</a></p>"
+        )
+        # A bold left open, which nh3 writes again in each paragraph.
+        repeated = f'<p><b style="color:red">{"<p>x&nbsp;y</p>" * 200}'
+        with patch.object(html_sanitizer, "_clean_apart") as apart:
+            cleaned = sanitize_mail_html(body)
+            opened = sanitize_mail_html(repeated)
+
+            apart.assert_not_called()
+        self.assertEqual(
+            cleaned,
+            '<p>Prix&nbsp;: 10&nbsp;\u20ac &amp; port <a href="https://e.com/?a=1&amp;b=2"'
+            ' target="_blank" rel="noopener noreferrer">voir</a></p>',
+        )
+        self.assertEqual(opened.count('<b style="color:red">x&nbsp;y</b>'), 200)
 
 
 class LargeHtmlTests(SimpleTestCase):
@@ -220,6 +282,24 @@ class TextInsteadTests(SimpleTestCase):
 
                 self.assertEqual(text, "End</div>")
 
+    def test_a_comment_is_hidden_to_its_end(self):
+        text = self._reduced(
+            "Start<!--[if mso]><p>Outlook only</p><![endif]--><!-- a > b -->End"
+        )
+
+        self.assertEqual(text, "End</div>")
+
+    def test_a_quoted_value_does_not_end_its_tag(self):
+        self.assertEqual(self._reduced("Start<b title='a > b'>End"), "End</div>")
+
+    def test_a_reference_too_long_to_be_a_number_is_no_character(self):
+        reference = f"&#{'1' * 5_000};"
+
+        self.assertEqual(
+            self._reduced(f"Start{reference}<a title='{reference}'>End"),
+            "\ufffdEnd</div>",
+        )
+
     def test_a_body_full_of_tags_is_read_without_holding_them_all(self):
         html = "<div></div>" * 400_000 + "End"
 
@@ -231,6 +311,20 @@ class TextInsteadTests(SimpleTestCase):
             tracemalloc.stop()
 
         self.assertLess(peak, 30_000_000)
+
+    def test_a_body_too_long_to_read_is_cut_where_the_time_ran_out(self):
+        for piece in ("<b>", "</b>", "<b class=x>", "<!>", "<!---->", "<?>", "<!x>"):
+            with (
+                self.subTest(piece=piece),
+                patch.object(html_sanitizer, "TEXT_SECONDS", 0.2),
+            ):
+                spent = -time.thread_time()
+                text = html_sanitizer._as_text(f"Start{piece * 3_000_000}End")
+                spent += time.thread_time()
+
+                self.assertIn("Start", text)
+                self.assertNotIn("End", text)
+                self.assertLess(spent, 1)
 
     def test_a_tag_that_never_ends_costs_the_rest_alone(self):
         self.assertIn("seen", self._reduced("Start seen <a href='" + "x" * 1000))

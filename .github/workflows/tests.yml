@@ -342,7 +342,7 @@ jobs:
         uses: ./.github/actions/python-env
         with:
           packages: --no-install-recommends ffmpeg
-          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+          save-cache: ${{ github.event_name == 'push' && matrix.shard == 1 }}
 
       - name: Restore the migrated test database
         uses: ./.github/actions/test-database
@@ -356,7 +356,7 @@ jobs:
 
       # What scripts/ci_tests.py record reads to balance the shards again.
       - name: Keep the seconds each test file took
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
           name: test-seconds-unit-${{ matrix.shard }}
@@ -395,7 +395,7 @@ jobs:
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
         with:
-          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+          save-cache: ${{ github.event_name == 'push' && matrix.shard == 1 }}
 
       # The image's SQLite is not the runner's, so it has a database of its own.
       - name: Restore the migrated test database
@@ -414,7 +414,7 @@ jobs:
         run: uv run python scripts/ci_tests.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Keep the seconds each test file took
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
           name: test-seconds-e2e-${{ matrix.shard }}

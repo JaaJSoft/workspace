@@ -272,7 +272,7 @@ class CandidateTests(TestCase):
             patch("workspace.photos.tasks.embed_photo.delay") as delay,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            processor.enqueue(photo)
+            processor.enqueue(photo, ["embeddings"])
 
         delay.assert_called_once_with(str(photo.pk))
 

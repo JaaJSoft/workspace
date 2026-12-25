@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -106,10 +107,13 @@ class Processor:
     # Drops the derived data of a file the processor no longer applies to: a
     # photo overwritten with a text file leaves the library.
     forget: Callable[[File], None] | None = None
-    # Hands the file to a task of the processor's own instead of running it
-    # inside the pipeline. For work heavy enough to hold up every processor
-    # behind it (face detection); such a processor does not delay "ready".
-    enqueue: Callable[[File], None] | None = None
+    # Hands the file to a task instead of running the processor inside the
+    # pipeline. For work heavy enough to hold up every processor behind it
+    # (face detection); such a processor does not delay "ready". Called once
+    # the pipeline went through every step, with the names of the processors
+    # that share the function and apply to the file: one task may do the work
+    # of several.
+    enqueue: Callable[[File, list[str]], None] | None = None
     # False on a deployment where the processor cannot run (no ffprobe,
     # scanning switched off): nothing is pending then, so nothing is queued
     # for nothing.
@@ -277,6 +281,7 @@ def run_pipeline(file_uuid, *, converted_from=None, converted_to=None):
     # since is read like any other.
     converted = bool(converted_from) and content_hash == converted_to
 
+    to_queue = defaultdict(list)
     for processor in registered_processors():
         steps = processor.applies_to is not None and processor.enabled()
         carries = converted and processor.carry_over is not None
@@ -295,8 +300,17 @@ def run_pipeline(file_uuid, *, converted_from=None, converted_to=None):
             continue
         if not steps:
             continue
-        if _run_step(processor, file_obj) and processor.announce:
+        if _run_step(processor, file_obj, to_queue) and processor.announce:
             emit(processor.announce, file_obj)
+
+    for enqueue, names in to_queue.items():
+        try:
+            enqueue(file_obj, names)
+        except Exception:
+            # The catch-up queues it again on its next pass.
+            logger.exception(
+                "Could not queue %s for %s", ", ".join(names), scrub(file_obj.uuid)
+            )
 
     settled = this_content.filter(processing_status=Status.PROCESSING).update(
         processing_status=Status.READY
@@ -321,8 +335,10 @@ def _carry_over(processor, file_obj, converted_from):
         return False
 
 
-def _run_step(processor, file_obj):
-    """Run one pipeline step on *file_obj*; True when it stored something inline."""
+def _run_step(processor, file_obj, to_queue):
+    """Run one pipeline step on *file_obj*; True when it stored something
+    inline. A processor with an ``enqueue`` only joins *to_queue*, the names
+    to hand to each of those functions."""
     try:
         applies = processor.applies_to(file_obj)
     except Exception:
@@ -333,13 +349,7 @@ def _run_step(processor, file_obj):
     if applies:
         if processor.enqueue is None:
             return run_processor(processor, file_obj)
-        try:
-            processor.enqueue(file_obj)
-        except Exception:
-            # The catch-up queues it again on its next pass.
-            logger.exception(
-                "Could not queue %s for %s", processor.name, scrub(file_obj.uuid)
-            )
+        to_queue[processor.enqueue].append(processor.name)
     elif processor.forget is not None:
         try:
             processor.forget(file_obj)

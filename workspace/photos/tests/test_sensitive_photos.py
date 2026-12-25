@@ -281,7 +281,7 @@ class VideoCandidateTests(TestCase):
             patch("workspace.photos.tasks.check_sensitive_photo.delay") as photo,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            get_processor("sensitive").enqueue(self.video)
+            get_processor("sensitive").enqueue(self.video, ["sensitive"])
 
         video.assert_called_once_with(str(self.video.pk))
         photo.assert_not_called()

@@ -19,16 +19,17 @@ An agent working unattended has no one looking over its shoulder: the reviewer s
 
 **How to attach them** - GitHub offers no CLI upload for PR-body images, and committing PNGs into the PR pollutes the tree forever, so every screenshot goes on the shared orphan branch **`pr-assets`** (never merged). It holds exactly one directory per pull request, named after the PR number - `pr-702/`, `pr-703/`, ... - nothing else: no issue numbers, no branch names, no free-form slugs. A flat, monotonically growing list is what makes it trivial to find a PR's captures a year later and to prune everything below a given number. That means the PR exists **before** the captures are pushed: open it first (`gh pr create` prints the URL, so the number is known), push the images under `pr-<n>/`, then add the links with `gh pr edit <n> --body-file`, keeping the rest of the body intact.
 
-Add to the branch through a temporary worktree - never `git checkout pr-assets` in your working copy, and never `git checkout --orphan` there either (cleaning that up wipes `.venv`, `db.sqlite3` and `.env`):
+Add to the branch through a temporary clone that only holds this PR's directory: the whole branch is 400 MB, and a worktree or a plain fetch brings all of it. Never `git checkout pr-assets` in your working copy, and never `git checkout --orphan` there either (cleaning that up wipes `.venv`, `db.sqlite3` and `.env`):
 
 ```bash
 n=<pr number>
-shots=/tmp/pr-shots-$n wt=/tmp/pr-assets-wt-$n   # one of each per PR: parallel sessions share /tmp. Write the captures in $shots, outside the repo
-git fetch -q origin pr-assets && git worktree add -q "$wt" origin/pr-assets
-mkdir -p "$wt/pr-$n" && cp "$shots"/*.png "$wt/pr-$n/"
-git -C "$wt" add . && git -C "$wt" commit -qm "chore(assets): screenshots for #$n"
-git -C "$wt" push -q origin HEAD:pr-assets || { git -C "$wt" pull -q --rebase origin pr-assets && git -C "$wt" push -q origin HEAD:pr-assets; }
-git worktree remove --force "$wt"
+shots=/tmp/pr-shots-$n assets=/tmp/pr-assets-$n   # one of each per PR: parallel sessions share /tmp. Write the captures in $shots, outside the repo
+git clone -q --depth 1 --filter=blob:none --sparse --branch pr-assets "$(git remote get-url origin)" "$assets"
+git -C "$assets" sparse-checkout add "pr-$n"
+mkdir -p "$assets/pr-$n" && cp "$shots"/*.png "$assets/pr-$n/"
+git -C "$assets" add . && git -C "$assets" commit -qm "chore(assets): screenshots for #$n"
+git -C "$assets" push -q origin HEAD:pr-assets || { git -C "$assets" pull -q --rebase origin pr-assets && git -C "$assets" push -q origin HEAD:pr-assets; }
+rm -rf "$assets"
 ```
 
 The `|| pull --rebase` handles another agent having pushed to `pr-assets` in the meantime - directories never overlap, so the rebase is always clean. Reference each image in the PR body as `https://raw.githubusercontent.com/<owner>/<repo>/pr-assets/pr-<n>/<file>.png` (with `![caption](url)`, or `<img src=... width=...>` for side-by-side mobile shots). Never commit the PNGs to the feature branch itself, and never link to a path under `docs/` or `.github/` on a feature-branch commit - the link dies when the branch is deleted after merge, and the file lands in `main` for nothing.

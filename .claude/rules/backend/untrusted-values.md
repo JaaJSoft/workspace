@@ -1,11 +1,6 @@
 ---
 paths:
-  - "workspace/*/views.py"
-  - "workspace/*/views/**"
-  - "workspace/*/ui/views.py"
-  - "workspace/*/ai_tools.py"
-  - "workspace/ai/tools.py"
-  - "workspace/common/{logging,redaction,uuids,booleans}.py"
+  - "workspace/**/*.py"
 ---
 
 # Values from outside

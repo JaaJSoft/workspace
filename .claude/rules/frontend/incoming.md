@@ -1,9 +1,7 @@
 ---
 paths:
-  - "workspace/core/static/sw.js"
-  - "workspace/core/views/incoming.py"
-  - "workspace/files/ui/static/files/ui/js/incoming_files.js"
-  - "workspace/**/tests/**/*incoming*"
+  - "workspace/**/*incoming*"
+  - "workspace/**/sw.js"
 ---
 
 # Incoming content

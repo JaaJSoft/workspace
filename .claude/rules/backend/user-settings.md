@@ -1,10 +1,6 @@
 ---
 paths:
-  - "workspace/*/{user_settings,settings_registry,setting_keys,sidebar_settings}.py"
-  - "workspace/users/services/settings.py"
-  - "workspace/core/static/core/js/user_settings.js"
-  - "workspace/*/tests/test_user_settings.py"
-  - "workspace/users/tests/settings_api.py"
+  - "workspace/**/*{setting,preference}*"
 ---
 
 # User settings

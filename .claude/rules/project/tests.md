@@ -1,7 +1,6 @@
 ---
 paths:
-  - "workspace/*/tests/**/*.py"
-  - "workspace/test_runner.py"
+  - "workspace/**/tests/**/*.py"
 ---
 
 # Python tests

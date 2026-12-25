@@ -1,12 +1,7 @@
 ---
 paths:
-  - "workspace/*/{events,sse_provider}.py"
-  - "workspace/*/services/{announcements,events}.py"
-  - "workspace/core/{event_log,sse_hub,sse_registry}.py"
-  - "workspace/core/views/sse.py"
-  - "workspace/core/services/stream_access.py"
-  - "workspace/**/static/**/sse.js"
-  - "workspace/core/tests/{streams,test_event*,test_sse*,test_stream*}.py"
+  - "workspace/**/{events,sse_provider}.py"
+  - "workspace/core/**/*{event,sse,stream}*"
 ---
 
 # Stream events

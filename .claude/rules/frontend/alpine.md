@@ -1,8 +1,7 @@
 ---
 paths:
-  - "workspace/**/templates/**/*.html"
-  - "workspace/*/ui/static/**/*.js"
-  - "workspace/*/static/**/*.js"
+  - "workspace/**/*.html"
+  - "workspace/**/static/**/*.js"
 ---
 
 # Templates and Alpine

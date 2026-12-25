@@ -2,7 +2,9 @@
 
 Each names them in its ``paths``. A pattern that matches nothing fails without
 a word: a file is moved, a folder renamed, and the rule never comes in again.
-Nor does anyone open by hand a rule file that ``CLAUDE.md`` does not name.
+One that names a single file is a rename away from it, and never sees the file
+added next to it. Nor does anyone open by hand a rule file that ``CLAUDE.md``
+does not name.
 """
 
 import re
@@ -48,18 +50,31 @@ def _matches_something(pattern):
     return next(found, None) is not None
 
 
+def _patterns():
+    """``(rule file, pattern)`` for every place a rule names."""
+    return [
+        (rule.relative_to(RULES).as_posix(), pattern)
+        for rule in sorted(RULES.rglob("*.md"))
+        for named in _paths(rule)
+        for pattern in _alternatives(named)
+    ]
+
+
 class RuleFilesTests(SimpleTestCase):
     def test_every_pattern_matches_a_file(self):
-        rules = sorted(RULES.rglob("*.md"))
-        self.assertTrue(rules)
-        dead = [
-            f"{rule.relative_to(RULES)}: {pattern}"
-            for rule in rules
-            for named in _paths(rule)
-            for pattern in _alternatives(named)
-            if not _matches_something(pattern)
-        ]
+        patterns = _patterns()
+        self.assertTrue(patterns)
+        dead = [named for named in patterns if not _matches_something(named[1])]
         self.assertEqual(dead, [], "patterns that no longer match anything")
+
+    def test_no_pattern_names_a_single_file(self):
+        # At the root, the name is the one a tool looks for (pyproject.toml).
+        single = [
+            (rule, pattern)
+            for rule, pattern in _patterns()
+            if "*" not in pattern and "/" in pattern
+        ]
+        self.assertEqual(single, [], "name a module, a layer or a word instead")
 
     def test_the_guidelines_name_every_rule_file(self):
         guidelines = GUIDELINES.read_text(encoding="utf-8")

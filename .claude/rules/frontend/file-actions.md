@@ -1,9 +1,6 @@
 ---
 paths:
-  - "workspace/*/actions/**"
-  - "workspace/{files,notes,photos}/ui/**/*.{html,js}"
-  - "workspace/chat/ui/**/*attachment*"
-  - "workspace/files/services/batch_actions.py"
+  - "workspace/*/{actions,ui}/**"
 ---
 
 # File actions

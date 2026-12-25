@@ -1,17 +1,7 @@
 ---
 paths:
-  - "workspace/common/storage/**"
-  - "workspace/files/{models,storage_layout,upload_handlers}.py"
-  - "workspace/files/services/**"
-  - "workspace/files/webdav/**"
-  - "workspace/files/views/{content,uploads,image_edits,share_links,wopi}.py"
-  - "workspace/photos/services/**"
-  - "workspace/*/views/{attachments,avatar}.py"
-  - "workspace/*/services/{attachments,avatar,deletion,drafts,sending,video}.py"
-  - "workspace/ai/tools.py"
-  - "workspace/imports/importers/files.py"
-  - "workspace/settings/storage.py"
-  - "workspace/core/tests/test_storage_paths.py"
+  - "workspace/{files,photos,imports}/**/*.py"
+  - "workspace/**/*{attachment,avatar,storage,upload}*.py"
 ---
 
 # Stored files

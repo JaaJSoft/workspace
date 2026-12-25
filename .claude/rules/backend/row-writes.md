@@ -1,13 +1,6 @@
 ---
 paths:
-  - "workspace/*/services/**"
-  - "workspace/*/views.py"
-  - "workspace/*/views/**"
-  - "workspace/*/tasks.py"
-  - "workspace/*/tasks/**"
-  - "workspace/*/{queries,search,signals}.py"
-  - "workspace/common/folding.py"
-  - "workspace/common/tests/row_writes.py"
+  - "workspace/**/*.py"
 ---
 
 # Row writes and substring search

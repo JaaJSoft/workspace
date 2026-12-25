@@ -2,9 +2,7 @@
 paths:
   - "pyproject.toml"
   - "uv.lock"
-  - "scripts/frontend/package*.json"
-  - "scripts/check_licenses.py"
-  - "LICENSE"
+  - "scripts/**/package*.json"
 ---
 
 # Dependency licenses

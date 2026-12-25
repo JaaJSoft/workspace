@@ -1,7 +1,6 @@
 ---
 paths:
-  - "workspace/common/{in_lists,bulk_update}.py"
-  - "workspace/common/tests/{test_in_lists,test_bulk_update,parameter_limit}.py"
+  - "workspace/common/**/*{in_list,bulk_update}*"
 ---
 
 # Long lists in a query

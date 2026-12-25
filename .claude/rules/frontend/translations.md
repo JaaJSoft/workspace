@@ -1,12 +1,6 @@
 ---
 paths:
-  - "workspace/**/templates/**/*.html"
-  - "workspace/*/ui/static/**/*.js"
-  - "workspace/*/static/**/*.js"
-  - "workspace/*/locale/**"
-  - "workspace/common/vocabulary.py"
-  - "docs/guides/translations.md"
-  - "workspace/core/tests/test_translation_catalogs.py"
+  - "workspace/**/*.{py,html,js,po}"
 ---
 
 # Translations

@@ -2,7 +2,6 @@
 paths:
   - "workspace/*/models.py"
   - "workspace/*/migrations/**"
-  - "workspace/core/tests/test_{migration_db_alias,redundant_indexes}.py"
 ---
 
 # Migrations and indexes

@@ -1,7 +1,6 @@
 ---
 paths:
-  - "workspace/**/*.py"
-  - "scripts/**/*.py"
+  - "**/*.py"
 ---
 
 # Python

@@ -18,7 +18,7 @@ This file is read with every request, so it only holds what every change needs a
 | Tests | `project/tests.md`, `project/js-tests.md` |
 
 - **A topic file also comes in by itself** when a file its `paths:` name is opened, edited or created on its own: with the Read, Edit and Write tools, or a plain `cat`, `head`, `sed -n` or `grep` of that one file. It does not through a pipe, a search over a folder, a script or `git show`, nor for a worktree outside the project folder.
-- **A new rule** is a line here, under its topic, and the rest in the topic's file. A new file names in its `paths:` the files it is about, and is named here. `core.tests.test_guidelines` fails on a pattern that matches nothing and on a file this one does not name.
+- **A new rule** is a line here, under its topic, and the rest in the topic's file, named here. The `paths:` of that file give places, never one file, which a rename would lose: a module, a layer (`views/**`), a word (`*avatar*`), or all of `workspace/**/*.py` when the rule holds wherever Python is written. `core.tests.test_guidelines` fails on a pattern that names a single file or matches nothing, and on a topic file this one does not name.
 
 ## Commands
 

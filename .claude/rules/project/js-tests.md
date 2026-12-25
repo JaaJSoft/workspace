@@ -1,6 +1,6 @@
 ---
 paths:
-  - "workspace/*/tests/js/**"
+  - "workspace/**/tests/js/**"
 ---
 
 # JavaScript unit tests

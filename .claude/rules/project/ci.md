@@ -1,8 +1,6 @@
 ---
 paths:
-  - ".github/{workflows,actions}/**"
-  - "workspace/test_database.py"
-  - "workspace/core/tests/test_ci_workflow.py"
+  - ".github/**"
 ---
 
 # CI

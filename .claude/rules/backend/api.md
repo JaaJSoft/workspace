@@ -1,10 +1,7 @@
 ---
 paths:
-  - "workspace/*/views.py"
+  - "workspace/*/{views,serializers,filters,urls}.py"
   - "workspace/*/views/**"
-  - "workspace/*/{serializers,filters,urls}.py"
-  - "workspace/common/{pagination,exceptions}.py"
-  - "workspace/core/tests/*api_standard.py"
 ---
 
 # REST API

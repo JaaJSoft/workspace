@@ -1,15 +1,6 @@
 ---
 paths:
-  - "workspace/*/{queries,serializers,sse_provider}.py"
-  - "workspace/*/views.py"
-  - "workspace/*/views/**"
-  - "workspace/*/ui/views.py"
-  - "workspace/*/ai_tools.py"
-  - "workspace/ai/tools.py"
-  - "workspace/*/tasks.py"
-  - "workspace/*/tasks/**"
-  - "workspace/*/actions/**"
-  - "workspace/files/webdav/**"
+  - "workspace/**/*.py"
 ---
 
 # Access control

@@ -1,7 +1,6 @@
 ---
 paths:
   - "CHANGELOG.md"
-  - "scripts/release.py"
 ---
 
 # Changelog

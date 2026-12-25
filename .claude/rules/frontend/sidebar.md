@@ -1,12 +1,7 @@
 ---
 paths:
-  - "workspace/**/templates/**/*sidebar*.html"
-  - "workspace/*/ui/templates/*/ui/{index,base}.html"
-  - "workspace/core/templates/base.html"
-  - "workspace/core/templates/core/partials/module_switcher.html"
-  - "workspace/common/templates/ui/partials/{drawer_item,preferences_popover}.html"
-  - "workspace/core/static/core/js/sidebar_preference.js"
-  - "workspace/core/tests/e2e/test_sidebar*.py"
+  - "workspace/**/*{sidebar,drawer}*"
+  - "workspace/**/{index,base}.html"
 ---
 
 # Module sidebar

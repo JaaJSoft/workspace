@@ -1,11 +1,6 @@
 ---
 paths:
-  - "workspace/{files,photos}/{queries,search,filters}.py"
-  - "workspace/{files,photos}/services/**"
-  - "workspace/{files,photos}/views/**"
-  - "workspace/{files,photos}/ui/views.py"
-  - "workspace/files/tests/plans.py"
-  - "workspace/*/tests/test_*plans.py"
+  - "workspace/{files,photos,notes}/**/*.py"
 ---
 
 # Queries on File

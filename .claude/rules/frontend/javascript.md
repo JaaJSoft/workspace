@@ -1,7 +1,6 @@
 ---
 paths:
-  - "workspace/*/ui/static/**/*.js"
-  - "workspace/*/static/**/*.js"
+  - "workspace/**/*.js"
 ---
 
 # JavaScript

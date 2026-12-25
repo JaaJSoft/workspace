@@ -1,8 +1,8 @@
 ---
 paths:
-  - "workspace/**/templates/**/*.html"
-  - "workspace/common/static/ui/js/*.js"
-  - "scripts/frontend/input.css"
+  - "workspace/**/*.{html,css}"
+  - "workspace/common/static/**"
+  - "scripts/frontend/*.css"
 ---
 
 # UI kit and safe areas

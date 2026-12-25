@@ -1,22 +1,6 @@
 ---
 paths:
-  - "workspace/calendar/**"
-  - "workspace/common/{dates,datetimes}.py"
-  - "workspace/common/static/ui/js/{localtime,timeago,zoned_formatter}.js"
-  - "workspace/*/tasks.py"
-  - "workspace/*/tasks/**"
-  - "workspace/*/ai_tools.py"
-  - "workspace/ai/tools.py"
-  - "workspace/*/{today,upcoming,filters}.py"
-  - "workspace/ai/prompts/**"
-  - "workspace/chat/views/scheduled.py"
-  - "workspace/dashboard/static/**/*.js"
-  - "workspace/mail/services/{ai_backfill,compose}.py"
-  - "workspace/mail/services/rules/**"
-  - "workspace/notes/ui/static/**/journal*.js"
-  - "workspace/photos/services/{analysis,details,import_by_date,timeline}.py"
-  - "workspace/projects/services/**"
-  - "workspace/users/{authentication,middleware}.py"
+  - "workspace/**/*.{py,js}"
 ---
 
 # Dates and timezones

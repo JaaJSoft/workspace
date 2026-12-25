@@ -1,13 +1,9 @@
 ---
 paths:
-  - "workspace/files/services/{raster_formats,raw_images,jpeg_xl,media_info,ffmpeg,detection,filetype,document_info,text_extraction,ebooks}.py"
-  - "workspace/files/services/thumbnails/**"
-  - "workspace/photos/services/**"
-  - "workspace/mail/services/**"
-  - "workspace/common/dav/**"
-  - "workspace/common/{svg,svg_draw,qr}.py"
+  - "workspace/*/services/**"
+  - "workspace/common/**/*.py"
   - "pyproject.toml"
-  - "scripts/frontend/package.json"
+  - "scripts/**/package.json"
 ---
 
 # File formats and protocols

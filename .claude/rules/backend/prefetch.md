@@ -1,9 +1,7 @@
 ---
 paths:
-  - "workspace/common/prefetch.py"
-  - "workspace/*/ui/views.py"
-  - "workspace/core/tests/test_prefetchable_views.py"
-  - "workspace/core/tests/e2e/test_prefetch.py"
+  - "workspace/*/ui/*.py"
+  - "workspace/**/*prefetch*"
 ---
 
 # Prefetched pages

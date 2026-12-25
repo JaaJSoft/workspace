@@ -1,7 +1,6 @@
 ---
 paths:
   - "workspace/settings/**"
-  - "workspace/core/tests/test_settings_layout.py"
 ---
 
 # Project settings

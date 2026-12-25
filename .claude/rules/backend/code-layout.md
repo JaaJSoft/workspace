@@ -1,8 +1,7 @@
 ---
 paths:
-  - "workspace/*/services/**"
+  - "workspace/*/{services,views}/**"
   - "workspace/*/views.py"
-  - "workspace/*/views/**"
 ---
 
 # Services, views and imports

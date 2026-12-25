@@ -46,3 +46,24 @@ class HasRemoteImagesTests(SimpleTestCase):
 
     def test_an_empty_body_does_not(self):
         self.assertFalse(has_remote_images(""))
+
+    def test_a_css_escape_does_not_hide_an_image(self):
+        self.assertTrue(
+            has_remote_images(
+                r'<p style="background: u\72l(https://t.example/a)">x</p>'
+            )
+        )
+
+    def test_the_type_of_a_candidate_is_no_image(self):
+        self.assertFalse(
+            has_remote_images(
+                "<p style='background: image-set("
+                '"data:image/avif;base64,AA" type("image/avif"))'
+                "'>x</p>"
+            )
+        )
+
+    def test_a_string_that_quotes_an_image_does_not(self):
+        self.assertFalse(
+            has_remote_images("<p style='content: \"url(https://t.example/a)\"'>x</p>")
+        )

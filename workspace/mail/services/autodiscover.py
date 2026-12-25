@@ -14,14 +14,15 @@ caller only needs to know whether a setting was found.
 """
 
 import logging
-import re
 import time
 from dataclasses import dataclass
 
 import httpx2
-from lxml import etree
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_domain_name
 
 from workspace.common.logging import scrub
+from workspace.common.safe_xml import XmlRefused, parse_xml
 from workspace.common.url_guard import UnsafeUrl, guarded_transport
 
 logger = logging.getLogger(__name__)
@@ -42,10 +43,6 @@ _TIMEOUT = httpx2.Timeout(4.0)
 _DEADLINE_SECONDS = 8.0
 _HEADERS = {"User-Agent": "mail-autoconfig", "Accept": "application/xml, text/xml"}
 
-_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-_HOSTNAME = re.compile(rf"(?=.{{1,253}}$)(?:{_LABEL}\.)+{_LABEL}")
-# A file with a DTD can only be trying to declare an entity.
-_DTD = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 
 # What the socketType of the file means for us; "plain" is left out on purpose:
 # the connectors never log in over a connection in clear.
@@ -97,8 +94,13 @@ def _normalize(domain):
 
 
 def _is_hostname(value):
-    """A dotted name, which an IP address is not: its last label is numeric."""
-    return bool(_HOSTNAME.fullmatch(value)) and not value.rsplit(".", 1)[1].isdigit()
+    """A dotted ASCII name, which an IP address is not: no top-level domain is
+    a number."""
+    try:
+        validate_domain_name(value)
+    except ValidationError:
+        return False
+    return value.isascii()
 
 
 def _fetch(url):
@@ -124,20 +126,9 @@ def _fetch(url):
 
 
 def _parse(body, domain):
-    if _DTD.search(body):
-        return None
-    parser = etree.XMLParser(
-        resolve_entities=False,
-        no_network=True,
-        load_dtd=False,
-        dtd_validation=False,
-        huge_tree=False,
-        remove_comments=True,
-        remove_pis=True,
-    )
     try:
-        root = etree.fromstring(body, parser)
-    except etree.XMLSyntaxError:
+        root = parse_xml(body)
+    except XmlRefused:
         return None
     if root.tag != "clientConfig":
         return None
@@ -153,7 +144,10 @@ def _first_server(root, element, protocol, domain):
     for node in root.iterfind(f"emailProvider/{element}[@type='{protocol}']"):
         # A file may be written once for every domain of a provider.
         host = (
-            (node.findtext("hostname") or "").strip().replace("%EMAILDOMAIN%", domain)
+            (node.findtext("hostname") or "")
+            .strip()
+            .rstrip(".")
+            .replace("%EMAILDOMAIN%", domain)
         )
         security = _SECURITY.get((node.findtext("socketType") or "").strip())
         try:

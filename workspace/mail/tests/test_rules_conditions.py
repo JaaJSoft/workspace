@@ -188,6 +188,37 @@ class RegexConditionTests(_BaseConditionTests):
             )
         )
 
+    def test_ignoring_the_case_leaves_the_pattern_as_written(self):
+        # In lower case \\S, \\W and \\D say the opposite.
+        self.msg.from_email = "Bob@acme.com"
+        self.msg.subject = "!! URGENT"
+        for field, pattern in (
+            ("from", r"^\S+@acme\.com$"),
+            ("subject", r"^\W*urgent\b"),
+            ("subject", r"^\D+$"),
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertTrue(
+                    evaluate_node(_node(field, "matches_regex", pattern), self.msg)
+                )
+
+    def test_a_case_sensitive_pattern_minds_the_case(self):
+        for pattern, matched in (("^Quarterly", True), ("^quarterly", False)):
+            with self.subTest(pattern=pattern):
+                node = _node("subject", "matches_regex", pattern, case_sensitive=True)
+                self.assertIs(evaluate_node(node, self.msg), matched)
+
+    def test_a_stored_pattern_that_cannot_be_read_matches_nothing(self):
+        node = _node("subject", "matches_regex", "(quarterly")
+        with self.assertLogs("workspace.mail.services.rules.conditions"):
+            self.assertFalse(evaluate_node(node, self.msg))
+
+    def test_the_words_of_an_html_only_body_are_read_as_shown(self):
+        self.msg.body_text = ""
+        self.msg.body_html = "<style>.x{}</style><p>Un caf&eacute; <b>a > b</b></p>"
+        self.assertTrue(evaluate_node(_node("body", "contains", "un café"), self.msg))
+        self.assertFalse(evaluate_node(_node("body", "contains", ".x{"), self.msg))
+
     def test_regex_no_match(self):
         self.assertFalse(
             evaluate_node(

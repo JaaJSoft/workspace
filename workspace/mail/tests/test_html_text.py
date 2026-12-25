@@ -7,12 +7,12 @@ from types import SimpleNamespace
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 from django.utils import timezone
 
+from workspace.common.html_text import html_to_text
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
 from workspace.mail.search import fts_messages
-from workspace.mail.services.html_text import html_to_text
 from workspace.mail.services.imap_parse import _parse_message
 
 User = get_user_model()
@@ -25,33 +25,6 @@ NEWSLETTER = (
     "<div>Line<br>break</div>"
     '<p>Read it <a href="https://example.com">online</a> &amp; reply.</p>'
 )
-
-
-class HtmlToTextTests(SimpleTestCase):
-    def test_blocks_become_lines_and_paragraphs(self):
-        self.assertEqual(
-            html_to_text(NEWSLETTER),
-            "Hello Bob,\n\n"
-            "Your quarterly report is ready:\n\n"
-            "- Revenue\n- Churn\n"
-            "Q1 12\nQ2 15\n"
-            "Line\nbreak\n\n"
-            "Read it online & reply.",
-        )
-
-    def test_preformatted_text_keeps_its_spacing(self):
-        self.assertEqual(html_to_text("<pre>  a\n    b</pre>"), "a\n    b")
-
-    def test_consecutive_breaks_are_kept(self):
-        self.assertEqual(html_to_text("one<br><br>two"), "one\n\ntwo")
-
-    def test_nothing_readable_gives_nothing(self):
-        self.assertEqual(html_to_text(""), "")
-        self.assertEqual(html_to_text("   "), "")
-        self.assertEqual(html_to_text('<img src="x">'), "")
-
-    def test_deep_nesting_does_not_overflow(self):
-        html_to_text("<div>" * 5000 + "deep" + "</div>" * 5000)
 
 
 class MailFixtures(TestCase):

@@ -33,9 +33,8 @@ const localStorageStub = (() => {
   };
 })();
 
-// _defaultCompose and _parseEmails are defined in mail.js (classic script).
-// Provide minimal inline versions so mail_compose.js loads cleanly without
-// pulling in the entire mail.js dependency tree.
+// _defaultCompose is defined in mail.js (classic script). A minimal version, so
+// that the test names the fields it is about.
 function _defaultCompose() {
   return {
     account: '', to: [], cc: [], bcc: [],
@@ -46,11 +45,7 @@ function _defaultCompose() {
   };
 }
 
-function _parseEmails(str) {
-  if (Array.isArray(str)) return str.filter(Boolean);
-  if (!str || typeof str !== 'string') return [];
-  return str.split(/[,;]\s*/).map(s => s.trim()).filter(Boolean);
-}
+const { _parseEmails } = loadScripts(['workspace/mail/ui/static/mail/ui/js/mail.js']);
 
 const ctx = loadScripts([
   'workspace/common/static/ui/js/uuid.js',

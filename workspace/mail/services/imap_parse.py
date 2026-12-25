@@ -11,11 +11,11 @@ from email.utils import getaddresses, parsedate_to_datetime
 from django.core.files.base import ContentFile
 from django.db import transaction
 
+from workspace.common.html_text import html_to_text
 from workspace.common.logging import scrub
 
 from .addresses import sender_columns
 from .html_sanitizer import sanitize_mail_html
-from .html_text import html_to_text
 from .imap_messages import ANSWERED, DRAFT, FLAGGED, SEEN
 from .inline_images import InlineImages
 

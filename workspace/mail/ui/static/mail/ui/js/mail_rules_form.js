@@ -18,7 +18,7 @@ window.mailRulesFormMixin = function mailRulesFormMixin() {
     },
 
     rulesOpLabel(op) {
-      return this._rulesOp(op)?.label || op.replace(/_/g, ' ');
+      return this._rulesOp(op)?.label || op.replaceAll('_', ' ');
     },
 
     rulesNeedsValue(op) {

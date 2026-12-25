@@ -526,12 +526,36 @@ function _defaultCompose() {
 }
 
 /**
- * Parse a comma/semicolon separated string of emails into an array of trimmed, non-empty strings.
+ * The addresses of a pasted or typed recipient list, split on commas, semicolons
+ * and lines. A quoted name may hold a separator, and only the address of
+ * `"Doe, John" <john@x.com>` is kept: it is all a message being written takes.
  */
 function _parseEmails(str) {
   if (Array.isArray(str)) return str.filter(Boolean);
-  if (!str || typeof str !== 'string') return [];
-  return str.split(/[,;]\s*/).map(s => s.trim()).filter(Boolean);
+  if (typeof str !== 'string') return [];
+  const entries = [];
+  // A name never runs over two lines, so a quote left open costs its line only.
+  for (const line of str.split('\n')) {
+    let entry = '';
+    let quoted = false;
+    for (const char of line) {
+      if (char === '"') quoted = !quoted;
+      if (!quoted && (char === ',' || char === ';')) {
+        entries.push(entry);
+        entry = '';
+      } else {
+        entry += char;
+      }
+    }
+    entries.push(entry);
+  }
+  return entries.map(_addressOf).filter(Boolean);
+}
+
+function _addressOf(entry) {
+  const text = entry.trim();
+  const start = text.lastIndexOf('<');
+  return start >= 0 && text.endsWith('>') ? text.slice(start + 1, -1).trim() : text;
 }
 
 /**

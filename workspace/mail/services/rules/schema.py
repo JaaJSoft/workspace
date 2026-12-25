@@ -8,6 +8,7 @@ payloads; this module is the single source of truth for valid shapes.
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+import regex
 from pydantic import (
     BaseModel,
     Discriminator,
@@ -169,6 +170,25 @@ def validate_tree_limits(node: LeafCondition | GroupCondition) -> None:
     total = _count(node)
     if total > MAX_LEAVES:
         raise SchemaError(f"too many conditions ({total} > {MAX_LEAVES})")
+
+
+def unreadable_pattern(node: LeafCondition | GroupCondition) -> str | None:
+    """The first ``matches_regex`` value of the tree that is no regular
+    expression, None when there is none.
+
+    Asked when a rule is written, never when it runs: a stored rule keeps the
+    rest of its conditions, and the leaf that cannot be read matches nothing.
+    """
+    if isinstance(node, GroupCondition):
+        found = (unreadable_pattern(child) for child in node.conditions)
+        return next((pattern for pattern in found if pattern is not None), None)
+    if node.op != "matches_regex":
+        return None
+    try:
+        regex.compile(node.value)
+    except regex.error:
+        return node.value
+    return None
 
 
 class _ActionBase(BaseModel):

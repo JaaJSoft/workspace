@@ -24,11 +24,7 @@ function _defaultCompose() {
   };
 }
 
-function _parseEmails(str) {
-  if (Array.isArray(str)) return str.filter(Boolean);
-  if (!str || typeof str !== 'string') return [];
-  return str.split(/[,;]\s*/).map(s => s.trim()).filter(Boolean);
-}
+const { _parseEmails } = loadScripts(['workspace/mail/ui/static/mail/ui/js/mail.js']);
 
 // Minimal FormData: records every append so a test can assert on the payload.
 class FormDataStub {

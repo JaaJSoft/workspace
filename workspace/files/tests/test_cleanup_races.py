@@ -12,16 +12,19 @@ from datetime import timedelta
 from unittest import mock, skipUnless
 
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import Collector
 from django.test import TransactionTestCase
 from django.utils import timezone
 
+from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.common.tests.races import another_connection_waits_on_a_lock, in_thread
 from workspace.files.models import File
-from workspace.files.services import trash, tree
+from workspace.files.services import disk_sync, trash, tree
 from workspace.files.services.extract import _take_back
 from workspace.files.services.hard_delete import hard_delete_in_batches
+from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
 
@@ -114,3 +117,42 @@ class ExtractionTakeBackRaceTests(TransactionTestCase):
         else:
             self.assertEqual(outcome, {"member_waited": True, "refused": True})
             self.assertFalse(theirs.exists())
+
+
+@ON_POSTGRES
+@tree_layout_only
+class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
+    def test_a_move_committed_while_the_sync_waits_for_its_row_is_kept(self):
+        user = User.objects.create_user(username="mover", password="pw")
+        folder = tree.create_folder(user, "Archive")
+        node = tree.create_file(user, "draft.txt", content=ContentFile(b"draft"))
+        moved = threading.Event()
+        threads, outcome = [], {}
+
+        def move():
+            with transaction.atomic():
+                tree.move(File.objects.get(pk=node.pk), folder, acting_user=user)
+                moved.set()
+                outcome["sync_waited"] = another_connection_waits_on_a_lock()
+
+        scan = disk_sync._Walk.scan
+
+        # The bytes leave the root before the sync reads it, once it no longer
+        # looks at the journal of moves, and the rows are committed when it
+        # waits for the one it misses there.
+        def scan_once_moved(walk, storage_prefix):
+            if not threads:
+                threads.append(in_thread(move))
+                self.assertTrue(moved.wait(5))
+            return scan(walk, storage_prefix)
+
+        with mock.patch.object(disk_sync._Walk, "scan", scan_once_moved):
+            result = disk_sync.sync_user_tree(user)
+        threads[0].join()
+
+        self.assertEqual(outcome, {"sync_waited": True})
+        self.assertEqual(result, disk_sync.SyncResult())
+        node.refresh_from_db()
+        self.assertEqual((node.deleted_at, node.parent_id), (None, folder.pk))
+        with node.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"draft")

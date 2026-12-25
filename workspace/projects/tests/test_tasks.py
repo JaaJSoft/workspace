@@ -18,6 +18,7 @@ from workspace.projects.services.tasks import (
     create_task,
     move_tasks,
 )
+from workspace.projects.services.watchers import set_watch_state
 from workspace.projects.tasks import notify_due_tasks
 from workspace.users.services.settings import set_setting
 
@@ -239,6 +240,42 @@ class NotifyDueTasksCronTests(NotifyDueTasksMixin, TestCase):
         self._run_cron(hour=8)
 
         self.assertTrue(self._unread(task, self.member).exists())
+
+    def test_a_forgotten_task_everyone_was_told_of_is_not_read_again(self):
+        self._task(due_days=-40)
+        watched = self._task(due_days=-30, assignees=[])
+        set_watch_state(watched, self.admin, muted=False)
+        muted = self._task(due_days=-20)
+        set_watch_state(muted, self.member, muted=True)
+        self.assertEqual(self._run_cron(), 2)
+
+        # The query for the due tasks alone: it finds none.
+        with self.assertNumQueries(1):
+            self._run_cron()
+
+    def test_whoever_joins_a_forgotten_task_is_told(self):
+        task = self._task(due_days=-40)
+        self._run_cron()
+
+        task.assignees.add(self.admin)
+        self.assertEqual(self._run_cron(), 1)
+        self.assertTrue(self._unread(task, self.admin).exists())
+
+        watched = self._task(due_days=-40)
+        self._run_cron()
+
+        set_watch_state(watched, self.admin, muted=False)
+        self.assertEqual(self._run_cron(), 1)
+        self.assertTrue(self._unread(watched, self.admin).exists())
+
+    def test_a_forgotten_task_given_another_past_date_is_told_again(self):
+        task = self._task(due_days=-40)
+        self._run_cron()
+
+        task.due_date += timedelta(days=10)
+        task.save(update_fields=["due_date"])
+
+        self.assertEqual(self._run_cron(), 1)
 
 
 class SettleOnResolutionTests(NotifyDueTasksMixin, TestCase):

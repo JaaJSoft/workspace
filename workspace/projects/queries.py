@@ -1,10 +1,29 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.db.models import Case, F, IntegerField, Q, Value, When
+from django.db.models import (
+    Case,
+    Exists,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Value,
+    When,
+)
 from django.utils import timezone
 
-from .models import Project, ProjectMember, Task, TaskEvent, TaskStatus
+from workspace.common.datetimes import earliest_local_date
+
+from .models import (
+    Project,
+    ProjectMember,
+    Task,
+    TaskEvent,
+    TaskReminder,
+    TaskStatus,
+    TaskWatcher,
+)
 
 PRIORITIES_BY_URGENCY = list(reversed(Task.Priority))
 
@@ -83,7 +102,7 @@ def personal_project_ids(user):
 
 
 def due_open_tasks():
-    """Open tasks across all projects that are overdue, due today or tomorrow.
+    """Open tasks across all projects due by tomorrow with someone to remind.
 
     Feeds the due-task notification cron: archived projects are excluded
     because nobody can act on their tasks anymore. The horizon runs one day
@@ -91,9 +110,31 @@ def due_open_tasks():
     it - the cron re-checks each task against each recipient's timezone.
     Access is not filtered here - the cron resolves each task's audience per
     project.
+
+    A task overdue in every timezone is left out once its assignees and its
+    watchers were all told: a forgotten one would otherwise be read again
+    every hour for as long as it stays open.
     """
+    told = Exists(
+        TaskReminder.objects.filter(
+            task=OuterRef("task"),
+            user=OuterRef("user"),
+            kind=TaskReminder.Kind.OVERDUE,
+            due_date=OuterRef(OuterRef("due_date")),
+        )
+    )
+    watchers = TaskWatcher.objects.filter(task=OuterRef("task"), user=OuterRef("user"))
+    assignee_to_tell = Task.assignees.through.objects.filter(
+        ~Exists(watchers.filter(muted=True)), ~told, task=OuterRef("pk")
+    )
+    watcher_to_tell = TaskWatcher.objects.filter(
+        ~told, task=OuterRef("pk"), muted=False
+    )
     return (
         Task.objects.filter(
+            Q(due_date__gte=earliest_local_date())
+            | Exists(assignee_to_tell)
+            | Exists(watcher_to_tell),
             project__archived_at__isnull=True,
             due_date__lte=timezone.localdate() + timedelta(days=1),
         )

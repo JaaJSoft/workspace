@@ -1374,7 +1374,7 @@ window.vaultBrowser = (function () {
           this.error = gettext('That entry does not hold a web address.');
           return;
         }
-        window.open(uri, '_blank', 'noopener,noreferrer');
+        window.open(address.href, '_blank', 'noopener,noreferrer');
       },
 
       cancelCopy: function () {

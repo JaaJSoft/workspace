@@ -9,26 +9,34 @@ This file is also what that process runs, without Django and outside the
 package: it imports nothing of the project.
 """
 
-import html as html_entities
 import json
 import logging
+import math
 import re
 import subprocess
 import sys
+import time
+from html import escape
+from html.parser import HTMLParser
 from urllib.parse import unquote
 
 import nh3
 
 logger = logging.getLogger(__name__)
 
-# What nh3 reads in place, a fifth of a second at worst: a body's length, and
-# that times its tags, since each one may repeat all that precedes it.
+# What nh3 reads in place, a second at worst: a body's length, and that times
+# its tags, since a formatting tag left open is written again in each block that
+# follows. The values of its attributes are counted as they are written instead,
+# and may add up to IN_PLACE_LENGTH: html5ever's time to write a value holding
+# "&" or a character from U+0080 to U+00BF grows with the square of its length.
 IN_PLACE_LENGTH = 100_000
 IN_PLACE_COST = 30_000_000
 
 SECONDS = 5
 MEMORY = 512 * 1024**2
 MOST_OUTPUT = 30_000_000
+# What reading a body as its text may take on top; what is left then is dropped.
+TEXT_SECONDS = 3
 
 _TAGS = {
     "a",
@@ -94,14 +102,11 @@ _URL_SCHEMES = nh3.ALLOWED_URL_SCHEMES | {"cid"}
 
 # What starts a line of its own once a body is reduced to its text.
 _BREAKS = frozenset("blockquote br div h1 h2 h3 h4 h5 h6 hr li p pre table tr".split())
-# A script or a style to its end, a tag, or the text up to the next one. A "<"
-# that opens no tag is text. Each piece starts where the last one stopped.
-_PIECE = re.compile(
-    r"<(script|style)\b.*?(?:</\1[^>]*>?|\Z)"
-    r"|<(/?[a-z]\w*|[/!?])[^>]*>?"
-    r"|(<|[^<]+)",
-    re.IGNORECASE | re.DOTALL,
-)
+# What a body holds that is not its text.
+_HIDDEN = frozenset(("script", "style"))
+# A decimal reference to no character. Python refuses to read a number of more
+# than 4300 digits, and html.parser lets that error through.
+_ENDLESS_REFERENCE = re.compile(r"&#[0-9]{20,};?")
 
 
 def sanitize_mail_html(html, inline_images=None, *, resolve=False):
@@ -115,20 +120,29 @@ def sanitize_mail_html(html, inline_images=None, *, resolve=False):
     if not html:
         return ""
     sources = inline_images.sources if resolve else None
+    done = None
     if len(html) <= IN_PLACE_LENGTH and len(html) * html.count("<") <= IN_PLACE_COST:
-        cleaned, shown = _clean(html, sources)
-    else:
-        cleaned, shown = _clean_apart(html, sources)
+        done = _clean(html, sources, room=IN_PLACE_LENGTH)
+    cleaned, shown = done or _clean_apart(html, sources)
     if inline_images is not None:
         inline_images.mark(shown)
     return cleaned
 
 
-def _clean(html, sources):
-    """*html* cleaned, and the Content-IDs of the pictures it shows."""
+def _clean(html, sources, room=math.inf):
+    """*html* cleaned, and the Content-IDs of the pictures it shows.
+
+    None when the values of its attributes take more than *room* characters.
+    """
     shown = set()
+    written = 0
 
     def reference(tag, attribute, value):
+        nonlocal written
+        written += len(value)
+        if written > room:
+            # Nothing stops nh3 half-way, but without its values it ends at once.
+            return None
         if value[:4].lower() != "cid:":
             return value
         content_id = None
@@ -145,7 +159,7 @@ def _clean(html, sources):
         url_schemes=_URL_SCHEMES,
         attribute_filter=reference,
     )
-    return cleaned, shown
+    return None if written > room else (cleaned, shown)
 
 
 def _clean_apart(html, sources):
@@ -170,16 +184,50 @@ def _clean_apart(html, sources):
     return cleaned, set(shown)
 
 
+class _OutOfTime(Exception):
+    pass
+
+
+class _TextReader(HTMLParser):
+    def __init__(self, seconds):
+        super().__init__(convert_charrefs=True)
+        self.pieces = []
+        self._hidden = False
+        self._end = time.monotonic() + seconds
+
+    def _check_time(self, *_):
+        if time.monotonic() > self._end:
+            raise _OutOfTime
+
+    handle_comment = handle_decl = handle_pi = _check_time
+
+    def handle_starttag(self, tag, attrs):
+        self._cross(tag, hides=True)
+
+    def handle_endtag(self, tag):
+        self._cross(tag, hides=False)
+
+    def _cross(self, tag, hides):
+        self._check_time()
+        if tag in _HIDDEN:
+            self._hidden = hides
+        elif tag in _BREAKS:
+            self.pieces.append("\n")
+
+    def handle_data(self, data):
+        if not self._hidden:
+            self.pieces.append(data)
+
+
 def _as_text(html):
     """The text of *html*, read once from its start to its end."""
-    kept = []
-    for piece in _PIECE.finditer(html):
-        _hidden, tag, text = piece.groups()
-        if text:
-            kept.append(html_entities.unescape(text))
-        elif tag and tag.strip("/").lower() in _BREAKS:
-            kept.append("\n")
-    text = html_entities.escape("".join(kept).strip(), quote=False)
+    reader = _TextReader(TEXT_SECONDS)
+    try:
+        reader.feed(_ENDLESS_REFERENCE.sub("\ufffd", html))
+        reader.close()
+    except _OutOfTime:
+        pass
+    text = escape("".join(reader.pieces).strip(), quote=False)
     return f'<div style="white-space:pre-line">{text}</div>' if text else ""
 
 

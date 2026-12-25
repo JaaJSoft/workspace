@@ -13,7 +13,9 @@ import unittest
 
 from django.conf import settings
 from django.core.cache import cache
-from django.test import SimpleTestCase
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import SimpleTestCase, TestCase
 
 from workspace.test_runner import GUARDED_LIFECYCLE_MODELS, armed_row_write_guards
 
@@ -64,3 +66,15 @@ class EmptyMemoryTests(SimpleTestCase):
 
         self.assertEqual(result.errors + result.failures, [])
         self.assertEqual(seen, [None])
+
+
+class MigratedDatabaseTests(TestCase):
+    """The run may start from the database an earlier one migrated
+    (``workspace.test_database``): it has to be up to date all the same."""
+
+    def test_no_migration_is_left_to_apply(self):
+        executor = MigrationExecutor(connection)
+
+        self.assertEqual(
+            executor.migration_plan(executor.loader.graph.leaf_nodes()), []
+        )

@@ -4,7 +4,23 @@
 # ubuntu.com hosts it is configured with:
 #
 #   apt_install.sh [apt-get install option...] <package>...
+#
+# With APT_DEBS naming a directory, the packages install from the .deb files it
+# holds, without a word to the archive, and an install that had to download
+# them leaves them there for the next one.
 set -euo pipefail
+
+debs=${APT_DEBS:-}
+if [ -n "$debs" ] && compgen -G "$debs/*.deb" >/dev/null; then
+  options=()
+  for argument in "$@"; do
+    case "$argument" in -*) options+=("$argument") ;; esac
+  done
+  if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${options[@]}" "$debs"/*.deb; then
+    exit 0
+  fi
+  echo "::warning title=Kept packages::they no longer install on this runner, apt downloads them again"
+fi
 
 FALLBACK_MIRROR=https://mirrors.edge.kernel.org/ubuntu/
 
@@ -32,3 +48,9 @@ if [ -f "$mirrors" ]; then
 fi
 sudo apt-get -o Acquire::Retries=3 update
 sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y "$@"
+
+if [ -n "$debs" ]; then
+  mkdir -p "$debs"
+  rm -f "$debs"/*.deb
+  cp /var/cache/apt/archives/*.deb "$debs"/ 2>/dev/null || true
+fi

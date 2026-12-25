@@ -29,6 +29,12 @@ class CaptureTimeTests(SimpleTestCase):
 
         self.assertEqual(meta.taken_at, datetime(2024, 1, 2, 8, 34, 5, tzinfo=UTC))
 
+    def test_the_other_spellings_of_an_offset(self):
+        for offset, hours in (("+0200", 2), ("Z", 0)):
+            with self.subTest(offset=offset):
+                meta = _read(jpeg_bytes(taken="2024:07:14 18:32:05", offset=offset))
+                self.assertEqual(meta.taken_at.utcoffset(), timedelta(hours=hours))
+
     def test_wall_clock_without_offset_is_read_in_the_default_timezone(self):
         meta = _read(jpeg_bytes(taken="2024:07:14 18:32:05"), default_tz=PARIS)
 
@@ -40,7 +46,7 @@ class CaptureTimeTests(SimpleTestCase):
         self.assertEqual(meta.taken_at, datetime(2024, 7, 14, 18, 32, 5, tzinfo=UTC))
 
     def test_malformed_offset_falls_back_to_the_default_timezone(self):
-        for offset in ("+25:00", "+02:75", "02:00", "garbage", ""):
+        for offset in ("+25:00", "+14:30", "-23:00", "+02:75", "02:00", "garbage", ""):
             with self.subTest(offset=offset):
                 meta = _read(
                     jpeg_bytes(taken="2024:07:14 18:32:05", offset=offset),

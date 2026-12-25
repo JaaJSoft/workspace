@@ -344,9 +344,11 @@ def main(argv=None):
     commands.add_parser("database", help="save the migrated test database and stop")
     options = parser.parse_args(argv)
     if options.suite == "record":
-        return record(options.directory)
+        record(options.directory)
+        return 0
     if options.suite == "database":
-        return _migrate_once()
+        _migrate_once()
+        return 0
 
     files = find_test_files(options.suite)
     if options.module:
@@ -360,7 +362,7 @@ def main(argv=None):
                 print(
                     f"  {process.name:18} {process.seconds:5.0f}s {len(process.labels)} files"
                 )
-        return None
+        return 0
 
     processes = shards[index - 1]
     coverage = options.suite == "unit" and not options.no_coverage

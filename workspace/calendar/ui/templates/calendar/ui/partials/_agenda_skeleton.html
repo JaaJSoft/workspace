@@ -1,0 +1,44 @@
+{% load i18n %}
+{% comment %}
+What the agenda shows until its first events are read: a month, then a few days
+of two timed events. The boxes are those of the list in index.html, in the
+agenda's own classes, so the rows land where the bars were on every width.
+{% endcomment %}
+<div class="agenda-skeleton" role="status">
+  <span class="sr-only">{% translate "Loading…" %}</span>
+  <div class="animate-pulse" aria-hidden="true">
+    <div class="agenda-month">
+      <div class="flex h-7 items-center">
+        <div class="h-3.5 w-28 bg-base-300 rounded-sm"></div>
+      </div>
+    </div>
+    {% for _ in "1234" %}
+      <div class="agenda-day">
+        <div class="agenda-date">
+          <div class="h-8 w-8 bg-base-300 rounded-full"></div>
+          <div class="flex h-5 items-center">
+            <div class="h-3 w-6 bg-base-300 rounded-sm"></div>
+          </div>
+        </div>
+        <div>
+          {% for _ in "12" %}
+            <div class="agenda-event">
+              <div class="agenda-event-time">
+                <div class="flex h-5 items-center">
+                  <div class="h-3 w-10 bg-base-300 rounded-sm"></div>
+                </div>
+                <div class="flex h-5 items-center">
+                  <div class="h-3 w-10 bg-base-300 rounded-sm"></div>
+                </div>
+              </div>
+              <div class="agenda-event-dot"></div>
+              <div class="flex h-5 items-center">
+                <div class="h-3.5 {% cycle 'w-32' 'w-48' 'w-40' %} bg-base-300 rounded-sm"></div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</div>

@@ -51,7 +51,7 @@ class AgendaOngoingTests(PlaywrightTestCase):
             self.page.locator(".agenda-day.is-today .agenda-event-title-text")
         ).to_have_text(["Trip", "Migration"])
 
-    def test_the_spinner_stays_until_what_is_under_way_is_read(self):
+    def test_the_skeleton_stays_until_what_is_under_way_is_read(self):
         """An empty list may be answered first: the agenda is not blank then."""
         now = timezone.now()
         self._event("Migration", now - timedelta(days=1), now + timedelta(hours=1))
@@ -69,11 +69,23 @@ class AgendaOngoingTests(PlaywrightTestCase):
             "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
         )
 
-        spinner = self.page.locator(".agenda-loading")
-        self.assertEqual(spinner.count(), 1)
+        skeleton = self.page.locator(".agenda-skeleton")
+        self.assertEqual(skeleton.count(), 1)
         for route in held:
             route.continue_()
         expect(self.page.locator(".agenda-event-title-text")).to_have_text(
             ["Migration"]
         )
-        expect(spinner).to_have_count(0)
+        expect(skeleton).to_have_count(0)
+
+    def test_the_skeleton_leaves_its_place_to_the_error(self):
+        held = []
+        self.login_as(self.user)
+        self.page.route("**/api/v1/events?*", lambda route: route.abort())
+        # Never answered: the agenda is still loading when the list has failed.
+        self.page.route("**/api/v1/events?*end=*", held.append)
+
+        self.page.goto(f"{self.live_server_url}/calendar?view=agenda")
+
+        expect(self.page.locator(".agenda-view inline-alert")).to_be_visible()
+        expect(self.page.locator(".agenda-skeleton")).to_have_count(0)

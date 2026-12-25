@@ -1,8 +1,14 @@
 {% load i18n %}
+{% comment %}
+  One page of the contact list. The page and a search render it whole; the
+  sentinel at its end asks for the next page, whose #person-rows children
+  alpine-ajax appends to the ones shown (x-merge) while its #person-more
+  replaces the spent sentinel. A section with no header goes on with the one
+  the page above ended under.
+{% endcomment %}
 <div
   id="person-list"
   class="flex-1 overflow-y-auto"
-  data-count="{{ person_count }}"
   data-sort="{{ sort }}"
 >
   {% if not groups_of_persons %}
@@ -16,15 +22,39 @@
       {% endif %}
     </div>
   {% endif %}
-  {% for section, persons in groups_of_persons %}
-    <div
-      class="sticky top-0 z-1 bg-base-100 px-4 pt-2 pb-0.5 text-xs font-semibold text-base-content/50"
-      data-section="{{ section }}"
-    >
-      {{ section }}
-    </div>
-    {% for person in persons %}
-      {% include "people/ui/partials/person_row.html" %}
+  <div id="person-rows" x-merge="append" @ajax:merge="dropShownRows($event)">
+    {% for section, persons in groups_of_persons %}
+      {% if section %}
+        <div
+          class="sticky top-0 z-1 bg-base-100 px-4 pt-2 pb-0.5 text-xs font-semibold text-base-content/50"
+          data-section="{{ section }}"
+        >
+          {{ section }}
+        </div>
+      {% endif %}
+      {% for person in persons %}
+        {% include "people/ui/partials/person_row.html" %}
+      {% endfor %}
     {% endfor %}
-  {% endfor %}
+  </div>
+  <div id="person-more">
+    {% if next_url %}
+      {% translate "Could not load more contacts." as more_failed %}
+      <div
+        x-data="personListSentinel('{{ next_url|escapejs }}')"
+        class="flex justify-center py-3"
+        @ajax:error.stop="AppAlert.show({ type: 'error', message: '{{ more_failed|escapejs }}' })"
+      >
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm gap-2"
+          @click="load()"
+          :disabled="loading"
+        >
+          <span class="loading loading-spinner loading-sm" x-show="loading" x-cloak></span>
+          {% translate "Load more" %}
+        </button>
+      </div>
+    {% endif %}
+  </div>
 </div>

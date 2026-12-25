@@ -1,10 +1,11 @@
-import unicodedata
 from itertools import groupby
+from urllib.parse import urlencode
 
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count
 from django.http import Http404
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.text import capfirst
@@ -19,7 +20,12 @@ from workspace.common.uuids import parse_uuid_or_none
 from workspace.people.actions import actions_for
 from workspace.people.entry_types import ENTRY_TYPE_LABELS
 from workspace.people.message_counts import message_count_registry
-from workspace.people.models import ADDRESS_TYPES, EMAIL_TYPES, PHONE_TYPES
+from workspace.people.models import (
+    ADDRESS_TYPES,
+    EMAIL_TYPES,
+    PHONE_TYPES,
+    initial_of,
+)
 from workspace.people.queries import (
     reachable_list,
     reachable_person,
@@ -49,6 +55,10 @@ ENTRY_KINDS = [
 ]
 
 
+PAGE_SIZE = 100
+# Past this SQLite refuses the number, and no address book gets near it.
+MAX_OFFSET = 10**9
+
 # What person_row.html reads: a column missing here costs a query per row.
 ROW_FIELDS = (
     "uuid",
@@ -63,18 +73,7 @@ ROW_FIELDS = (
 
 
 def _letter(person):
-    """The bucket a person falls in: an accent-folded initial, or ``#``."""
-    first = unicodedata.normalize("NFKD", person.display_name[:1])[:1].upper()
-    return first if first.isalpha() else "#"
-
-
-def _display_sort_key(person):
-    # Bucketing and ordering must come from the same function, so the headers
-    # can never repeat: a database collation sorts `Zoe` before `alain` on
-    # SQLite and interleaves accents on PostgreSQL, either of which splits a
-    # letter into several groups.
-    letter = _letter(person)
-    return (letter == "#", letter, person.display_name.casefold())
+    return initial_of(person.display_name)
 
 
 def _filtered_persons(request):
@@ -107,12 +106,18 @@ def _filtered_persons(request):
         "scope": scope,
         "list_uuid": str(person_list.uuid) if person_list is not None else "",
     }
-    return qs.order_by("display_name", "uuid"), applied
+    return qs.order_by("sort_key", "display_name", "uuid"), applied
 
 
-def _grouped(persons, section):
-    """``[(header, persons)]``: *persons* cut wherever *section* changes."""
-    return [(header, list(items)) for header, items in groupby(persons, key=section)]
+def _grouped(persons, section, shown=""):
+    """``[(header, persons)]``: *persons* cut wherever *section* changes.
+
+    The first header is empty when it is *shown*, the one the page above
+    ended under."""
+    groups = [(header, list(items)) for header, items in groupby(persons, key=section)]
+    if groups and groups[0][0] == shown:
+        groups[0] = ("", groups[0][1])
+    return groups
 
 
 def _added_section(today):
@@ -146,26 +151,35 @@ def _count_section(person):
     return gettext("No messages")
 
 
-def _addresses(person):
+def _addresses(emails):
     return {
         entry["value"].strip().lower()
-        for entry in person.emails or []
+        for entry in emails or []
         if isinstance(entry, dict) and str(entry.get("value", "")).strip()
     }
 
 
-def _by_message_count(user, persons):
-    """*persons* most contacted first, each carrying its ``message_count``:
-    the messages exchanged with any of its addresses."""
-    addresses = {person.uuid: _addresses(person) for person in persons}
-    counts = message_count_registry.counts(
-        user, set().union(*addresses.values()) if addresses else set()
-    )
-    for person in persons:
-        person.message_count = sum(counts[a] for a in addresses[person.uuid])
-    return sorted(
-        persons, key=lambda p: (-p.message_count, *_display_sort_key(p), p.uuid)
-    )
+def _most_contacted(user, qs, window):
+    """The *window* of *qs* most contacted first, each person carrying its
+    ``message_count``: the messages exchanged with any of its addresses.
+
+    The counts come from other modules, so every contact is ranked here, on
+    its addresses alone; only those of the window are loaded.
+    """
+    addresses = {
+        uuid: _addresses(emails) for uuid, emails in qs.values_list("uuid", "emails")
+    }
+    per_address = message_count_registry.counts(user, set().union(*addresses.values()))
+    counts = {
+        uuid: sum(per_address[a] for a in found) for uuid, found in addresses.items()
+    }
+    # A stable sort: equal counts stay in the order of the query, by name.
+    ranked = sorted(counts, key=lambda uuid: -counts[uuid])[window]
+    persons = qs.in_bulk(ranked)
+    page = [persons[uuid] for uuid in ranked if uuid in persons]
+    for person in page:
+        person.message_count = counts[person.uuid]
+    return page
 
 
 def _sort(request):
@@ -174,23 +188,50 @@ def _sort(request):
     return asked if asked in SORTS else preferred_sort(request.user)
 
 
-def _list_context(request):
+def _offset(request):
+    """How many contacts the list already shows, 0 for anything unreadable."""
+    try:
+        offset = int(request.GET.get("offset", 0))
+    except ValueError:
+        return 0
+    return offset if 0 <= offset <= MAX_OFFSET else 0
+
+
+def _list_context(request, offset=0):
+    """One page of the list, and the address of the next one."""
     qs, applied = _filtered_persons(request)
     sort = _sort(request)
+    # One more than a page: whether it comes back says if there is a next one.
+    window = slice(offset, offset + PAGE_SIZE + 1)
     if sort == RECENTLY_ADDED:
         persons = list(
-            qs.order_by("-created_at", "-uuid").only(*ROW_FIELDS, "created_at")
+            qs.order_by("-created_at", "-uuid").only(*ROW_FIELDS, "created_at")[window]
         )
         section = _added_section(timezone.localdate())
     elif sort == MOST_CONTACTED:
-        persons = _by_message_count(request.user, list(qs))
+        persons = _most_contacted(request.user, qs, window)
         section = _count_section
     else:
-        persons = sorted(qs, key=_display_sort_key)
+        persons = list(qs[window])
         section = _letter
+    has_more = len(persons) > PAGE_SIZE
+    persons = persons[:PAGE_SIZE]
+    next_url = ""
+    if has_more:
+        params = {
+            "q": applied["query"],
+            "scope": applied["scope"],
+            "list": applied["list_uuid"],
+            "sort": sort,
+            "offset": offset + PAGE_SIZE,
+            "section": section(persons[-1]),
+        }
+        query = urlencode({name: value for name, value in params.items() if value})
+        next_url = f"{reverse('people_ui:index')}?{query}"
+    shown = request.GET.get("section", "") if offset else ""
     return {
-        "groups_of_persons": _grouped(persons, section),
-        "person_count": len(persons),
+        "groups_of_persons": _grouped(persons, section, shown),
+        "next_url": next_url,
         "sort": sort,
         **applied,
     }
@@ -200,9 +241,10 @@ def _list_context(request):
 @login_required
 @ensure_csrf_cookie
 def index(request):
-    context = _list_context(request)
     if request.headers.get("X-Alpine-Request"):
+        context = _list_context(request, offset=_offset(request))
         return render(request, "people/ui/partials/person_list.html", context)
+    context = _list_context(request)
     lists = user_person_lists(request.user).annotate(member_count=Count("members"))
     panel_person = parse_uuid_or_none(request.GET.get("person", ""))
     context.update(

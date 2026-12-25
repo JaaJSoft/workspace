@@ -417,6 +417,10 @@ msgstr "Aucun contact ne correspond à « %(query)s »."
 msgid "No contacts yet."
 msgstr "Aucun contact pour l’instant."
 
+#: ui/templates/people/ui/partials/person_list.html
+msgid "Could not load more contacts."
+msgstr "Impossible de charger la suite des contacts."
+
 #: ui/templates/people/ui/partials/person_panel.html
 msgid "Identity"
 msgstr "Identité"

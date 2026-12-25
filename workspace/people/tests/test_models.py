@@ -3,7 +3,7 @@ from django.contrib.auth.models import Group
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
-from workspace.people.models import Person, PersonList, search_text_for
+from workspace.people.models import Person, PersonList, search_text_for, sort_key_for
 
 User = get_user_model()
 
@@ -87,6 +87,28 @@ class SearchTextTests(TestCase):
     def test_search_text_is_capped(self):
         person = Person(owner=self.user, display_name="a" * 2000)
         self.assertEqual(len(search_text_for(person)), 1024)
+
+
+class SortKeyTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="x")
+        self.person = Person.objects.create(owner=self.user, display_name="Bob")
+
+    def _stored(self):
+        return bytes(Person.objects.get(pk=self.person.pk).sort_key)
+
+    def test_a_rename_moves_the_contact(self):
+        self.person.display_name = "Émile"
+        self.person.save(update_fields=["display_name", "updated_at"])
+        self.assertEqual(self._stored(), sort_key_for("Émile"))
+
+    def test_another_write_leaves_the_key_of_a_rename_made_meanwhile(self):
+        stale = Person.objects.get(pk=self.person.pk)
+        self.person.display_name = "Zoe"
+        self.person.save(update_fields=["display_name"])
+        stale.has_avatar = True
+        stale.save(update_fields=["has_avatar"])
+        self.assertEqual(self._stored(), sort_key_for("Zoe"))
 
 
 class PersonListTests(TestCase):

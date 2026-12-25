@@ -1,3 +1,5 @@
+import unicodedata
+
 from django.conf import settings
 from django.db import models
 
@@ -69,6 +71,26 @@ def search_text_for(person):
     return text[:SEARCH_TEXT_MAX_LENGTH]
 
 
+def initial_of(display_name):
+    """The header a name is listed under: its accent-folded initial, or ``#``."""
+    first = unicodedata.normalize("NFKD", display_name[:1])[:1].upper()
+    return first if first.isalpha() else "#"
+
+
+def sort_key_for(display_name):
+    """What the contact list is ordered by: the header, ``#`` last, then the
+    name without its case.
+
+    Bytes, because both databases compare them one by one. A text column
+    follows a collation: SQLite's puts ``Zoe`` before ``alain``, PostgreSQL's
+    may interleave accents, and either splits a letter into several headers.
+    """
+    initial = initial_of(display_name)
+    rank = "1" if initial == "#" else "0"
+    # NUL ends the header, so "S" and its names come before "SS" and its own.
+    return f"{rank}{initial}\0{display_name.casefold()}".encode()
+
+
 class Person(models.Model):
     uuid = models.UUIDField(primary_key=True, default=uuid_v7_or_v4, editable=False)
     owner = models.ForeignKey(
@@ -116,6 +138,9 @@ class Person(models.Model):
     search_text = models.CharField(
         max_length=SEARCH_TEXT_MAX_LENGTH, blank=True, default="", db_index=True
     )
+    # No index: the list sorts the rows of the few books its reader reaches,
+    # and an index on the key alone would have it walk every user's contacts.
+    sort_key = models.BinaryField(default=b"")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -147,9 +172,13 @@ class Person(models.Model):
 
     def save(self, *args, **kwargs):
         self.search_text = search_text_for(self)
+        self.sort_key = sort_key_for(self.display_name)
         update_fields = kwargs.get("update_fields")
-        if update_fields is not None and "search_text" not in update_fields:
-            kwargs["update_fields"] = [*update_fields, "search_text"]
+        if update_fields is not None:
+            derived = {"search_text"}
+            if "display_name" in update_fields:
+                derived.add("sort_key")
+            kwargs["update_fields"] = {*update_fields, *derived}
         super().save(*args, **kwargs)
 
     @property

@@ -85,6 +85,43 @@ window.peopleHelpers = {
   },
 };
 
+// The end of a page of contacts: appends the next page as it scrolls near.
+// The next page brings its own sentinel in place of this one, so there is
+// never one watching a page already loaded.
+window.personListSentinel = function personListSentinel(url) {
+  return {
+    loading: false,
+    _observer: null,
+
+    init() {
+      // Without the observer, the button still loads the next page.
+      if (!('IntersectionObserver' in window)) return;
+      this._observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) this.load();
+        },
+        { root: this.$el.closest('#person-list'), rootMargin: '0px 0px 800px 0px' },
+      );
+      this._observer.observe(this.$el);
+    },
+
+    destroy() {
+      if (this._observer) this._observer.disconnect();
+    },
+
+    async load() {
+      if (this.loading) return;
+      this.loading = true;
+      try {
+        await this.$ajax(url, { targets: ['person-rows', 'person-more'], focus: false });
+      } catch (_) {
+        // The button stays, for a retry.
+      }
+      this.loading = false;
+    },
+  };
+};
+
 window.peopleApp = function peopleApp(config) {
   return {
     query: config.query || '',
@@ -150,6 +187,17 @@ window.peopleApp = function peopleApp(config) {
 
     swapList() {
       return this.$ajax(this.listFragmentUrl(), { target: 'person-list' });
+    },
+
+    // A contact added elsewhere since the page above was read pushes its last
+    // rows onto the next one: leave out what the list already shows.
+    dropShownRows({ target, detail }) {
+      const shown = new Set();
+      const keyOf = (el) => el.dataset.personUuid || `section:${el.dataset.section}`;
+      for (const el of target.children) shown.add(keyOf(el));
+      for (const el of Array.from(detail.content.children)) {
+        if (shown.has(keyOf(el))) el.remove();
+      }
     },
 
     refreshList() {

@@ -55,6 +55,28 @@ class FirstLineFromTextTests(SimpleTestCase):
             first_line_from_text("profit_margin is 50%"), "profit_margin is 50%"
         )
 
+    def test_leaves_alone_what_is_no_markup(self):
+        for line in ("2 * 3 * 4", "fichier*.txt et *.md", "a < b", "Tom & Jerry"):
+            with self.subTest(line=line):
+                self.assertEqual(first_line_from_text(line), line)
+
+    def test_reads_what_the_markup_shows(self):
+        for markdown, line in (
+            ("See [the page](https://a.org/x).", "See the page."),
+            ("![a cat](cat.png) sleeps", "a cat sleeps"),
+            ("- [ ] buy milk", "buy milk"),
+            ("- [x] done", "done"),
+            ("> quoted *words*", "quoted words"),
+            ("1. first", "first"),
+            ("| Name | Age |\n|---|---|\n| Ada | 36 |", "Name Age"),
+            ("```python\nprint(1)\n```", "print(1)"),
+            ("<p>From <b>HTML</b></p>", "From HTML"),
+            ("***\n\nafter the rule", "after the rule"),
+            ("Title\n=====\n\nBody", "Body"),
+        ):
+            with self.subTest(markdown=markdown):
+                self.assertEqual(first_line_from_text(markdown), line)
+
 
 class FirstContentLineTests(TestCase):
     def setUp(self):

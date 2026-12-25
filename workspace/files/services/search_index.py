@@ -16,7 +16,6 @@ matches: a file never indexed, a lost rename or edit, an extractor change.
 from __future__ import annotations
 
 import logging
-import re
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -26,15 +25,13 @@ from django.utils import timezone
 from workspace.common.logging import scrub
 from workspace.common.search.documents import drop_document, index_document
 from workspace.common.search.schema import DerivedFulltextIndex, Field
-from workspace.common.text import fold_text
+from workspace.common.text import fold_text, words
 
 from ..models import File, SearchIndexState
 from .scanning.policy import exclude_blocked
 from .text_extraction import BODY_CAP, extract_text
 
 logger = logging.getLogger(__name__)
-
-_WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 # Rows fetched per page when indexing a subtree (see index_node).
 _INDEX_PAGE_SIZE = 500
@@ -220,7 +217,7 @@ def match_type_for(name, query):
     hit is explained by the name the user is looking at.
     """
     haystack = fold_text(name)
-    tokens = [fold_text(t) for t in _WORD_RE.findall(query or "")]
+    tokens = [fold_text(word) for word in words(query)]
     if tokens and all(token in haystack for token in tokens):
         return "name"
     return "content"

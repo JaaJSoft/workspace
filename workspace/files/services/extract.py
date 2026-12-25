@@ -10,7 +10,6 @@ Security guardrails:
 """
 
 import logging
-import re
 import zipfile
 
 from django.conf import settings
@@ -63,7 +62,10 @@ class ArchiveTooManyEntriesError(ValueError):
 
 ZIP_LABELS = frozenset({"zip"})
 
-_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+def _names_a_windows_drive(name):
+    drive, colon, _ = name.partition(":")
+    return bool(colon) and len(drive) == 1 and drive.isascii() and drive.isalpha()
 
 
 def _is_unsafe_path(name):
@@ -71,7 +73,7 @@ def _is_unsafe_path(name):
         return True
     if name.startswith("/") or name.startswith("\\"):
         return True
-    if _WINDOWS_DRIVE_RE.match(name):
+    if _names_a_windows_drive(name):
         return True
     parts = name.replace("\\", "/").split("/")
     return any(p == ".." for p in parts)

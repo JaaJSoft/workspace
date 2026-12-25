@@ -27,10 +27,11 @@ runs:
         path: .cache/test-db
         key: ${{ steps.key.outputs.key }}
 
+    # Any test that uses the database leaves it in the cache.
     - name: Build the database
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
-      run: uv run --no-sync python scripts/ci_tests.py database
+      run: uv run --no-sync python manage.py test workspace.core.tests.test_runner_environment.MigratedDatabaseTests
 
     - name: Save the database
       if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'

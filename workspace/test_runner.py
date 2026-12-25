@@ -35,19 +35,20 @@ the runner marker, and vault.E002 would refuse to start it.
 The test database starts from a copy of the one an earlier run migrated
 (``workspace.test_database``), unless a migration changed since.
 
-With ``WORKSPACE_TEST_TIMINGS=<path>`` the run writes there how many seconds
-each test file took, which is what ``scripts/ci_tests.py`` balances CI on.
+Browser tests run under ``--parallel`` too, in forked workers. They need their
+database on disk, and under the other start methods Django gives each worker one
+in memory.
 """
 
-import json
+import multiprocessing
 import os
 import shutil
 import tempfile
-import time
-from collections import Counter
 
 from django.test.runner import DiscoverRunner, ParallelTestSuite, _init_worker
 from django.test.utils import override_settings
+
+from workspace.settings.env import env_bool
 
 VAULT_TEST_SWITCHES = {"VAULT_TEST_SUITES": True, "VAULT_TEST_RUNNER_ACTIVE": True}
 
@@ -188,32 +189,15 @@ class MediaRootParallelTestSuite(ParallelTestSuite):
     init_worker = _init_worker_with_media_root
 
 
-def time_test_files(result_class, seconds):
-    """``result_class``, adding to ``seconds`` what each test file takes.
-
-    A test is charged everything since the previous one ended, so a file pays
-    for the fixtures and the browser its classes set up. Meaningless under
-    ``--parallel``, where the results of several workers reach one process.
-    """
-
-    class TimedResult(result_class):
-        def startTestRun(self):
-            super().startTestRun()
-            self._last_end = time.perf_counter()
-
-        def stopTest(self, test):
-            super().stopTest(test)
-            now = time.perf_counter()
-            seconds[type(test).__module__] += now - self._last_end
-            self._last_end = now
-
-    return TimedResult
-
-
 class MediaRootTestRunner(DiscoverRunner):
     """Points ``MEDIA_ROOT`` at a throwaway directory for the whole run."""
 
     parallel_test_suite = MediaRootParallelTestSuite
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.parallel > 1 and env_bool("E2E"):
+            multiprocessing.set_start_method("fork", force=True)
 
     def setup_databases(self, **kwargs):
         from django.db import connection
@@ -232,23 +216,6 @@ class MediaRootTestRunner(DiscoverRunner):
                 self.keepdb = False
 
         return create_databases(create_with, connection, kwargs.get("aliases"))
-
-    def get_resultclass(self):
-        result_class = super().get_resultclass()
-        if not os.environ.get("WORKSPACE_TEST_TIMINGS"):
-            return result_class
-        self._file_seconds = Counter()
-        return time_test_files(
-            result_class or self.test_runner.resultclass, self._file_seconds
-        )
-
-    def run_suite(self, suite, **kwargs):
-        result = super().run_suite(suite, **kwargs)
-        if path := os.environ.get("WORKSPACE_TEST_TIMINGS"):
-            seconds = {name: round(s, 2) for name, s in self._file_seconds.items()}
-            with open(path, "w", encoding="utf-8") as output:
-                json.dump(seconds, output, indent=1, sort_keys=True)
-        return result
 
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)

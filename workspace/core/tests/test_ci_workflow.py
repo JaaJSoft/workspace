@@ -10,15 +10,16 @@ runner has to be the image's Ubuntu release too: setup-python hands the
 container an interpreter built for the host, linked against the host's
 OpenSSL, and `import ssl` fails when the container's is older.
 
-The test jobs also number their shards by hand, and a number missing from the
-list is a share of the suite that is never run - and the workflow stays green
-while doing it. Those lists are checked here, and so is the pattern the JS job
-finds its files with. ``test_ci_shards`` covers what each shard is made of.
+The Django and E2E jobs also enumerate their modules by hand, so a module whose
+tests land after the matrix was written is never run - and the workflow stays
+green while doing it. Those lists are checked against the tree here, and so is
+the pattern the JS job finds its files with.
 """
 
 import re
 import tomllib
 import unittest
+from fnmatch import fnmatch
 
 from django.conf import settings
 
@@ -40,7 +41,9 @@ UBUNTU_RUNNERS = {
     "resolute": "ubuntu-26.04",
 }
 JOB_RE = re.compile(r"^  (?P<name>[\w-]+):\n(?P<body>(?:(?:    .*)?\n)*)", re.M)
-SHARDS_RE = re.compile(r"^ +shard: \[(?P<shards>[\d, ]+)\]$", re.M)
+MATRIX_ENTRY_RE = re.compile(
+    r"^ +- module: (?P<module>\w+)\n(?: +files: (?P<files>\S+)\n)?", re.M
+)
 
 
 def _locked_playwright_version():
@@ -56,6 +59,25 @@ def _job_body(job):
         for m in JOB_RE.finditer(WORKFLOW.read_text(encoding="utf-8"))
         if m["name"] == job
     )
+
+
+def _matrix(job):
+    """The entries of a workflow job's matrix: a module, and which of its test
+    files."""
+    return [
+        (m["module"], m["files"] or "test*.py")
+        for m in MATRIX_ENTRY_RE.finditer(_job_body(job))
+    ]
+
+
+def _test_files(browser):
+    """The (module, name) of every test file, the browser ones or the others."""
+    root = settings.BASE_DIR / "workspace"
+    return [
+        (path.relative_to(root).parts[0], path.name)
+        for path in root.glob("*/tests/**/test_*.py")
+        if ("e2e" in path.parts) == browser
+    ]
 
 
 class PlaywrightImageTests(unittest.TestCase):
@@ -79,18 +101,34 @@ class PlaywrightImageTests(unittest.TestCase):
         )
 
 
-class ShardTests(unittest.TestCase):
-    def test_every_shard_of_the_split_has_its_job(self):
-        for job, suite in (("test", "unit"), ("e2e", "e2e")):
-            with self.subTest(job):
-                body = _job_body(job)
-                shards = [int(n) for n in SHARDS_RE.search(body)["shards"].split(",")]
-                self.assertEqual(shards, list(range(1, len(shards) + 1)))
-                self.assertIn(
-                    f"scripts/ci_tests.py {suite} "
-                    "--shard ${{ matrix.shard }}/${{ strategy.job-total }}\n",
-                    body,
-                )
+class MatrixCoverageTests(unittest.TestCase):
+    def test_every_test_file_runs_in_one_job_of_its_matrix(self):
+        for job, files in (
+            ("test", _test_files(browser=False)),
+            ("e2e", _test_files(browser=True)),
+        ):
+            entries = _matrix(job)
+            for module, name in files:
+                with self.subTest(job=job, module=module, file=name):
+                    jobs = [
+                        entry
+                        for entry in entries
+                        if entry[0] == module and fnmatch(name, entry[1])
+                    ]
+                    self.assertEqual(
+                        len(jobs), 1, f"update the `{job}` matrix in tests.yml"
+                    )
+
+    def test_no_job_of_a_matrix_is_empty(self):
+        for job, files in (
+            ("test", _test_files(browser=False)),
+            ("e2e", _test_files(browser=True)),
+        ):
+            for module, pattern in _matrix(job):
+                with self.subTest(job=job, module=module, files=pattern):
+                    self.assertTrue(
+                        any(m == module and fnmatch(n, pattern) for m, n in files)
+                    )
 
     def test_the_js_job_finds_every_js_test(self):
         pattern = re.search(r'node --test "(?P<glob>[^"]+)"', _job_body("js"))["glob"]

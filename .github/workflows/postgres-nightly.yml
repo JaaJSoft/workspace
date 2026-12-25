@@ -42,7 +42,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # As in the Django shards: the media tests skip without ffmpeg.
+      # As in the test matrix: the media tests skip without ffmpeg.
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
         with:

@@ -1,6 +1,5 @@
 """Database configuration and backend-specific tuning."""
 
-import os
 from pathlib import Path
 
 import dj_database_url
@@ -152,10 +151,7 @@ if _sqlite:
     )
 
 # E2E runs drive the app through a real server process, which needs a test
-# database on disk rather than the default in-memory one. Runs sharing a
-# checkout each name their own (E2E_DATABASE).
+# database on disk rather than the default in-memory one.
 if TESTING and _sqlite and env_bool("E2E"):
     DATABASES["default"].setdefault("TEST", {})
-    DATABASES["default"]["TEST"]["NAME"] = os.environ.get("E2E_DATABASE") or str(
-        BASE_DIR / "test_db.sqlite3"
-    )
+    DATABASES["default"]["TEST"]["NAME"] = str(BASE_DIR / "test_db.sqlite3")

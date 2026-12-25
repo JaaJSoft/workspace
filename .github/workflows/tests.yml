@@ -74,16 +74,14 @@ permissions:
   contents: read
 
 # The account runs some twenty jobs at a time, every workflow and every pull
-# request together: past that a job waits for a runner, longer than most of
-# these take. So there are few jobs, and each fills the four cores of its
-# runner with several test processes (scripts/ci_tests.py) instead of a job
-# per module running one.
+# request together: past that a job waits for a runner. So a job fills the four
+# cores of its runner (--parallel), and what takes seconds shares one.
 jobs:
   # Detects which parts of the tree changed so jobs that only exercise a
   # slice of it (ruff, djlint, JS unit tests, the davfs2 mount, the live
   # Nextcloud imports, the live S3 storage, the live IMAP servers) can be
   # skipped.
-  # The Django and E2E shards always run: they load templates and read
+  # The Django and E2E matrices always run: they load templates and read
   # static assets, so nearly any non-doc change can affect them.
   changes:
     runs-on: ubuntu-latest
@@ -197,10 +195,9 @@ jobs:
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/tests.yml'
-            # The blob storage layer, the files code that runs on it, what
-            # runs its suite, and the dependency manifests.
+            # The blob storage layer, the files code that runs on it, and the
+            # dependency manifests.
             storage:
-              - 'scripts/ci_tests.py'
               - 'workspace/common/storage/**'
               - 'workspace/common/tests/s3.py'
               - 'workspace/common/tests/test_storage.py'
@@ -321,14 +318,49 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    name: Tests (${{ matrix.shard }}/${{ strategy.job-total }})
-    timeout-minutes: 20
+    name: Tests (${{ matrix.module }})
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # scripts/ci_tests.py deals the modules out, however many shards there
-        # are, and holds each module's coverage floor.
-        shard: [ 1, 2, 3 ]
+        # The longest first: they start before the others wait for a runner.
+        # Each entry pins a per-module line+branch coverage floor, rounded
+        # down to the nearest multiple of 5 and sitting at least 3 points
+        # below the current baseline to absorb flakiness.
+        # To raise a threshold, update the number here - never lower it.
+        include:
+          - module: photos
+            min_coverage: 95
+          - module: files
+            min_coverage: 65
+          - module: mail
+            min_coverage: 55
+          - module: common
+            min_coverage: 75
+          - module: core
+            min_coverage: 45
+          - module: ai
+            min_coverage: 55
+          - module: projects
+            min_coverage: 85
+          - module: calendar
+            min_coverage: 75
+          - module: vault
+            min_coverage: 95
+          - module: chat
+            min_coverage: 55
+          - module: imports
+            min_coverage: 90
+          - module: users
+            min_coverage: 85
+          - module: people
+            min_coverage: 90
+          - module: notes
+            min_coverage: 45
+          - module: dashboard
+            min_coverage: 95
+          - module: notifications
+            min_coverage: 80
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -341,28 +373,27 @@ jobs:
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
         with:
-          packages: --no-install-recommends ffmpeg
-          save-cache: ${{ github.event_name == 'push' && matrix.shard == 1 }}
+          packages: ${{ contains(fromJSON('["ai", "files", "photos"]'), matrix.module) && '--no-install-recommends ffmpeg' || '' }}
+          save-cache: ${{ github.event_name == 'push' && strategy.job-index == 0 }}
 
       - name: Restore the migrated test database
         uses: ./.github/actions/test-database
         with:
-          save: ${{ matrix.shard == 1 }}
+          save: ${{ strategy.job-index == 0 }}
 
-      - name: Run the Django tests of the shard with coverage
+      - name: Run Django test suite with coverage
         env:
           PYTHONWARNINGS: default
-        run: uv run python scripts/ci_tests.py unit --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          uv run coverage run manage.py test workspace.${{ matrix.module }} --parallel -v 2
 
-      # What scripts/ci_tests.py record reads to balance the shards again.
-      - name: Keep the seconds each test file took
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-seconds-unit-${{ matrix.shard }}
-          path: .cache/ci-tests/*/seconds-*.json
-          include-hidden-files: true
-          retention-days: 14
+      - name: Module coverage report
+        if: always()
+        run: |
+          uv run coverage combine -q || true
+          uv run coverage report \
+            --include='workspace/${{ matrix.module }}/*' \
+            --fail-under=${{ matrix.min_coverage }}
 
   e2e:
     # Pinned to the Ubuntu release of the container below, never ubuntu-latest:
@@ -379,13 +410,32 @@ jobs:
     # test_ci_workflow pins the two together, and the runner to the image.
     container:
       image: mcr.microsoft.com/playwright/python:v1.66.0-noble
-    name: E2E (${{ matrix.shard }}/${{ strategy.job-total }})
-    timeout-minutes: 20
+    name: E2E (${{ matrix.module }}${{ matrix.files && format(', {0}', matrix.files) }})
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # Any test file goes to any shard, whatever its module.
-        shard: [ 1, 2, 3, 4, 5, 6, 7, 8 ]
+        # Only modules that actually have tests/e2e/ test cases, the longest
+        # first. The vault takes two jobs: its files are cut on their first
+        # letter, one pattern being the opposite of the other.
+        include:
+          - module: vault
+            files: test_[e-l]*.py
+          - module: vault
+            files: test_[!e-l]*.py
+          - module: files
+          - module: chat
+          - module: photos
+          - module: core
+          - module: users
+          - module: people
+          - module: notes
+          - module: projects
+          - module: calendar
+          - module: mail
+          - module: common
+          - module: dashboard
+          - module: imports
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -395,32 +445,25 @@ jobs:
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
         with:
-          save-cache: ${{ github.event_name == 'push' && matrix.shard == 1 }}
+          save-cache: ${{ github.event_name == 'push' && strategy.job-index == 0 }}
 
       # The image's SQLite is not the runner's, so it has a database of its own.
       - name: Restore the migrated test database
         uses: ./.github/actions/test-database
         with:
-          save: ${{ matrix.shard == 1 }}
+          save: ${{ strategy.job-index == 0 }}
 
-      - name: Run the E2E tests of the shard
+      - name: Run E2E tests
         env:
+          E2E: '1'
           PYTHONWARNINGS: default
           # The Playwright image runs this job as root while $HOME is
           # /github/home, owned by pwuser. Firefox refuses to start in that
           # situation and prints this exact workaround; Chromium does not care,
           # which is why it only surfaced when a suite first drove Firefox.
           HOME: /root
-        run: uv run python scripts/ci_tests.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }}
-
-      - name: Keep the seconds each test file took
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-seconds-e2e-${{ matrix.shard }}
-          path: .cache/ci-tests/*/seconds-*.json
-          include-hidden-files: true
-          retention-days: 14
+        run: |
+          uv run python manage.py test workspace.${{ matrix.module }}.tests.e2e -p '${{ matrix.files || 'test*.py' }}' --parallel -v 2
 
   webdav-mount:
     runs-on: ubuntu-latest
@@ -580,7 +623,7 @@ jobs:
         run: |
           uv run python manage.py test workspace.mail.tests.test_imap_live -v 2
 
-  # moto runs the object storage tests in the Django shards. Here the same cases
+  # moto runs the object storage tests in the test matrix. Here the same cases
   # run against a real S3-compatible server, where an implementation's edge
   # cases live: conditional writes, multipart rules, keys that name a
   # directory. versitygw is configured from the environment alone, so it runs
@@ -611,7 +654,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # As in the Django shards: the media tests of files run the binaries.
+      # As in the test matrix: the media tests of files run the binaries.
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
         with:
@@ -655,7 +698,7 @@ jobs:
           WORKSPACE_S3_ACCESS_KEY_ID: ci-s3-user
           WORKSPACE_S3_SECRET_ACCESS_KEY: ci-s3-password-7d1e
           PYTHONWARNINGS: default
-        run: uv run python scripts/ci_tests.py unit --module files --no-coverage
+        run: uv run python manage.py test workspace.files --parallel -v 2
 
   # Every other job keeps its event logs in memory and wakes its streams in
   # the same process, so this is the one place the Redis half runs: the log as
@@ -700,7 +743,7 @@ jobs:
         run: |
           uv run python manage.py test workspace.core.tests.test_event_log workspace.core.tests.test_stream_redis -v 2
 
-  # The Django shards run on SQLite, so the pgvector backend of the vector
+  # The Django matrix runs on SQLite, so the pgvector backend of the vector
   # index (common.vectors) only runs here per commit, against a server that
   # ships the extension (postgres-nightly runs every suite there once a day).
   # The test database is created by a superuser, which pgvector (not a
@@ -736,7 +779,7 @@ jobs:
         uses: ./.github/actions/python-env
 
       # One run, so the test database is created and migrated once. What each
-      # suite checks that the Django shards, on SQLite, cannot:
+      # suite checks that the SQLite matrix cannot:
       # - test_vectors*: the pgvector backend of the vector index.
       # - AccountRotateTests: the rotation's single UPDATE copies the current
       #   envelope into the previous slot with Case/F, JSONField included, and
@@ -747,7 +790,7 @@ jobs:
       # - test_bulk_update: UPDATE ... FROM (VALUES ...), each column of the
       #   table cast to its type.
       # - test_search, test_search_scope: the tsvector columns, the query and
-      #   how PostgreSQL's parser cuts a file name into words, where a shard
+      #   how PostgreSQL's parser cuts a file name into words, where the matrix
       #   only ever runs FTS5.
       # - test_file_links: unlinking locks the share row, which PostgreSQL
       #   refuses on the nullable side of the outer join select_related builds.

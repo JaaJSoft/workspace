@@ -22,7 +22,7 @@ runs:
 
     - name: Restore the database
       id: restore
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: .cache/test-db
         key: ${{ steps.key.outputs.key }}
@@ -34,7 +34,7 @@ runs:
 
     - name: Save the database
       if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: .cache/test-db
         key: ${{ steps.key.outputs.key }}

@@ -340,9 +340,12 @@ def main(argv=None):
             "--list", action="store_true", help="print the plan and stop"
         )
     commands.add_parser("record").add_argument("directory")
+    commands.add_parser("database", help="save the migrated test database and stop")
     options = parser.parse_args(argv)
     if options.suite == "record":
         return record(options.directory)
+    if options.suite == "database":
+        return _migrate_once()
 
     files = find_test_files(options.suite)
     if options.module:

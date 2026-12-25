@@ -7,6 +7,7 @@ is when the saved database is *not* used.
 
 import contextlib
 import os
+import re
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -16,7 +17,12 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from workspace import test_database
-from workspace.test_database import create_databases, fingerprint
+from workspace.test_database import (
+    ROOT,
+    SCHEMA_ENVIRONMENT,
+    create_databases,
+    fingerprint,
+)
 
 
 class TemporaryDirectoryTestCase(SimpleTestCase):
@@ -75,6 +81,30 @@ class FingerprintTests(TemporaryDirectoryTestCase):
         before = fingerprint(self.root)
         self._write("workspace/notes/views.py", "def index(request): return 1")
         self.assertEqual(fingerprint(self.root), before)
+
+    def test_it_follows_whether_the_environment_changes_a_migration(self):
+        with patch.dict(os.environ, {"AI_API_KEY": ""}):
+            without = fingerprint(self.root)
+        with patch.dict(os.environ, {"AI_API_KEY": "one key"}):
+            with_one = fingerprint(self.root)
+        with patch.dict(os.environ, {"AI_API_KEY": "another key"}):
+            with_another = fingerprint(self.root)
+
+        self.assertNotEqual(without, with_one)
+        self.assertEqual(with_one, with_another)
+
+    def test_every_setting_a_migration_reads_is_followed(self):
+        """One the environment decides goes in ``SCHEMA_ENVIRONMENT``."""
+        same_everywhere = {"AUTH_USER_MODEL", "KNOX_TOKEN_MODEL"}
+        read = {
+            name
+            for path in ROOT.glob("workspace/*/migrations/*.py")
+            for name in re.findall(
+                r"\bsettings\.([A-Z_]+)", path.read_text(encoding="utf-8")
+            )
+        }
+
+        self.assertEqual(read - same_everywhere, set(SCHEMA_ENVIRONMENT))
 
     def test_the_files_named_by_hand_are_in_the_tree(self):
         """A pattern left behind by a move would match nothing, silently."""

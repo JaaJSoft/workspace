@@ -8,8 +8,9 @@ on that copy: it finds nothing to apply, and its ``post_migrate`` receivers
 see every run as they always did.
 
 The hash is what makes the copy safe to reuse, so it takes more than the
-migrations: whatever they import from the project, the code the schema
-receivers run, and the lockfile, for the migrations of the installed packages.
+migrations: whatever they import from the project, the settings the environment
+decides for them, the code the schema receivers run, and the lockfile, for the
+migrations of the installed packages.
 ``WORKSPACE_TEST_DB_CACHE=0`` starts from an empty database instead. A run on
 PostgreSQL or with ``--keepdb`` never uses the cache.
 
@@ -48,6 +49,9 @@ SCHEMA_CODE = (
     "workspace/settings/db.py",
     "workspace/test_database.py",
 )
+# The environment variables a migration behaves differently without: the default
+# AI assistant is only created where AI is configured.
+SCHEMA_ENVIRONMENT = ("AI_API_KEY",)
 _INDEX_DECLARATION = re.compile(r"\b\w*(?:Fulltext|Vector)Index\(")
 _PROJECT_IMPORT = re.compile(r"^\s*(?:from|import)\s+workspace\.", re.M)
 
@@ -93,6 +97,8 @@ def fingerprint(root=ROOT):
     # table needs an interpreter that can load the extension.
     loads_extensions = hasattr(sqlite3.Connection, "enable_load_extension")
     digest = hashlib.sha256(f"{sqlite3.sqlite_version} {loads_extensions}".encode())
+    for name in SCHEMA_ENVIRONMENT:
+        digest.update(f"{name} {bool(os.environ.get(name))}".encode())
     for path in schema_files(root):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())

@@ -1,7 +1,9 @@
 import io
 import os
 import subprocess
+import sys
 import tempfile
+import tracemalloc
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -103,8 +105,20 @@ class MissingToolsTests(SimpleTestCase):
     def test_sampling_without_ffmpeg(self):
         with self.assertRaises(ffmpeg.MediaToolError):
             ffmpeg.sample_frames(
-                "/tmp/clip.mp4", print, size=(64, 64), interval=2, max_frames=1
+                "/tmp/clip.mp4", {}, print, size=(64, 64), interval=2, max_frames=1
             )
+
+
+class OutputTests(SimpleTestCase):
+    def test_the_errors_of_a_command_are_not_held_in_memory(self):
+        command = "import sys; sys.stderr.write('x' * 20_000_000); print('done')"
+
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        output = ffmpeg._output([sys.executable, "-c", command], 30)
+
+        self.assertEqual(output.strip(), b"done")
+        self.assertLess(tracemalloc.get_traced_memory()[1], 1_000_000)
 
 
 class StartTimeTests(SimpleTestCase):
@@ -119,6 +133,46 @@ class StartTimeTests(SimpleTestCase):
         ):
             with self.subTest(report=report):
                 self.assertEqual(ffmpeg.start_time(report), 0.0)
+
+
+class KeyframeSlackTests(SimpleTestCase):
+    """When the keyframes of a video are enough to read it from."""
+
+    def _slack(self, times, *, length="6.0", interval=2):
+        report = {"format": {"duration": length}}
+        with patch(
+            "workspace.files.services.ffmpeg.keyframe_times", return_value=times
+        ):
+            return ffmpeg._keyframe_slack("/tmp/clip.mp4", report, interval, 10)
+
+    def test_half_the_longest_stretch_when_no_longer_than_the_interval(self):
+        for times, slack in (
+            ([0, 1, 2, 3, 4, 5], 0.5),
+            ([0, 2, 4], 1.0),
+            # What follows the last one is a stretch too.
+            ([0, 1, 2, 3, 4], 1.0),
+            # The frame due at the start waits for the first one.
+            ([0.8, 1.8, 2.8, 3.8, 4.8], 0.8),
+            # Every 30 frames at 29.97 a second.
+            ([0, 2.002, 4.004], 1.001),
+        ):
+            with self.subTest(times=times):
+                self.assertAlmostEqual(self._slack(times), slack)
+
+    def test_none_when_a_longer_stretch_has_no_keyframe(self):
+        for times in ([0, 1, 2, 3], [1.5, 2.5, 3.5, 4.5], [0, 1, 4, 5]):
+            with self.subTest(times=times):
+                self.assertIsNone(self._slack(times))
+
+    def test_none_when_a_short_clip_has_a_single_one(self):
+        self.assertIsNone(self._slack([0], length="1.9"))
+
+    def test_none_when_there_is_nothing_else_to_leave_out(self):
+        self.assertIsNone(self._slack([i / 25 for i in range(150)]))
+
+    def test_none_when_unknown(self):
+        self.assertIsNone(self._slack([]))
+        self.assertIsNone(self._slack([0, 1, 2, 3, 4, 5], length="N/A"))
 
 
 class DurationTests(SimpleTestCase):
@@ -224,19 +278,23 @@ class ReadableContainersTests(SimpleTestCase):
 
     def test_a_manifest_does_not_open_the_file_it_names(self):
         with tempfile.TemporaryDirectory() as directory:
-            with open(os.path.join(directory, "private.webm"), "wb") as private:
-                private.write(clip_bytes("clip.webm"))
+            with open(os.path.join(directory, "private.mp4"), "wb") as private:
+                private.write(clip_bytes("clip_keyframes.mp4"))
             manifest = os.path.join(directory, "holiday.mp4")
             with open(manifest, "w", encoding="ascii") as handle:
-                handle.write("ffconcat version 1.0\nfile private.webm\n")
+                handle.write("ffconcat version 1.0\nfile private.mp4\n")
 
             with self.assertRaises(ffmpeg.MediaToolError):
                 ffmpeg.probe(manifest)
             with self.assertRaises(ffmpeg.MediaToolError):
                 ffmpeg.extract_frame(manifest, at=0, max_size=(48, 48))
+            # What probe() would have said of it, had it opened the video.
+            report = ffmpeg.probe(private.name)
+            self.assertEqual(ffmpeg.keyframe_times(manifest, report), [])
             with self.assertRaises(ffmpeg.MediaToolError):
                 ffmpeg.sample_frames(
                     manifest,
+                    report,
                     lambda index, pixels: None,
                     size=(48, 27),
                     interval=1,
@@ -253,6 +311,7 @@ class SampleFramesTests(SimpleTestCase):
         frames = []
         times = ffmpeg.sample_frames(
             path or self.clip,
+            {},
             lambda index, pixels: frames.append((index, len(pixels))),
             **{"size": (48, 27), "interval": 1, "max_frames": 60, **kwargs},
         )
@@ -284,16 +343,150 @@ class SampleFramesTests(SimpleTestCase):
 
         with self.assertRaisesMessage(RuntimeError, "model crashed"):
             ffmpeg.sample_frames(
-                self.clip, fail, size=(48, 27), interval=1, max_frames=60
+                self.clip, {}, fail, size=(48, 27), interval=1, max_frames=60
             )
 
     def test_a_reading_past_the_timeout_is_an_error(self):
         with self.assertRaisesMessage(ffmpeg.MediaToolError, "took more than"):
             ffmpeg.sample_frames(
                 self.clip,
+                {},
                 lambda index, pixels: __import__("time").sleep(0.2),
                 size=(48, 27),
                 interval=0.1,
                 max_frames=60,
                 timeout=0.1,
             )
+
+
+@requires_ffmpeg
+class KeyframeSamplingTests(SimpleTestCase):
+    """Reading a video from its keyframes alone, and when it cannot be.
+
+    Six seconds with a keyframe at each: a frame taken anywhere else says the
+    video was decoded whole.
+    """
+
+    def setUp(self):
+        self.clip = _local_file(
+            self, "clip_keyframes.mp4", clip_bytes("clip_keyframes.mp4")
+        )
+
+    def _sample(self, path, **kwargs):
+        frames = []
+        times = ffmpeg.sample_frames(
+            path,
+            ffmpeg.probe(path),
+            lambda index, pixels: frames.append(pixels),
+            **{"size": (48, 27), "interval": 1.5, "max_frames": 60, **kwargs},
+        )
+        self.assertEqual(len(frames), len(times))
+        return times
+
+    def _copy(self, *arguments, source=None):
+        """The clip, or *source*, cut or in another container, its stream
+        untouched."""
+        path = os.path.join(os.path.dirname(self.clip), arguments[-1])
+        subprocess.run(
+            [
+                *[ffmpeg.FFMPEG, "-nostdin", "-v", "error", *arguments[:-1]],
+                *["-i", source or self.clip, "-c", "copy", path],
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return path
+
+    def test_as_many_frames_are_taken_each_at_the_keyframe_closest_to_its_time(self):
+        self.assertEqual(self._sample(self.clip), [0.0, 1.0, 3.0, 4.0])
+
+    def test_the_container_does_not_matter(self):
+        self.assertEqual(self._sample(self._copy("clip.mkv")), [0.0, 1.0, 3.0, 4.0])
+
+    def test_a_pace_the_keyframes_cannot_follow_decodes_the_video(self):
+        self.assertEqual(
+            self._sample(self.clip, interval=0.7, max_frames=4), [0.0, 0.7, 1.4, 2.1]
+        )
+
+    def test_a_scene_change_is_seen_at_the_keyframe_after_it(self):
+        # The picture changes at 3.4 s.
+        self.assertEqual(self._sample(self.clip, interval=10, scene=0.3), [0.0, 4.0])
+
+    def test_keyframes_a_decoder_may_leave_out_do_not_count(self):
+        # An open GOP: one flagged at each second, of which the first is IDR.
+        path = _local_file(self, "clip_open_gop.mp4", clip_bytes("clip_open_gop.mp4"))
+
+        self.assertEqual(ffmpeg.keyframe_times(path, ffmpeg.probe(path)), [0.0])
+        self.assertEqual(self._sample(path), [0.0, 1.5, 3.0, 4.5])
+
+    def test_a_scene_change_in_a_clip_of_one_keyframe_is_seen(self):
+        # From 3 s to before the keyframe at 4 s: the picture changes 0.4 s in.
+        path = self._copy("-ss", "3", "-t", "0.7", "short.mp4")
+
+        times = self._sample(path, scene=0.3, scene_gap=0.3)
+
+        self.assertEqual([round(at, 1) for at in times], [0.0, 0.4])
+
+    def test_a_listing_that_takes_too_long_leaves_the_time_to_decode(self):
+        report = ffmpeg.probe(self.clip)
+        given = []
+
+        def never_ends(command, timeout):
+            given.append(timeout)
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with patch.object(ffmpeg, "_output", never_ends):
+            times = ffmpeg.sample_frames(
+                self.clip,
+                report,
+                lambda index, pixels: None,
+                size=(48, 27),
+                interval=1.5,
+                max_frames=60,
+                timeout=60,
+            )
+
+        self.assertEqual(times, [0.0, 1.5, 3.0, 4.5])
+        self.assertEqual(given, [15])
+
+    def test_the_listing_stops_at_its_limit(self):
+        path = _local_file(self, "clip.mp4", clip_bytes("clip_keyframes.mp4"))
+
+        times = ffmpeg.keyframe_times(path, ffmpeg.probe(path), limit=2)
+
+        self.assertEqual(times, [0.0, 1.0])
+
+    def test_the_pictures_before_a_trimmed_start_do_not_count(self):
+        # Cut at 1.2 s, it still holds the keyframe at 1 s, which is not shown.
+        path = self._copy("-ss", "1.2", "trimmed.mp4")
+
+        times = ffmpeg.keyframe_times(path, ffmpeg.probe(path))
+
+        self.assertEqual([round(at, 1) for at in times], [0.8, 1.8, 2.8, 3.8])
+
+    def test_frames_are_shown_the_way_a_player_shows_them(self):
+        # Portrait, from a landscape stream; played twice, a keyframe each time.
+        once = _local_file(self, "clip_iphone.mov", clip_bytes("clip_iphone.mov"))
+        path = self._copy("-stream_loop", "1", "twice.mov", source=once)
+        frames = []
+
+        times = ffmpeg.sample_frames(
+            path,
+            ffmpeg.probe(path),
+            lambda index, pixels: frames.append(pixels),
+            size=(54, 96),
+            interval=3,
+            max_frames=60,
+        )
+
+        self.assertEqual(times, ffmpeg.keyframe_times(path, ffmpeg.probe(path)))
+        self.assertEqual(len(times), 2)
+        with Image.open(
+            io.BytesIO(ffmpeg.extract_frame(path, at=0, max_size=(54, 96)))
+        ) as shown:
+            self.assertEqual(frames, [shown.convert("RGB").tobytes()] * 2)
+
+    def test_a_codec_whose_keyframes_are_not_told_apart_has_none(self):
+        path = _local_file(self, "clip.webm", clip_bytes("clip.webm"))
+
+        self.assertEqual(ffmpeg.keyframe_times(path, ffmpeg.probe(path)), [])

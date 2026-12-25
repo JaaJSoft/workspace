@@ -30,6 +30,8 @@ from vobject.vcard import splitFields
 
 from workspace.common.uuids import parse_uuid_or_none
 
+_KIND_PROPERTIES = frozenset({"KIND", "X-ADDRESSBOOKSERVER-KIND"})
+
 # Properties with a column of their own, or metadata that describes the file
 # rather than the person: none of them belongs in ``extra_properties``.
 _CONSUMED = frozenset(
@@ -54,8 +56,6 @@ _CONSUMED = frozenset(
     }
 )
 
-_DATE_RE = re.compile(r"^(\d{4})-?(\d{2})-?(\d{2})")
-_DATA_URI_RE = re.compile(r"^data:[^,]*;base64,(?P<data>.*)$", re.S)
 _TEL_URI_PREFIX = "tel:"
 _UUID_URN_PREFIX = "urn:uuid:"
 
@@ -89,6 +89,23 @@ class ParsedCard:
 # ---- parsing --------------------------------------------------------------
 
 
+def content_lines(text):
+    """The content lines of *text*, folded ones joined. Raises ``VCardError``."""
+    try:
+        for raw, number in getLogicalLines(StringIO(text), allowQP=True):
+            yield textLineToContentLine(raw, number)
+    except (VObjectError, ValueError) as exc:
+        raise VCardError(str(exc)) from exc
+
+
+def says_group(line):
+    """Whether *line* is what makes a card describe a list rather than a person."""
+    return (
+        line.name.upper() in _KIND_PROPERTIES
+        and _raw_value(line).strip().lower() == "group"
+    )
+
+
 def parse_vcards(text):
     """Every card of the file, in order. Raises ``VCardError`` on garbage."""
     if not text.strip():
@@ -96,25 +113,24 @@ def parse_vcards(text):
     cards = []
     current = None
     depth = 0
-    try:
-        for raw, number in getLogicalLines(StringIO(text), allowQP=True):
-            line = textLineToContentLine(raw, number)
-            name = line.name.upper()
-            if name == "BEGIN":
-                if line.value.upper() == "VCARD" and current is None:
-                    current = []
-                else:
-                    depth += 1
-            elif name == "END":
-                if depth:
-                    depth -= 1
-                elif current is not None:
+    for line in content_lines(text):
+        name = line.name.upper()
+        if name == "BEGIN":
+            if line.value.upper() == "VCARD" and current is None:
+                current = []
+            else:
+                depth += 1
+        elif name == "END":
+            if depth:
+                depth -= 1
+            elif current is not None:
+                try:
                     cards.append(_parse_card(current))
-                    current = None
-            elif current is not None and not depth:
-                current.append(line)
-    except (VObjectError, ValueError) as exc:
-        raise VCardError(str(exc)) from exc
+                except (VObjectError, ValueError) as exc:
+                    raise VCardError(str(exc)) from exc
+                current = None
+        elif current is not None and not depth:
+            current.append(line)
     if current is not None:
         raise VCardError("A card was never closed.")
     if not cards:
@@ -197,11 +213,9 @@ def normalize_phone(raw):
 
 
 def _parse_birthday(raw):
-    match = _DATE_RE.match(raw.strip())
-    if match is None:
-        return None
+    # A time of day can follow the date.
     try:
-        return datetime.date(*(int(part) for part in match.groups()))
+        return datetime.datetime.fromisoformat(raw.strip()).date()
     except ValueError:
         return None
 
@@ -233,10 +247,10 @@ def _parse_photo(line):
     if _is_base64(line):
         data = raw
     else:
-        match = _DATA_URI_RE.match(raw)
-        if match is None:
+        header, _, data = raw.partition(",")
+        header = header.lower()
+        if not (header.startswith("data:") and header.endswith(";base64")):
             return None
-        data = match.group("data")
     try:
         return base64.b64decode("".join(data.split()), validate=False)
     except ValueError:
@@ -312,8 +326,8 @@ def _parse_card(lines):
             fields["notes"] = _unescape(_raw_value(line))
         elif name == "UID":
             uid = _unescape(_raw_value(line)).strip()
-        elif name in ("KIND", "X-ADDRESSBOOKSERVER-KIND"):
-            if _raw_value(line).strip().lower() == "group":
+        elif name in _KIND_PROPERTIES:
+            if says_group(line):
                 kind = "group"
         elif name in ("MEMBER", "X-ADDRESSBOOKSERVER-MEMBER"):
             member_uids.append(_unescape(_raw_value(line)).strip())

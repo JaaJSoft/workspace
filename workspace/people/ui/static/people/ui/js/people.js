@@ -81,7 +81,8 @@ window.peopleHelpers = {
   // A page of the app or a phone call opens in place, another site in a tab
   // of its own.
   linkFrame(url) {
-    return /^https?:/.test(url || '') ? '_blank' : null;
+    const elsewhere = ['https://', 'http://'].some((scheme) => (url || '').startsWith(scheme));
+    return elsewhere ? '_blank' : null;
   },
 };
 

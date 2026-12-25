@@ -25,7 +25,6 @@ from workspace.imports.importers.contacts import (
     file_in_category_lists,
     inline_linked_photo,
     is_group_card,
-    unfold,
 )
 from workspace.imports.models import ImportConnection, ImportJob, ImportJobItem
 from workspace.imports.providers.base import RemoteCard
@@ -60,9 +59,6 @@ def tiny_png():
 
 
 class CardHelpersTests(SimpleTestCase):
-    def test_unfold_joins_continuation_lines(self):
-        self.assertEqual(unfold("NOTE:a\r\n  b\r\n\tc\r\nFN:x"), "NOTE:a bc\r\nFN:x")
-
     def test_group_cards_are_recognised_in_both_spellings(self):
         self.assertTrue(is_group_card("BEGIN:VCARD\nKIND:group\nEND:VCARD\n"))
         self.assertTrue(
@@ -71,6 +67,15 @@ class CardHelpersTests(SimpleTestCase):
         self.assertFalse(
             is_group_card("BEGIN:VCARD\nKIND:individual\nNOTE:KIND:group\nEND:VCARD")
         )
+
+    def test_a_kind_in_a_property_group_or_on_a_folded_line_is_read(self):
+        self.assertTrue(
+            is_group_card("BEGIN:VCARD\r\nitem1.KIND:group\r\nEND:VCARD\r\n")
+        )
+        self.assertTrue(is_group_card("BEGIN:VCARD\r\nKIND:gr\r\n oup\r\nEND:VCARD"))
+
+    def test_a_card_nobody_can_read_is_no_group(self):
+        self.assertFalse(is_group_card("BEGIN:VCARD\nnot a content line\nEND:VCARD"))
 
 
 class ContactsImporterTestCase(TestCase):
@@ -556,6 +561,30 @@ class InlineLinkedPhotoTests(SimpleTestCase):
         )
         self.assertEqual(seen, ["https://x/very/long/path.png"])
         self.assertIn("\r\nPHOTO:data:image/png;base64,iVBORw==\r\nEND:VCARD", out)
+
+    def test_a_photo_in_a_property_group_is_replaced(self):
+        out = inline_linked_photo(
+            "BEGIN:VCARD\r\nitem1.PHOTO;VALUE=uri:https://x/p.png\r\n"
+            "item1.X-ABLabel:Me\r\nEND:VCARD\r\n",
+            lambda url: (b"\x89PNG", "png"),
+        )
+        self.assertEqual(
+            out,
+            "BEGIN:VCARD\r\nitem1.PHOTO:data:image/png;base64,iVBORw==\r\n"
+            "item1.X-ABLabel:Me\r\nEND:VCARD\r\n",
+        )
+
+    def test_the_other_lines_stay_as_they_were_written(self):
+        before = "BEGIN:VCARD\r\nVERSION:2.1\r\nTEL;CELL:1\r\nNOTE:a\r\n  b\r\n"
+        after = "NOTE;ENCODING=QUOTED-PRINTABLE:caf=C3=\r\n=A9\r\nEND:VCARD\r\n"
+        out = inline_linked_photo(
+            f"{before}\r\nPHOTO:https://x/p\r\n .png\r\n{after}",
+            lambda url: (b"\x89PNG", "png"),
+        )
+        self.assertEqual(
+            out.replace("\r\n\r\n", "\r\n"),
+            f"{before}PHOTO:data:image/png;base64,iVBORw==\r\n{after}",
+        )
 
     def test_an_inline_photo_is_left_alone(self):
         text = "BEGIN:VCARD\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ\r\nEND:VCARD\r\n"

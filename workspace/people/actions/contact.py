@@ -11,6 +11,8 @@ from .base import EntryAction
 
 _OPENSTREETMAP_SEARCH = "https://www.openstreetmap.org/search"
 # "ext. 12", "x12", ";ext=12", ",12": what is dialed once the call is answered.
+# The keys of a phone.
+_DIALED = frozenset("0123456789+*#")
 _EXTENSION = re.compile(r"[;,].*|(?:ext|x)[.: ]*[0-9]+$", re.DOTALL)
 
 
@@ -23,8 +25,8 @@ def dialable(number):
         number = number.replace("(0)", "")
     if any(char.isalpha() for char in number):
         return ""
-    digits = re.sub(r"[^0-9+*#]", "", number)
-    return digits if re.search(r"[0-9]", digits) else ""
+    dialed = "".join(char for char in number if char in _DIALED)
+    return dialed if dialed.strip("+*#") else ""
 
 
 @PersonActionRegistry.register

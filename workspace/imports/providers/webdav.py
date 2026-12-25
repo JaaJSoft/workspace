@@ -11,14 +11,13 @@ import posixpath
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from urllib.parse import quote, unquote, urlparse
-from xml.etree import ElementTree
 
 import httpx2
 from django.conf import settings
 from django.utils.translation import gettext as _
 
-from workspace.common.dav.xml import declares_dtd
 from workspace.common.logging import scrub
+from workspace.common.safe_xml import XmlRefused, parse_xml
 from workspace.common.url_guard import guarded_transport
 
 from ..services.network_policy import imports_network_policy
@@ -262,11 +261,9 @@ class WebDavFileSource:
 
 def parse_dav_xml(content: bytes):
     # A remote server is no more trusted than a DAV client.
-    if declares_dtd(content):
-        raise ProviderError(_("The server sent an unreadable WebDAV response."))
     try:
-        return ElementTree.fromstring(content)
-    except ElementTree.ParseError as exc:
+        return parse_xml(content)
+    except XmlRefused as exc:
         raise ProviderError(
             _("The server sent an unreadable WebDAV response.")
         ) from exc

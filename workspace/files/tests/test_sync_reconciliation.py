@@ -18,6 +18,7 @@ from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import connection
+from django.db.models.signals import post_init
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
@@ -782,6 +783,40 @@ class FollowedRenameTests(SyncReconciliationTestCase):
         self.assertEqual(self._on_disk(), ["report.txt"])
         self.assertEqual(self._sync().renames_followed, 1)
 
+    def test_a_row_that_cannot_be_read_stops_nothing_else(self):
+        # A row is read when the walk acts on it: one that fails, on every run
+        # when the row itself is at fault, must not hold up the others.
+        for name in ("gone.txt", "Renamed.txt", "unreadable.txt", "Unread.txt"):
+            self._write(name)
+        self._sync()
+        for name in ("gone.txt", "unreadable.txt"):
+            default_storage.delete(f"{self._root()}/{name}")
+        self._rename("Renamed.txt", "renamed.txt")
+        self._rename("Unread.txt", "unread.txt")
+        self._write("newcomer.txt")
+        read = disk_sync._Level.row
+
+        def fail_on_two(level, pk, name, node_type):
+            if name in ("unreadable.txt", "Unread.txt"):
+                raise OSError("busy")
+            return read(level, pk, name, node_type)
+
+        with patch.object(disk_sync._Level, "row", fail_on_two):
+            result = self._sync()
+
+        self.assertEqual(len(result.errors), 2)
+        self.assertEqual(result.files_soft_deleted, 1)
+        self.assertEqual(result.renames_followed, 1)
+        self.assertEqual(result.files_created, 1)
+        self.assertIsNotNone(self._live("unreadable.txt"))
+        self.assertIsNotNone(self._live("Unread.txt"))
+
+        again = self._sync()
+
+        self.assertEqual(again.errors, [])
+        self.assertEqual(again.files_soft_deleted, 1)
+        self.assertEqual(again.renames_followed, 1)
+
     def test_a_rename_that_changes_the_node_type_is_not_followed(self):
         self._mkdir("Docs")
         self._sync()
@@ -810,6 +845,71 @@ class FollowedRenameTests(SyncReconciliationTestCase):
         self.assertEqual(result.files_created, 0)
         self.assertEqual(result.disk_entries_renamed, 0)
         self.assertIsNotNone(self._live("Report.txt"))
+
+
+class RowsChangedDuringTheWalkTests(SyncReconciliationTestCase):
+    """The names are read once, before the walk.
+
+    A large tree takes seconds to go over, and what its owner does to a file
+    in the meantime is no change of the disk to reconcile.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.node = tree.create_file(
+            self.user, "draft.txt", content=ContentFile(b"draft", name="draft.txt")
+        )
+
+    def _sync_after(self, change):
+        """Sync, with *change* made between reading the names and the walk."""
+        read_names = disk_sync._NodeIndex.for_subtree
+
+        def read_then_change(user):
+            index = read_names(user)
+            change()
+            return index
+
+        with patch.object(disk_sync._NodeIndex, "for_subtree", read_then_change):
+            return self._sync()
+
+    def _assert_live_alone(self, name, parent=None):
+        self.node.refresh_from_db()
+        self.assertIsNone(self.node.deleted_at)
+        self.assertEqual((self.node.name, self.node.parent), (name, parent))
+        with self.node.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"draft")
+        files = File.objects.filter(owner=self.user, node_type=File.NodeType.FILE)
+        self.assertEqual(files.count(), 1)
+
+    def test_a_file_renamed_meanwhile_is_left_alone(self):
+        node = File.objects.get(pk=self.node.pk)
+
+        self._sync_after(lambda: tree.rename(node, "final.txt"))
+
+        self._assert_live_alone("final.txt")
+        self.assertFalse(any(self._sync().counts().values()))
+
+    def test_a_file_moved_meanwhile_is_left_alone(self):
+        folder = tree.create_folder(self.user, "Archive")
+        node = File.objects.get(pk=self.node.pk)
+
+        self._sync_after(lambda: tree.move(node, folder))
+
+        self._assert_live_alone("draft.txt", folder)
+        self.assertFalse(any(self._sync().counts().values()))
+
+    def test_a_file_trashed_meanwhile_is_not_trashed_again(self):
+        node = File.objects.get(pk=self.node.pk)
+
+        result = self._sync_after(
+            lambda: trash.soft_delete(node, acting_user=self.user)
+        )
+
+        self.assertEqual(result.files_soft_deleted, 0)
+        deletions = FileEvent.objects.filter(
+            file=self.node, action=FileEvent.Action.DELETED
+        )
+        self.assertEqual(deletions.count(), 1)
 
 
 class RenameOnDiskTests(SyncReconciliationTestCase):
@@ -966,6 +1066,22 @@ class SyncQueryBudgetTests(SyncReconciliationTestCase):
             f"warm sync of an unchanged 10-folder tree spent {queries} "
             "queries; it should read live + trashed rows once per user.",
         )
+
+    def test_a_run_that_changes_nothing_builds_no_row(self):
+        """Names compare as plain values. One model instance per file is what
+        syncing a large tree would spend most of its time and memory on."""
+        self._build_wide_tree(folders=3)
+        self._sync()
+        built = []
+
+        def note(instance, **kwargs):
+            built.append(instance.name)
+
+        post_init.connect(note, sender=File)
+        self.addCleanup(post_init.disconnect, note, sender=File)
+        self._sync()
+
+        self.assertEqual(built, [])
 
     def test_deep_tree_does_not_scale_queries_with_depth(self):
         self._write("d1", "d2", "d3", "d4", "d5", "leaf.txt")

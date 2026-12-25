@@ -4,7 +4,7 @@ from unittest import mock
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase
-from PIL import Image
+from PIL import ExifTags, Image
 
 from workspace.common.services.image import (
     delete_image,
@@ -68,6 +68,23 @@ class ProcessImageToWebpTests(TestCase):
     def test_a_crop_a_pixel_past_the_edge_is_rounding_and_is_kept(self):
         result = process_image_to_webp(self._make_image(), 100, 100, 101, 101)
         self.assertEqual(Image.open(BytesIO(result)).size, (256, 256))
+
+    def test_the_crop_is_drawn_on_the_picture_as_displayed(self):
+        # Stored on its side: its red left half is the top of what is displayed.
+        stored = Image.new("RGB", (400, 200), (20, 20, 220))
+        stored.paste((220, 20, 20), (0, 0, 200, 200))
+        exif = Image.Exif()
+        exif[ExifTags.Base.Orientation] = 6
+        buf = BytesIO()
+        stored.save(buf, format="PNG", exif=exif)
+
+        for top, channel in ((0, 0), (200, 2)):
+            with self.subTest(top=top):
+                buf.seek(0)
+                result = process_image_to_webp(buf, 0, top, 200, 200)
+
+                pixel = Image.open(BytesIO(result)).convert("RGB").getpixel((128, 128))
+                self.assertEqual(pixel.index(max(pixel)), channel)
 
     def test_handles_rgba_image(self):
         buf = BytesIO()

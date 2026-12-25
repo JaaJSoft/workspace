@@ -39,6 +39,7 @@ from workspace.files.services.thumbnails.versions import (
 from workspace.files.tasks import redraw_edited_thumbnail
 from workspace.files.templatetags.file_filters import thumbnail_url
 
+from .rasters import recorded_copies
 from .stream import told
 
 User = get_user_model()
@@ -646,6 +647,18 @@ class EditedDownloadTests(ImageEditTestMixin, APITestCase):
         self.assertEqual(img.getexif()[0x0112], 1)
         self.assertEqual(img.getexif()[0x010F], "Camera maker")
         self.assertTrue(_close(img.convert("RGB").getpixel((150, 50)), RED))
+
+    def test_an_image_is_only_held_twice_for_its_turn(self):
+        from workspace.files.services.image_edits import render_edited
+
+        self.file.image_edit = {"rotation": 90}
+        with self.file.content.open("rb") as stored:
+            full_size = Image.open(stored).size
+
+        with recorded_copies() as sizes:
+            self.assertIsNotNone(render_edited(self.file))
+
+        self.assertNotIn(full_size, sizes)
 
     def test_a_gif_loses_its_animation_and_comes_out_as_png(self):
         from workspace.files.services.image_edits import render_edited

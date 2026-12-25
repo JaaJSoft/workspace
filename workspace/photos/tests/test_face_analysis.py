@@ -1,3 +1,4 @@
+import io
 from unittest.mock import patch
 
 import numpy as np
@@ -6,6 +7,7 @@ from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
+from PIL import ExifTags, Image
 
 from workspace.common.vectors import nearest
 from workspace.common.vectors.encoding import from_bytes
@@ -68,6 +70,27 @@ class AnalyzeFacesTests(FacesTestMixin, TestCase):
         self.assertEqual(analysis.face_count, 2)
         self.assertEqual(analysis.backend, "fake")
         self.assertEqual(analysis.content_hash, photo.content_hash)
+
+    @override_settings(PHOTOS_FACES_DECODE_SIZE=100)
+    def test_the_models_read_the_photo_as_displayed_and_scaled_down(self):
+        # Stored on its side: its red left half is the top of what is displayed.
+        stored = Image.new("RGB", (400, 200), (20, 20, 220))
+        stored.paste((220, 20, 20), (0, 0, 200, 200))
+        exif = Image.Exif()
+        exif[ExifTags.Base.Orientation] = 6
+        buffer = io.BytesIO()
+        stored.save(buffer, format="PNG", exif=exif)
+        photo = upload(self.user, "sideways.png", buffer.getvalue())
+
+        with patch(
+            "workspace.photos.services.face_analysis.detect_faces", return_value=[]
+        ) as detect:
+            analyze_faces(photo)
+
+        pixels = detect.call_args.args[0]
+        self.assertEqual((pixels.shape, pixels.dtype), ((100, 50, 3), np.uint8))
+        self.assertEqual(pixels[10, 25].tolist(), [220, 20, 20])
+        self.assertEqual(pixels[90, 25].tolist(), [20, 20, 220])
 
     def test_a_photo_without_faces_is_recorded_as_analyzed(self):
         photo = upload(self.user, "landscape.png", faces_png())
@@ -308,7 +331,7 @@ class AnalysisFailureTests(FacesTestMixin, TestCase):
     def test_a_blob_that_cannot_be_opened_is_tried_again_later(self):
         with (
             patch.object(type(self.photo.content), "open", side_effect=OSError("gone")),
-            self.assertLogs("workspace.photos.services.face_analysis", "WARNING"),
+            self.assertLogs("workspace.photos.services.photo_decoding", "WARNING"),
         ):
             self.assertIsNone(analyze_faces(self.photo))
 

@@ -25,7 +25,6 @@ from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
-from PIL import Image, ImageOps, UnidentifiedImageError
 
 from workspace.common.logging import scrub
 from workspace.common.metrics import safe_counter, safe_histogram
@@ -47,6 +46,7 @@ from .face_preferences import (
     opted_in_owner_ids,
 )
 from .face_video import find_video_faces
+from .photo_decoding import decode_photo
 from .video_frames import video_frames_available
 
 logger = logging.getLogger(__name__)
@@ -252,52 +252,15 @@ def _analyze(file_obj, media_type, backend):
     return faces
 
 
-def _decode(file_obj):
-    """The photo as displayed, at most PHOTOS_FACES_DECODE_SIZE on a side.
-
-    RGB uint8. None when the bytes are not a picture Pillow can read, False
-    when the blob could not be opened at all (the catch-up tries again).
-    """
-    size = settings.PHOTOS_FACES_DECODE_SIZE
-    try:
-        handle = file_obj.content.open("rb")
-    except OSError as exc:
-        logger.warning(
-            "Face analysis cannot read the blob of %s: %s",
-            scrub(file_obj.content.name),
-            scrub(str(exc)),
-        )
-        return False
-    try:
-        with Image.open(handle) as img:
-            # A JPEG decodes straight at a fraction of its size.
-            img.draft("RGB", (size, size))
-            img = ImageOps.exif_transpose(img).convert("RGB")
-            img.thumbnail((size, size), Image.LANCZOS)
-            return np.asarray(img)
-    except (
-        UnidentifiedImageError,
-        OSError,
-        ValueError,
-        Image.DecompressionBombError,
-    ) as exc:
-        logger.info(
-            "Face analysis could not decode %s: %s",
-            scrub(file_obj.content.name),
-            scrub(str(exc)),
-        )
-        return None
-    finally:
-        handle.close()
-
-
 def _find_in_photo(file_obj, backend):
     if file_obj.size and file_obj.size > settings.PHOTOS_FACES_MAX_FILE_BYTES:
         return []
-    image = _decode(file_obj)
-    if image is False:
+    photo = decode_photo(
+        file_obj, settings.PHOTOS_FACES_DECODE_SIZE, reader="Face analysis"
+    )
+    if photo is False:
         return None
-    if image is None:
+    if photo is None:
         return []
     return [
         _Found(
@@ -305,7 +268,7 @@ def _find_in_photo(file_obj, backend):
             embedding=detection.embedding,
             crop=detection.crop,
         )
-        for detection in detect_faces(image, backend)
+        for detection in detect_faces(np.asarray(photo), backend)
     ]
 
 

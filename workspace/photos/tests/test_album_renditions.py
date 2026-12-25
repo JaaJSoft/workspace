@@ -18,6 +18,7 @@ from PIL import ExifTags, Image
 
 from workspace.files.models import File
 from workspace.files.services import ffmpeg
+from workspace.files.tests.rasters import recorded_copies
 from workspace.photos.models import AlbumShare, MediaItem
 from workspace.photos.services.album_renditions import (
     PREVIEW_MAX_SIDE,
@@ -99,6 +100,14 @@ class PhotoRenditionTests(RenditionTestCase):
 
         with default_storage.open(path, "rb") as handle:
             self.assertEqual(Image.open(handle).size[0], PREVIEW_MAX_SIDE)
+
+    def test_a_photo_is_never_copied_at_its_full_size(self):
+        upright = located_photo(self.owner, "upright.jpg")
+
+        with recorded_copies() as sizes:
+            rendition(upright)
+
+        self.assertNotIn((80, 40), sizes)
 
     def test_made_once_per_version_and_replaced_by_the_next(self):
         first, _ = rendition(self.photo)

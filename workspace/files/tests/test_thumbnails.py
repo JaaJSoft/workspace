@@ -20,7 +20,12 @@ from workspace.files.services.thumbnails.generation import (
     generate_thumbnail,
     get_thumbnail_path,
 )
-from workspace.files.tests.rasters import avif_bytes, dng_bytes, heic_bytes
+from workspace.files.tests.rasters import (
+    avif_bytes,
+    dng_bytes,
+    heic_bytes,
+    recorded_copies,
+)
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -101,6 +106,41 @@ class GenerateThumbnailOutputTests(TestCase):
         img = self._open_thumb(f.uuid)
         self.assertNotIn("exif", img.info)
         self.assertEqual(dict(img.getexif()), {})
+
+    def test_a_photo_stored_sideways_is_turned_upright(self):
+        # A JPEG reaches the turn already scaled down, a PNG at its full size.
+        halves = Image.new("RGB", (800, 600), (200, 30, 30))
+        halves.paste((30, 30, 200), (400, 0, 800, 600))
+        exif = Image.Exif()
+        exif[ExifTags.Base.Orientation] = 6
+        for name, image_format in (("turned.jpg", "JPEG"), ("turned.png", "PNG")):
+            with self.subTest(format=image_format):
+                buf = io.BytesIO()
+                halves.save(buf, image_format, exif=exif)
+                f = self._make_file(name, buf.getvalue(), image_format.lower(), "")
+
+                self.assertTrue(generate_thumbnail(f))
+
+                img = self._open_thumb(f.uuid).convert("RGB")
+                self.assertEqual(img.size, (384, 512))
+                # Turned clockwise: the left half is on top.
+                self.assertGreater(img.getpixel((192, 100))[0], 150)
+                self.assertGreater(img.getpixel((192, 400))[2], 150)
+
+    def test_a_photo_is_never_copied_at_its_full_size(self):
+        # One that holds several pictures keeps its decoder after the first.
+        for pictures in (1, 2):
+            with self.subTest(pictures=pictures):
+                data = heic_bytes(size=(1000, 500), pictures=pictures)
+                f = self._make_file(f"{pictures}.HEIC", data, "heif", "image/heic")
+
+                with recorded_copies() as sizes:
+                    self.assertTrue(generate_thumbnail(f))
+
+                self.assertNotIn((1000, 500), sizes)
+                img = self._open_thumb(f.uuid).convert("RGB")
+                self.assertEqual(img.size, (512, 256))
+                self.assertGreater(img.getpixel((256, 128))[0], 150)
 
     def test_landscape_png_aspect_ratio_preserved(self):
         data = _image_bytes("RGB", (1000, 500), "PNG", (0, 80, 0))

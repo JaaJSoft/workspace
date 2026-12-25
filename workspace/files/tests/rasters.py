@@ -1,17 +1,38 @@
 """Still-image fixtures in the formats Pillow only reads through a plugin, or
 that share their container with video, shared by the files and photos tests."""
 
+import contextlib
 import io
 import struct
+from unittest.mock import patch
 
 from PIL import Image
 
 
-def heic_bytes(*, size=(64, 48), color=(200, 60, 40), exif=None):
+@contextlib.contextmanager
+def recorded_copies():
+    """The sizes of the pictures Pillow copies while the block runs.
+
+    A phone's photo is 50 to 200 MB of pixels once decoded, and as much again
+    for each copy made at that size.
+    """
+    sizes = []
+    copy = Image.Image.copy
+
+    def recorded(image):
+        sizes.append(image.size)
+        return copy(image)
+
+    with patch.object(Image.Image, "copy", recorded):
+        yield sizes
+
+
+def heic_bytes(*, size=(64, 48), color=(200, 60, 40), exif=None, pictures=1):
     """A HEIC the way a phone writes one: ftyp major brand ``heic``.
 
     Magika files these small ones under mp4, like a real iPhone photo, which
-    is what makes them worth testing. *exif* is an ``Image.Exif``.
+    is what makes them worth testing. *exif* is an ``Image.Exif``. *pictures*
+    past the first are black.
     """
     # pillow_heif's own encoder, not Pillow's registry: the application decodes
     # through pi_heif's opener, and registering a second one here would let
@@ -20,7 +41,10 @@ def heic_bytes(*, size=(64, 48), color=(200, 60, 40), exif=None):
 
     buf = io.BytesIO()
     params = {"exif": exif.tobytes()} if exif is not None else {}
-    pillow_heif.from_pillow(Image.new("RGB", size, color)).save(buf, **params)
+    heif = pillow_heif.from_pillow(Image.new("RGB", size, color))
+    for _ in range(pictures - 1):
+        heif.add_from_pillow(Image.new("RGB", size))
+    heif.save(buf, **params)
     return buf.getvalue()
 
 

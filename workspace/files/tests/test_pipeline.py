@@ -59,8 +59,8 @@ class FakeProcessor:
     def forget(self, file_obj):
         self.journal.append((self.name, "forget", file_obj.pk))
 
-    def enqueue(self, file_obj):
-        self.journal.append((self.name, "enqueue", file_obj.pk))
+    def enqueue(self, file_obj, names):
+        self.journal.append((names, "enqueue", file_obj.pk))
 
     def pending(self, *, reanalyze=False):
         return File.objects.filter(node_type=File.NodeType.FILE, name__endswith=".txt")
@@ -177,7 +177,60 @@ class RunPipelineTests(PipelineTestCase):
 
         run_pipeline(f.uuid)
 
-        self.assertEqual(self.journal, [("faces", "enqueue", f.pk)])
+        self.assertEqual(self.journal, [(["faces"], "enqueue", f.pk)])
+
+    def _queued_by(self, enqueue, *names):
+        for name in names:
+            register_processor(
+                name,
+                applies_to=lambda f, name=name: (
+                    f.name.endswith(".txt") or name == "any"
+                ),
+                enqueue=enqueue,
+                pending=File.objects.none,
+                process=self.fail_if_called,
+            )
+
+    def test_processors_queued_by_one_function_are_handed_over_together(self):
+        calls = []
+
+        def enqueue(file_obj, names):
+            calls.append((file_obj.name, names))
+
+        self._queued_by(enqueue, "faces", "any", "tags")
+
+        run_pipeline(self._upload("a.txt").uuid)
+        # Only the ones that apply.
+        run_pipeline(self._upload("b.jpg").uuid)
+
+        self.assertEqual(
+            calls, [("a.txt", ["faces", "any", "tags"]), ("b.jpg", ["any"])]
+        )
+
+    def test_the_hand_over_waits_for_every_step(self):
+        self._processor("faces", order=0, queued=True)
+        self._processor("notes")
+        f = self._upload()
+
+        run_pipeline(f.uuid)
+
+        self.assertEqual(
+            self.journal, [("notes", "process", f.pk), (["faces"], "enqueue", f.pk)]
+        )
+
+    def test_a_file_that_cannot_be_queued_does_not_stop_the_others(self):
+        def broker_down(file_obj, names):
+            raise ConnectionError("broker down")
+
+        self._queued_by(broker_down, "faces", "tags")
+        self._processor("scores", queued=True)
+        f = self._upload()
+
+        with self.assertLogs(registry.logger, "ERROR") as logs:
+            self.assertEqual(run_pipeline(f.uuid), Status.READY)
+
+        self.assertEqual(self.journal, [(["scores"], "enqueue", f.pk)])
+        self.assertIn(f"Could not queue faces, tags for {f.uuid}", logs.output[0])
 
     def test_a_catch_up_only_processor_is_left_out(self):
         register_processor(
@@ -231,6 +284,7 @@ class RunPipelineTests(PipelineTestCase):
             process=replace_then_process,
             order=0,
         )
+        self._processor("queued", order=0, queued=True)
         self._processor("second")
         f = self._upload()
 

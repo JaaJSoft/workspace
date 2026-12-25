@@ -355,7 +355,7 @@ class VideoEmbeddingTests(TestCase):
             patch("workspace.photos.tasks.embed_photo.delay") as photo_delay,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            get_processor("embeddings").enqueue(self.video)
+            get_processor("embeddings").enqueue(self.video, ["embeddings"])
 
         delay.assert_called_once_with(str(self.video.pk))
         photo_delay.assert_not_called()

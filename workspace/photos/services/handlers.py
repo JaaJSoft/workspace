@@ -30,6 +30,7 @@ from .appearances import (
     refresh_appearances,
 )
 from .auto_tags import auto_tags_enabled, pending_auto_tags_qs, refresh_auto_tags
+from .embedding.registry import get_embedding_backend
 from .face_analysis import (
     faces_catch_up_enabled,
     forget_faces,
@@ -110,9 +111,33 @@ def follow_renamed_photo(event):
         redate_from_name(renamed)
 
 
+def _queue_analyses(file_obj, names):
+    """Queue the models that read a file whose content just landed: running
+    them in the pipeline would hold up every processor behind them.
+
+    Each has a task of its own, except on a HEIC photo. One off a phone takes
+    longer to decode than the models take to read it, and only decodes whole:
+    a single task decodes it once for all of them.
+    """
+    if file_obj.type == "heif":
+        # A model behind a network call would hold up the photos queued behind
+        # this one, at the priority of the faces.
+        together = [
+            name
+            for name in names
+            if name != "embeddings" or not get_embedding_backend().remote
+        ]
+        if len(together) > 1:
+            from ..tasks import analyze_photo
+
+            uuid = str(file_obj.pk)
+            transaction.on_commit(lambda: analyze_photo.delay(uuid, together))
+            names = [name for name in names if name not in together]
+    for name in names:
+        _QUEUES[name](file_obj)
+
+
 def _queue_faces(file_obj):
-    # Its own task: running the models here would hold up every processor
-    # behind it.
     if is_face_candidate(file_obj):
         from ..tasks import face_analysis_task
 
@@ -122,7 +147,6 @@ def _queue_faces(file_obj):
 
 
 def _queue_embedding(file_obj):
-    # Its own task, as for faces: a model run must not hold up the pipeline.
     if is_embedding_candidate(file_obj):
         from ..tasks import embedding_task
 
@@ -132,14 +156,19 @@ def _queue_embedding(file_obj):
 
 
 def _queue_sensitive(file_obj):
-    # Its own task, as for faces. Normal priority for a photo: it shows in
-    # clear until it runs.
     if is_sensitive_candidate(file_obj):
         from ..tasks import sensitive_task
 
         task = sensitive_task(file_obj.type)
         uuid = str(file_obj.pk)
         transaction.on_commit(lambda: task.delay(uuid))
+
+
+_QUEUES = {
+    "faces": _queue_faces,
+    "embeddings": _queue_embedding,
+    "sensitive": _queue_sensitive,
+}
 
 
 register_processor(
@@ -153,7 +182,7 @@ register_processor(
 register_processor(
     "faces",
     applies_to=is_face_candidate,
-    enqueue=_queue_faces,
+    enqueue=_queue_analyses,
     pending=pending_faces_qs,
     process=refresh_faces,
     enabled=faces_catch_up_enabled,
@@ -163,7 +192,7 @@ register_processor(
     "embeddings",
     applies_to=is_embedding_candidate,
     forget=forget_embedding,
-    enqueue=_queue_embedding,
+    enqueue=_queue_analyses,
     pending=pending_embeddings_qs,
     process=refresh_embedding,
     enabled=embeddings_catch_up_enabled,
@@ -196,7 +225,7 @@ register_processor(
 register_processor(
     "sensitive",
     applies_to=is_sensitive_candidate,
-    enqueue=_queue_sensitive,
+    enqueue=_queue_analyses,
     pending=pending_sensitive_qs,
     process=refresh_sensitive,
     enabled=sensitive_catch_up_enabled,

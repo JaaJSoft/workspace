@@ -30,6 +30,8 @@ class EmbeddingBackend(abc.ABC):
     models: tuple = ()
     # Longest side, in px, of the copy of the photo handed to embed_image.
     decode_size: int = 512
+    # Whether embed_image waits for another service rather than using the CPU.
+    remote: bool = False
     # Cosine distances calibrated to the embedding space, each overridable by
     # its PHOTOS_*_MAX_DISTANCE setting: two photos under `similar` look
     # alike, under `duplicate` they are near-copies (a burst, a re-export),

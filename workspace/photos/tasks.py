@@ -188,6 +188,56 @@ def _check_pending_sensitive(file_uuid):
         check_photo(file_obj)
 
 
+# In this order: a photo shows in clear until its sensitive check is done.
+_PHOTO_ANALYSES = {
+    "sensitive": _check_pending_sensitive,
+    "faces": _analyze_pending,
+    "embeddings": _embed_pending,
+}
+
+
+@shared_task(
+    name="photos.analyze_photo",
+    priority=NORMAL_PRIORITY,
+    max_retries=0,
+    ignore_result=True,
+)
+def analyze_photo(file_uuid, names):
+    """Run the analyses *names*, named after their processors, on one photo
+    decoded once for all of them.
+
+    max_retries=0: an analysis that failed leaves the photo pending for it
+    alone, and the hourly catch-up comes back for it.
+    """
+    from workspace.common.logging import scrub
+
+    from .services.photo_decoding import decoded_once
+
+    sizes = _decode_sizes()
+    with decoded_once([sizes[name] for name in names]):
+        for name, analyze in _PHOTO_ANALYSES.items():
+            if name not in names:
+                continue
+            try:
+                analyze(file_uuid)
+            except Exception:
+                logger.exception("Analysis %s failed on %s", name, scrub(file_uuid))
+
+
+def _decode_sizes():
+    """The size each analysis of a photo asks ``decode_photo`` for."""
+    from django.conf import settings
+
+    from .services.embedding.registry import get_embedding_backend
+    from .services.sensitivity.registry import get_sensitive_backend
+
+    return {
+        "sensitive": get_sensitive_backend().decode_size,
+        "faces": settings.PHOTOS_FACES_DECODE_SIZE,
+        "embeddings": get_embedding_backend().decode_size,
+    }
+
+
 def sensitive_task(file_type):
     """The task that checks a pending file of content label *file_type*."""
     from workspace.files.services.thumbnails.generation import VIDEO_LABELS

@@ -39,6 +39,7 @@ def image_data_uri(image):
 
 class RemoteEmbeddingBackend(EmbeddingBackend):
     key = "remote"
+    remote = True
 
     @property
     def dims(self):

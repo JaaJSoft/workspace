@@ -27,7 +27,7 @@ from workspace.photos.services.photo_embeddings import (
     pending_embeddings_qs,
 )
 from workspace.photos.services.similarity import search_by_description
-from workspace.photos.services.video_key_frames import KeyFrame
+from workspace.photos.services.video_key_frames import KeyFrame, read_frames
 
 from .embeddings import (
     BLUE,
@@ -163,6 +163,14 @@ class VideoKeyFrameTests(TestCase):
         self.assertEqual(match.file_id, video.pk)
         self.assertEqual(match.timestamp, rows[-1].timestamp)
         self.assertGreater(match.timestamp, 8)
+
+    def test_a_video_with_enough_keyframes_is_read_from_them_alone(self):
+        # Six seconds with a keyframe at each, and a scene change at 3.4 s.
+        video = make_video(self.user, "trip.mp4", None, clip="clip_keyframes.mp4")
+
+        frames = read_frames(video, 64)
+
+        self.assertEqual([timestamp for timestamp, _ in frames], [0.0, 2.0, 4.0])
 
     @override_settings(PHOTOS_VIDEO_KEY_FRAMES_MAX=2)
     def test_the_frame_budget_caps_the_key_frames(self):

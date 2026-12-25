@@ -26,8 +26,10 @@ photos behind it.
   playing the video from there.
 
 The cost is a few seconds of CPU per video on a small server for detection,
-plus the decoding: ffmpeg reads the whole video to find its scene changes, so
-a long 4K recording costs far more than a short phone clip. Lower
+plus the decoding. An H.264 or HEVC video that has a keyframe at least every
+`PHOTOS_FACES_VIDEO_INTERVAL` seconds is decoded from those alone, which takes
+a fraction of the time. Any other is decoded whole to find its scene changes,
+so a long 4K recording can cost far more than a short clip. Lower
 `PHOTOS_FACES_VIDEO_MAX_DURATION` on a server that should not spend that.
 
 ## How grouping works

@@ -96,6 +96,7 @@ def _stream(path, budget, on_frame):
 
     times = ffmpeg.sample_frames(
         path,
+        report,
         frame,
         size=(width, height),
         interval=max(budget.min_interval, 2 * (duration or 0) / budget.max_frames),

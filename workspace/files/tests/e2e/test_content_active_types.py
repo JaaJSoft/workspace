@@ -18,6 +18,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
+from workspace.common.tests.e2e.browsers import launch
 from workspace.files.services import tree
 
 PNG_1PX = base64.b64decode(
@@ -138,8 +139,8 @@ class PdfViewerFramingTests(_UploadsMixin, PlaywrightTestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.browser.close()
-        cls.browser = cls._playwright.chromium.launch(
-            headless=cls.HEADLESS, channel="chromium"
+        cls.browser = launch(
+            cls._playwright.chromium, headless=cls.HEADLESS, channel="chromium"
         )
 
     def test_the_pdf_viewer_frames_the_content_url(self):

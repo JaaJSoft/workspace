@@ -19,6 +19,7 @@ from workspace.chat.services.calls import leave_call, start_or_join_call
 from workspace.chat.services.posting import post_message
 from workspace.chat.services.rendering import render_message_body
 from workspace.common.tests.e2e.base import PlaywrightTestCase
+from workspace.common.tests.e2e.browsers import launch
 
 RECONNECT = "window.dispatchEvent(new CustomEvent('sse:reconnect'))"
 
@@ -108,7 +109,8 @@ class VoiceRoomReconnectTests(ReconnectCatchUpTestCase):
         # Chromium with a fake one.
         super().setUpClass()
         cls.browser.close()
-        cls.browser = getattr(cls._playwright, cls.BROWSER_NAME).launch(
+        cls.browser = launch(
+            getattr(cls._playwright, cls.BROWSER_NAME),
             headless=cls.HEADLESS,
             args=[
                 "--use-fake-ui-for-media-stream",

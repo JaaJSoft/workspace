@@ -1,0 +1,40 @@
+name: Restore the migrated test database
+description: >-
+  The SQLite test database with every migration applied, from the cache or
+  built here when a migration changed since (workspace/test_database.py). Runs
+  after python-env, before any test on SQLite.
+
+inputs:
+  save:
+    description: >-
+      Whether this job saves the database it had to build. One job per kind of
+      runner is enough: the others would only be refused the same key.
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # The job's own interpreter: what its SQLite supports is part of the key.
+    - name: Compute the cache key
+      id: key
+      shell: bash
+      run: echo "key=test-database-$(uv run --no-sync python workspace/test_database.py)" >>"$GITHUB_OUTPUT"
+
+    - name: Restore the database
+      id: restore
+      uses: actions/cache/restore@v5
+      with:
+        path: .cache/test-db
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Build the database
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: uv run --no-sync python scripts/ci_tests.py database
+
+    - name: Save the database
+      if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: .cache/test-db
+        key: ${{ steps.key.outputs.key }}

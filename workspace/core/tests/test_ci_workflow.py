@@ -10,9 +10,10 @@ runner has to be the image's Ubuntu release too: setup-python hands the
 container an interpreter built for the host, linked against the host's
 OpenSSL, and `import ssl` fails when the container's is older.
 
-The E2E and JS jobs also enumerate their modules by hand, so a module whose
-tests land after the matrix was written is never run - and the workflow stays
-green while doing it. Those lists are checked against the tree here.
+The test jobs also number their shards by hand, and a number missing from the
+list is a share of the suite that is never run - and the workflow stays green
+while doing it. Those lists are checked here, and so is the pattern the JS job
+finds its files with. ``test_ci_shards`` covers what each shard is made of.
 """
 
 import re
@@ -22,6 +23,8 @@ import unittest
 from django.conf import settings
 
 WORKFLOW = settings.BASE_DIR / ".github" / "workflows" / "tests.yml"
+DOCKER_WORKFLOW = WORKFLOW.with_name("docker.yml")
+IMAGE_CHECKS = settings.BASE_DIR / ".github" / "scripts" / "check_image.sh"
 LOCK = settings.BASE_DIR / "uv.lock"
 
 IMAGE_RE = re.compile(
@@ -37,7 +40,7 @@ UBUNTU_RUNNERS = {
     "resolute": "ubuntu-26.04",
 }
 JOB_RE = re.compile(r"^  (?P<name>[\w-]+):\n(?P<body>(?:(?:    .*)?\n)*)", re.M)
-MATRIX_MODULES_RE = re.compile(r"^ +module:\n(?P<items>(?:^ +- [\w.-]+\n)+)", re.M)
+SHARDS_RE = re.compile(r"^ +shard: \[(?P<shards>[\d, ]+)\]$", re.M)
 
 
 def _locked_playwright_version():
@@ -53,22 +56,6 @@ def _job_body(job):
         for m in JOB_RE.finditer(WORKFLOW.read_text(encoding="utf-8"))
         if m["name"] == job
     )
-
-
-def _matrix_modules(job):
-    """The `module:` list of a workflow job, as a set."""
-    items = MATRIX_MODULES_RE.search(_job_body(job))["items"]
-    return {line.strip(" -") for line in items.splitlines()}
-
-
-def _modules_with_tests(subdir, pattern):
-    """Modules holding at least one `tests/<subdir>/` file matching `pattern`."""
-    root = settings.BASE_DIR / "workspace"
-    return {
-        module.name
-        for module in root.iterdir()
-        if module.is_dir() and any((module / "tests" / subdir).rglob(pattern))
-    }
 
 
 class PlaywrightImageTests(unittest.TestCase):
@@ -92,17 +79,36 @@ class PlaywrightImageTests(unittest.TestCase):
         )
 
 
-class MatrixCoverageTests(unittest.TestCase):
-    def test_js_matrix_lists_every_module_with_js_tests(self):
+class ShardTests(unittest.TestCase):
+    def test_every_shard_of_the_split_has_its_job(self):
+        for job, suite in (("test", "unit"), ("e2e", "e2e")):
+            with self.subTest(job):
+                body = _job_body(job)
+                shards = [int(n) for n in SHARDS_RE.search(body)["shards"].split(",")]
+                self.assertEqual(shards, list(range(1, len(shards) + 1)))
+                self.assertIn(
+                    f"scripts/ci_tests.py {suite} "
+                    "--shard ${{ matrix.shard }}/${{ strategy.job-total }}\n",
+                    body,
+                )
+
+    def test_the_js_job_finds_every_js_test(self):
+        pattern = re.search(r'node --test "(?P<glob>[^"]+)"', _job_body("js"))["glob"]
+        root = settings.BASE_DIR
         self.assertEqual(
-            _matrix_modules("js"),
-            _modules_with_tests("js", "*.test.js"),
-            "update the `js` matrix in tests.yml - a module's JS tests are unrun or its job is empty",
+            set(root.glob(pattern)), set((root / "workspace").rglob("*.test.js"))
         )
 
-    def test_e2e_matrix_lists_every_module_with_e2e_tests(self):
-        self.assertEqual(
-            _matrix_modules("e2e"),
-            _modules_with_tests("e2e", "test_*.py"),
-            "update the `e2e` matrix in tests.yml - a module's E2E tests are unrun or its job is empty",
+
+class ImageCheckTests(unittest.TestCase):
+    def test_every_check_of_the_image_is_started_and_waited_for(self):
+        """One started and never waited for fails without anyone knowing."""
+        checks = re.findall(
+            r"^check_([\w-]+)\(\)", IMAGE_CHECKS.read_text(encoding="utf-8"), re.M
         )
+        workflow = DOCKER_WORKFLOW.read_text(encoding="utf-8")
+        started = re.findall(r"for check in ([\w -]+); do", workflow)
+        waited = re.search(r"background\.sh wait (sqlite[\w -]+)$", workflow, re.M)[1]
+
+        self.assertCountEqual(" ".join(started).split(), checks)
+        self.assertCountEqual(waited.split(), checks)

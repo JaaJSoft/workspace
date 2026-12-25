@@ -7,10 +7,29 @@ inputs:
   sync-args:
     description: The arguments of uv sync, space-separated.
     default: --frozen
+  packages:
+    description: >-
+      The Ubuntu packages the job needs too, with any apt-get install option,
+      space-separated. They install while Python does.
+    default: ''
+  save-cache:
+    description: >-
+      Whether this job saves uv's download cache when the lockfile changed.
+      Packing it takes half a minute, so one job per kind of runner is enough.
+    default: 'false'
 
 runs:
   using: composite
   steps:
+    - name: Start installing ${{ inputs.packages }}
+      if: inputs.packages != ''
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      # The package list is split into words on purpose.
+      # shellcheck disable=SC2086
+      run: .github/scripts/background.sh start apt timeout 600 .github/scripts/apt_install.sh $PACKAGES
+
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
@@ -18,6 +37,8 @@ runs:
 
     - name: Set up uv
       uses: astral-sh/setup-uv@v10.4.2
+      with:
+        save-cache: ${{ inputs.save-cache }}
 
     - name: Install dependencies
       shell: bash
@@ -26,3 +47,9 @@ runs:
       # The argument list is split into words on purpose.
       # shellcheck disable=SC2086
       run: uv sync $SYNC_ARGS
+
+    # A package missing without a word would only show as skipped tests.
+    - name: Wait for ${{ inputs.packages }}
+      if: inputs.packages != ''
+      shell: bash
+      run: .github/scripts/background.sh wait apt

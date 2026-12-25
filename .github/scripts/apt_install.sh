@@ -16,7 +16,11 @@ if [ -n "$debs" ] && compgen -G "$debs/*.deb" >/dev/null; then
   for argument in "$@"; do
     case "$argument" in -*) options+=("$argument") ;; esac
   done
-  if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${options[@]}" "$debs"/*.deb; then
+  # Without a source: knowing the same version from the archive, apt would
+  # download it from there all the same.
+  if sudo DEBIAN_FRONTEND=noninteractive apt-get \
+    -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null \
+    install -y "${options[@]}" "$debs"/*.deb; then
     exit 0
   fi
   echo "::warning title=Kept packages::they no longer install on this runner, apt downloads them again"
@@ -47,10 +51,15 @@ if [ -f "$mirrors" ]; then
   printf '%s%s\tpriority:9\n' "$kept" "$FALLBACK_MIRROR" | sudo tee "$mirrors" >/dev/null
 fi
 sudo apt-get -o Acquire::Retries=3 update
-sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y "$@"
-
-if [ -n "$debs" ]; then
-  mkdir -p "$debs"
-  rm -f "$debs"/*.deb
-  cp /var/cache/apt/archives/*.deb "$debs"/ 2>/dev/null || true
+if [ -z "$debs" ]; then
+  sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y "$@"
+  exit 0
 fi
+
+# Downloaded there rather than copied from apt's own cache, which some images
+# empty after every install.
+rm -rf "$debs"
+mkdir -p "$debs/partial"
+sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 \
+  -o Dir::Cache::archives="$debs" -o APT::Keep-Downloaded-Packages=true install -y "$@"
+sudo rm -rf "$debs/partial" "$debs/lock"

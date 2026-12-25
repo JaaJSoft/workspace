@@ -597,7 +597,10 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         if (!byDay.has(key)) byDay.set(key, []);
         byDay.get(key).push(event);
       };
-      const { ongoing, openedAt } = this.agenda;
+      const { openedAt, seenIds } = this.agenda;
+      // One moved to later since the agenda opened comes back in a page of
+      // the list, which was read last.
+      const ongoing = this.agenda.ongoing.filter(e => !seenIds.has(this._occurrenceKey(e)));
       const openedKey = ongoing.length ? keyIn(new Date(openedAt), tz) : null;
       for (const event of ongoing) add(openedKey, event);
       for (const event of this.agenda.events) {

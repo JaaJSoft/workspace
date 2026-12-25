@@ -572,6 +572,19 @@ class CalendarAiToolTimezoneTests(_CalendarUser):
 
         self.assertEqual(self._upcoming(), ["Trip", "Today"])
 
+    @patch("django.utils.timezone.now")
+    def test_upcoming_ends_its_window_at_the_same_spot_for_every_event(self, now):
+        # 01:00 on Jul 5 in Tokyo, so the window closes at 01:00 on the 12th,
+        # an hour into the day of the all-day event: in UTC, 8 hours before it.
+        now.return_value = datetime(2030, 7, 4, 16, 0, tzinfo=UTC)
+        self._zone("Asia/Tokyo")
+        self._all_day("Holiday", label(2030, 7, 12))
+        self._timed("Night call", datetime(2030, 7, 11, 15, 30, tzinfo=UTC))
+        self._timed("Too late", datetime(2030, 7, 11, 16, 30, tzinfo=UTC))
+
+        self.assertEqual(self._upcoming(), ["Holiday", "Night call"])
+        self.assertEqual(self._upcoming(limit=1), ["Holiday"])
+
 
 class ApiTokenTimezoneTests(_CalendarUser):
     """A script calling ``/api/v1/events`` with a token gets the same days

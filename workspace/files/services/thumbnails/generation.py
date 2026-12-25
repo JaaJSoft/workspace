@@ -205,11 +205,12 @@ def generate_thumbnail(file_obj):
                     tuple(round(side / scale) for side in THUMBNAIL_MAX_SIZE),
                 )
 
-                # Auto-rotate based on EXIF orientation. A malformed EXIF
-                # block must not abort thumbnail generation; we log at debug
+                # Auto-rotate based on EXIF orientation, in place: a format
+                # that decodes whole (HEIC, PNG) would be held twice. A malformed
+                # EXIF block must not abort thumbnail generation; we log at debug
                 # level for diagnosability and continue with the un-rotated image.
                 try:
-                    img = ImageOps.exif_transpose(img)
+                    ImageOps.exif_transpose(img, in_place=True)
                 except Exception:
                     logger.debug(
                         "EXIF transpose failed for %s, continuing with un-rotated image",

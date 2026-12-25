@@ -37,7 +37,8 @@ def process_image_to_webp(
 ) -> bytes:
     """Open *image_file*, EXIF-transpose, crop, convert to RGB, resize, and return WebP bytes."""
     img = Image.open(image_file)
-    img = ImageOps.exif_transpose(img)
+    # In place: the picture is held whole, 50 MB for a 12 megapixel photo.
+    ImageOps.exif_transpose(img, in_place=True)
 
     # Pillow builds the square asked for whatever its size, so it is held to
     # the picture: it starts inside it and is no larger. The pixel of slack
@@ -57,7 +58,8 @@ def process_image_to_webp(
     bottom = int(crop_y + crop_h)
     img = img.crop((left, top, right, bottom))
 
-    img = img.convert("RGB")
+    if img.mode != "RGB":
+        img = img.convert("RGB")
     img = img.resize((size, size), Image.LANCZOS)
 
     buf = BytesIO()

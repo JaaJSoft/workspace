@@ -237,7 +237,8 @@ def render_edited(file_obj):
             source_format = img.format
             exif = img.getexif()
             icc_profile = img.info.get("icc_profile")
-            img = apply_edit(ImageOps.exif_transpose(img), file_obj.image_edit)
+            ImageOps.exif_transpose(img, in_place=True)
+            img = apply_edit(img, file_obj.image_edit)
     except Image.DecompressionBombError, OSError, ValueError:
         return None
 

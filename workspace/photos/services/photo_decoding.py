@@ -27,11 +27,18 @@ def decode_photo(file_obj, size, *, reader):
         return False
     try:
         with Image.open(handle) as img:
-            # A JPEG decodes straight at a fraction of its size.
+            # A JPEG decodes straight at a fraction of its size. Any other
+            # format decodes whole, 50 to 200 MB of pixels for a phone's
+            # photo: it is turned in place and only converted when it has to
+            # be, each of the two making a copy otherwise.
             img.draft("RGB", (size, size))
-            img = ImageOps.exif_transpose(img).convert("RGB")
+            ImageOps.exif_transpose(img, in_place=True)
+            if img.mode != "RGB":
+                img = img.convert("RGB")
             img.thumbnail((size, size), Image.LANCZOS)
-            return img
+            # The scaled pixels alone: *img* may still be the open file, with
+            # its decoder.
+            return img.copy()
     except (
         UnidentifiedImageError,
         OSError,

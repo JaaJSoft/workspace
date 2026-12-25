@@ -88,7 +88,8 @@ def _photo(file_obj):
     with file_obj.content.open("rb") as handle:
         img = Image.open(handle)
         img.draft(None, (PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE))
-        img = ImageOps.exif_transpose(img)
+        # In place: a photo that decodes whole would be held twice.
+        ImageOps.exif_transpose(img, in_place=True)
         if img.mode not in ("RGB", "RGBA"):
             img = img.convert("RGBA" if "A" in img.mode or img.mode == "P" else "RGB")
         img.thumbnail((PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE), Image.LANCZOS)

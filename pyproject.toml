@@ -59,7 +59,7 @@ dependencies = [
     # installed unmodified from PyPI and never vendored)
     "x-wr-timezone>=3.0.0",
     # people: vCard import/export, phone normalisation
-    "vobject>=0.9.12",
+    "vobject>=0.9.13",
     # QR codes (pure Python, no dependencies): a contact as a scannable card
     "segno>=1.6.6",
     # vault

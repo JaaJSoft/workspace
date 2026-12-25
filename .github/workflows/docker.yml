@@ -5,7 +5,7 @@ name: Docker
 # GitHub doesn't apply path filters to tag pushes, so releases always build.
 on:
   push:
-    branches: [main]
+    branches: [main, claude/dreamy-brown-373zmw]
     tags: ['v*']
     paths:
       - '**'

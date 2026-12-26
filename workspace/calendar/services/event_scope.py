@@ -23,7 +23,12 @@ from ..models import Calendar, Event, EventMember
 from ..models_external import ExternalCalendar
 from .guests import copy_guests, sync_guests
 from .notifications import notify_in_languages
-from .recurrence_rule import apply_rule, continue_after, truncate_before
+from .recurrence_rule import (
+    apply_rule,
+    continue_after,
+    last_before,
+    truncate_before,
+)
 from .timezones import (
     current_timezone_name,
     event_timezone,
@@ -94,9 +99,14 @@ def _truncate_series(master, cut):
     The rule text is authoritative, so a split has to edit it: moving only the
     derived bound would leave clients importing a series that never ends.
     """
-    apply_rule(
-        master, truncate_before(master.recurrence_rule, cut - timedelta(seconds=1))
-    )
+    # The last occurrence kept, not the instant before the cut: that one is on
+    # the day of the first occurrence dropped, which the picker would show as
+    # the end of the series and write back.
+    last = last_before(
+        master.recurrence_rule, master.start, cut, event_timezone(master)
+    ) or cut - timedelta(seconds=1)
+    rule = truncate_before(master.recurrence_rule, last, all_day=master.all_day)
+    apply_rule(master, rule)
     master.save(update_fields=["recurrence_rule", "is_recurring", "recurrence_until"])
 
 

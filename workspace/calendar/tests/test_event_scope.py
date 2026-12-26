@@ -1,16 +1,18 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from workspace.calendar.models import Calendar, Event
 from workspace.calendar.models_external import ExternalCalendar
+from workspace.calendar.recurrence import occurrences_in_range
 from workspace.calendar.services.event_scope import (
     EventScopeError,
     cancel_event,
     update_event,
 )
-from workspace.calendar.services.recurrence_rule import apply_rule
+from workspace.calendar.services.recurrence_rule import apply_rule, to_simple
 
 User = get_user_model()
 
@@ -201,3 +203,80 @@ class MoveToExternalCalendarTests(TestCase):
 
         new_master.refresh_from_db()
         self.assertEqual(new_master.calendar_id, self.calendar.pk)
+
+
+class TruncatedSeriesBoundTests(TestCase):
+    """The cut arrives as the caller's clock shows it, the rule is read in the
+    series' zone."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pw")
+        self.calendar = Calendar.objects.create(name="Work", owner=self.user)
+
+    def _daily(self, start, **kwargs):
+        event = Event(
+            calendar=self.calendar,
+            owner=self.user,
+            title="Daily",
+            start=start,
+            end=start + timedelta(hours=1),
+            **kwargs,
+        )
+        apply_rule(event, "RRULE:FREQ=DAILY")
+        event.save()
+        return event
+
+    def _days_left(self, event):
+        event.refresh_from_db()
+        return [
+            occurrence.day
+            for occurrence in occurrences_in_range(
+                event,
+                datetime(2027, 1, 1, tzinfo=UTC),
+                datetime(2027, 1, 20, tzinfo=UTC),
+            )
+        ]
+
+    def test_all_day_series_stops_the_day_before_the_cut(self):
+        for zone in ("Europe/Paris", "America/Los_Angeles"):
+            with self.subTest(zone=zone):
+                event = self._daily(datetime(2027, 1, 1, tzinfo=UTC), all_day=True)
+                seventh = datetime(2027, 1, 7, tzinfo=UTC).astimezone(ZoneInfo(zone))
+
+                cancel_event(event, self.user, scope="future", original_start=seventh)
+
+                self.assertEqual(self._days_left(event), [1, 2, 3, 4, 5, 6])
+                # What the repeat picker shows, and writes back when saved.
+                self.assertEqual(
+                    to_simple(event.recurrence_rule)["until"], date(2027, 1, 6)
+                )
+
+    def test_timed_series_cut_from_another_zone(self):
+        for zone in ("Asia/Tokyo", "America/Los_Angeles"):
+            with self.subTest(zone=zone):
+                event = self._daily(datetime(2027, 1, 1, 9, tzinfo=UTC), timezone=PARIS)
+                seventh = datetime(2027, 1, 7, 9, tzinfo=UTC).astimezone(ZoneInfo(zone))
+
+                cancel_event(event, self.user, scope="future", original_start=seventh)
+
+                self.assertEqual(self._days_left(event), [1, 2, 3, 4, 5, 6])
+                # The picker shows the reader's day of the bound, and writes
+                # the end of that day back: it must be the last day kept.
+                until = to_simple(event.recurrence_rule)["until"]
+                self.assertEqual(
+                    until.astimezone(ZoneInfo(zone)).date(), date(2027, 1, 6)
+                )
+
+    def test_the_last_date_kept_may_be_an_added_one(self):
+        event = self._daily(datetime(2027, 1, 1, 9, tzinfo=UTC))
+        apply_rule(event, "RRULE:FREQ=WEEKLY\nRDATE:20270104T090000Z")
+        event.save()
+
+        cancel_event(
+            event,
+            self.user,
+            scope="future",
+            original_start=datetime(2027, 1, 8, 9, tzinfo=UTC),
+        )
+
+        self.assertEqual(self._days_left(event), [1, 4])

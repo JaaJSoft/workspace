@@ -53,6 +53,19 @@ def _unique_dav_name_constraints(prefix):
     ]
 
 
+# The columns `search_text_for` reads.
+SEARCHED_FIELDS = frozenset(
+    {
+        "display_name",
+        "given_name",
+        "family_name",
+        "organization",
+        "emails",
+        "phones",
+    }
+)
+
+
 def search_text_for(person):
     """One folded string every search runs against, in place of a JSON scan.
 
@@ -175,7 +188,11 @@ class Person(models.Model):
         self.sort_key = sort_key_for(self.display_name)
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
-            derived = {"search_text"}
+            # Only next to what each is made from: this instance may hold the
+            # names the row had before somebody else changed them.
+            derived = set()
+            if not SEARCHED_FIELDS.isdisjoint(update_fields):
+                derived.add("search_text")
             if "display_name" in update_fields:
                 derived.add("sort_key")
             kwargs["update_fields"] = {*update_fields, *derived}

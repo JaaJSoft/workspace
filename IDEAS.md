@@ -257,7 +257,7 @@ Personal videos stay in Photos and Files, where the work is making them play eve
 
 - [ ] **Meetings with external guests** - #912 (L), in steps:
   1. A call that no conversation hosts, started on its own or from a calendar event.
-  2. Guests who come in from a link, through a waiting room, after TURN credentials that expire (#1725) and limits per address (#1704).
+  2. Guests who come in from a link, through a waiting room, once TURN credentials expire (#1725) and a call reaches people who are not looking at the conversation (#1704).
 - [ ] **Calls v2** - an optional SFU past 6 participants (LiveKit, as a separate service), persistent voice rooms, raised hands, camera and screen share together (L)
 
 ### Files

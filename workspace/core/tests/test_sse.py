@@ -540,7 +540,10 @@ class StreamOfASignedInPageTests(TestCase):
 
     def _stream(self, meanwhile):
         """The events of a stream that waits twice, a minute each time. An
-        event is queued during each wait, after *meanwhile* ran in the first."""
+        event is queued during each wait, after *meanwhile* ran in the first.
+
+        The connection is kept through the waits: the one a stream gives back
+        holds the transaction of the test, which PostgreSQL loses with it."""
         clock = {"now": 0.0, "waits": 0}
         hub = _fake_hub()
 
@@ -557,6 +560,7 @@ class StreamOfASignedInPageTests(TestCase):
             patch.object(sse, "_MAX_CONNECTION_SECONDS", 100),
             patch.object(sse, "_init_providers", return_value={"x": _provider()}),
             patch.object(sse, "get_hub", return_value=hub),
+            patch.object(sse, "close_old_connections"),
             patch(
                 "workspace.core.views.sse.time.monotonic",
                 side_effect=lambda: clock["now"],

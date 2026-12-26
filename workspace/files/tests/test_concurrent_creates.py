@@ -15,7 +15,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
-from workspace.common.tests.media import local_storage_only
+from workspace.common.tests.media import IsolatedMediaRootMixin, local_storage_only
 from workspace.files.models import File
 from workspace.files.services import names, tree
 
@@ -205,10 +205,15 @@ class ConcurrentUploadApiTests(APITestCase):
         self.assertEqual(read(self.winner), b"loser")
 
 
-class NameTakenAnswerTests(APITestCase):
-    """The 400 names what holds the name, whichever node type was posted."""
+class NameTakenAnswerTests(IsolatedMediaRootMixin, APITestCase):
+    """The 400 names what holds the name, whichever node type was posted.
+
+    On a media root of its own: a file cannot be written where another test
+    left a directory of that name.
+    """
 
     def setUp(self):
+        super().setUp()
         self.user = User.objects.create_user(username="alice", password="pass")
         self.client.force_authenticate(user=self.user)
 

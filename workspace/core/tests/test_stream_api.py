@@ -263,6 +263,9 @@ class WhatVouchedForItTests(StreamApiTestCase):
         with (
             patch.object(sse, "_MAX_CONNECTION_SECONDS", 100),
             patch.object(sse, "get_hub", return_value=hub),
+            # It holds the transaction of the test, which PostgreSQL loses
+            # with the connection.
+            patch.object(sse, "close_old_connections"),
             patch(
                 "workspace.core.views.sse.time.monotonic",
                 side_effect=lambda: clock["now"],

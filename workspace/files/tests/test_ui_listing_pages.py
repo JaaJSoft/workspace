@@ -121,12 +121,13 @@ class ListingPagesTests(TestCase):
     def test_a_refresh_keeps_the_rows_the_page_had_loaded(self):
         page = self.client.get(self.more_url(self.client.get(self.url)), headers=ALPINE)
         cursor = re.search(r'data-cursor="([^"]*)"', page.content.decode()).group(1)
-        self.file("bb.txt")
+        # Sorts after b.txt whether or not the collation skips punctuation.
+        self.file("bz.txt")
 
         response = self.client.get(f"{self.url}?until={cursor}", headers=ALPINE)
 
         self.assertEqual(
-            self.listed(response), ["a.txt", "b.txt", "bb.txt", "c.txt", "d.txt"]
+            self.listed(response), ["a.txt", "b.txt", "bz.txt", "c.txt", "d.txt"]
         )
         self.assertIsNotNone(self.more_url(response))
 

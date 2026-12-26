@@ -44,7 +44,7 @@ class DenseRulesMigrationTests(TestCase):
             Event.objects.create(
                 calendar=calendar,
                 owner=owner,
-                title=rule,
+                title="Series",
                 start=start,
                 recurrence_rule=rule,
                 is_recurring=True,

@@ -150,7 +150,9 @@ class PhotosActivityTests(TestCase):
         project_reads = [
             q["sql"]
             for q in ctx.captured_queries
-            if q["sql"].startswith("SELECT") and '"projects_projectmember"' in q["sql"]
+            # PostgreSQL puts each arm of a UNION in parentheses.
+            if q["sql"].lstrip("(").startswith("SELECT")
+            and '"projects_projectmember"' in q["sql"]
         ]
         self.assertEqual(len(project_reads), 1)
 

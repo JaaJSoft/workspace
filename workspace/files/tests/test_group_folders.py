@@ -1,9 +1,12 @@
 """Tests for group folders feature."""
 
+from unittest import skipUnless
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework import status
@@ -11,11 +14,12 @@ from rest_framework.test import APITestCase
 
 from workspace.files.models import File
 from workspace.files.queries import can_access, user_files_qs, user_group_files_qs
-from workspace.files.services import trash, tree
+from workspace.files.services import names, trash, tree
 from workspace.files.services.names import NameTaken, check_name_available
 from workspace.files.services.storage_ops import node_storage_path
 from workspace.files.tests.layouts import tree_layout_only
 from workspace.files.tests.operations import outcome_of, run_operation
+from workspace.files.tests.plans import instance_walks
 from workspace.files.ui.views import build_breadcrumbs
 
 User = get_user_model()
@@ -181,6 +185,59 @@ class GroupStoragePathTests(TestCase):
         f.path = "notes.txt"
         result = file_upload_path(f, "notes.txt")
         self.assertEqual(result, "files/users/alice/notes.txt")
+
+
+class GroupRootNameTests(TestCase):
+    """The root folders of all the groups share one directory on a disk."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pass")
+        self.sales = Group.objects.create(name="Sales")
+        self.other = Group.objects.create(name="Other")
+
+    def test_a_root_restored_under_a_name_taken_since_comes_back_as_a_copy(self):
+        old = tree.create_folder(self.user, "Shared", group=self.sales)
+        note = tree.create_file(
+            self.user, "a.txt", parent=old, content=ContentFile(b"sales")
+        )
+        # No member can trash a root any more: one left from before.
+        trash.trash_subtree(old)
+        new = tree.create_folder(self.user, "Shared", group=self.other)
+
+        old.refresh_from_db()
+        trash.restore(old, acting_user=self.user)
+
+        old.refresh_from_db()
+        new.refresh_from_db()
+        note.refresh_from_db()
+        self.assertIsNone(old.deleted_at)
+        self.assertEqual((old.name, new.name), ("Shared (Copy)", "Shared"))
+        with note.content.open("rb") as fh:
+            self.assertEqual(fh.read(), b"sales")
+
+    @skipUnless(connection.vendor == "sqlite", "reads SQLite's program")
+    def test_looking_a_root_name_up_does_not_walk_the_files(self):
+        tree.create_folder(self.user, "Shared", group=self.sales)
+        self.assertEqual(
+            instance_walks(
+                lambda: names.find_node_conflict(
+                    self.user, None, "Shared", group=self.other
+                )
+            ),
+            [],
+        )
+        self.assertEqual(
+            instance_walks(
+                lambda: names.available_node_name(
+                    self.user,
+                    None,
+                    "Shared",
+                    File.NodeType.FOLDER,
+                    group=self.other,
+                )
+            ),
+            [],
+        )
 
 
 class GroupDeletionSignalTests(TestCase):
@@ -568,6 +625,47 @@ class GroupFolderSerializerTests(APITestCase):
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp.data["group"], {"id": self.group.id, "name": "Marketing"})
+
+    def _create_root(self, group, name):
+        return self.client.post(
+            "/api/v1/files",
+            {"name": name, "node_type": "folder", "group": group.id},
+        )
+
+    def test_a_name_another_groups_root_folder_holds_is_refused(self):
+        sales = Group.objects.create(name="Sales")
+        self.bob.groups.add(sales)
+        self.client.force_authenticate(user=self.alice)
+        self.assertEqual(self._create_root(self.group, "Shared").status_code, 201)
+
+        self.client.force_authenticate(user=self.bob)
+        for name in ("Shared", "SHARED"):
+            with self.subTest(name=name):
+                resp = self._create_root(sales, name)
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    resp.json(), {"name": ["A group folder already has this name."]}
+                )
+        self.assertFalse(File.objects.filter(group=sales).exists())
+
+    def test_a_name_taken_after_the_check_gets_the_same_answer(self):
+        sales = Group.objects.create(name="Sales")
+        self.bob.groups.add(sales)
+        tree.create_folder(self.alice, "Shared", group=self.group)
+        self.client.force_authenticate(user=self.bob)
+
+        with patch.object(names, "check_name_available"):
+            resp = self._create_root(sales, "Shared")
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            resp.json(), {"name": ["A group folder already has this name."]}
+        )
+
+    def test_a_personal_folder_does_not_hold_the_name_of_a_group_folder(self):
+        tree.create_folder(self.alice, "Marketing")
+        self.client.force_authenticate(user=self.alice)
+        self.assertEqual(self._create_root(self.group, "Marketing").status_code, 201)
 
     def test_a_non_numeric_group_is_a_400(self):
         self.client.force_authenticate(user=self.alice)

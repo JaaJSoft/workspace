@@ -212,15 +212,28 @@ def restore_subtree(node):
 
     for _ in range(names.CLAIM_ATTEMPTS):
         if root is not None and names.find_node_conflict(
-            root.owner, root.parent, root.name, exclude_pk=root.pk
+            root.owner,
+            root.parent,
+            root.name,
+            group=root.group_id,
+            exclude_pk=root.pk,
         ):
             # Something took the name while the node sat in the trash.
             root.name = names.available_node_name(
-                root.owner, root.parent, root.name, root.node_type
+                root.owner,
+                root.parent,
+                root.name,
+                root.node_type,
+                group=root.group_id,
             )
             root.save(update_fields=["name"])
         try:
-            with names.name_claim(claimant.owner, claimant.parent, claimant.name):
+            with names.name_claim(
+                claimant.owner,
+                claimant.parent,
+                claimant.name,
+                group=claimant.group_id,
+            ):
                 updated = _bring_back(node, trashed_at)
                 came_back = _restore_parents(node)
             break

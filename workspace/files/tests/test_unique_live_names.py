@@ -17,6 +17,9 @@ from workspace.files.tests.layouts import tree_layout_only
 migration = importlib.import_module(
     "workspace.files.migrations.0063_resolve_duplicate_names"
 )
+group_roots_migration = importlib.import_module(
+    "workspace.files.migrations.0089_resolve_group_root_names"
+)
 
 User = get_user_model()
 
@@ -80,6 +83,14 @@ class LiveNameConstraintTests(TestCase):
         second = File.objects.create(owner=self.user, name="Two", node_type="folder")
         self._row("a.txt", parent=first)
         self._row("a.txt", parent=second)
+
+    def test_two_groups_cannot_share_a_root_name(self):
+        sales = Group.objects.create(name="Sales")
+        other = Group.objects.create(name="Other")
+        File.objects.create(
+            owner=self.user, name="Shared", node_type="folder", group=sales
+        )
+        self.assertRefused("shared", owner=self.other, group=other)
 
     def test_a_group_root_does_not_compete_with_personal_roots(self):
         group = Group.objects.create(name="Team")
@@ -298,3 +309,114 @@ class ResolveDuplicateNamesMigrationTests(TestCase):
             list(File.objects.filter(node_type="file").values_list("name", flat=True)),
             ["a.txt", "a.txt", "a.txt"],
         )
+
+
+class ResolveGroupRootNamesMigrationTests(TestCase):
+    """Root folders two groups had given one name, from before the constraint."""
+
+    def setUp(self):
+        with connection.cursor() as cursor:
+            cursor.execute('DROP INDEX "file_unique_live_group_root_name"')
+        self.user = User.objects.create_user(username="alice", password="pass")
+
+    def _migrate(self):
+        group_roots_migration.resolve_group_root_names(apps, schema_editor_stub())
+
+    def _root(self, group_name, name):
+        return File.objects.create(
+            owner=self.user,
+            name=name,
+            node_type="folder",
+            group=Group.objects.create(name=group_name),
+        )
+
+    def _file(self, parent, name, data):
+        return tree.create_file(
+            self.user, name, parent=parent, content=ContentFile(data)
+        )
+
+    def _names(self):
+        return dict(
+            File.objects.filter(parent=None, group__isnull=False).values_list(
+                "group__name", "name"
+            )
+        )
+
+    def test_each_group_keeps_its_own_files_and_can_purge_them(self):
+        sales = self._root("Sales", "Shared")
+        other = self._root("Other", "Shared")
+        kept_docs = tree.create_folder(self.user, "Docs", parent=sales)
+        docs = tree.create_folder(self.user, "Docs", parent=other)
+        kept = self._file(kept_docs, "sales.txt", b"sales")
+        moved = self._file(docs, "other.txt", b"other")
+        trashed = self._file(docs, "old.txt", b"old")
+        trash.soft_delete(trashed, acting_user=self.user)
+
+        self._migrate()
+
+        self.assertEqual(self._names(), {"Sales": "Shared", "Other": "Other"})
+        for row in (other, docs, moved, trashed):
+            row.refresh_from_db()
+        self.assertEqual((other.name_key, other.sort_name), ("other", "other"))
+        self.assertEqual(moved.path, "Other/Docs/other.txt")
+        self.assertEqual(read(moved), b"other")
+        self.assertEqual(read(trashed), b"old")
+        self.assertEqual(read(kept), b"sales")
+
+        # What destroyed the other group's files while they shared a directory.
+        trash.soft_delete(docs, acting_user=self.user)
+        docs.refresh_from_db()
+        trash.purge_item(self._member(other.group), docs)
+        self.assertFalse(File.objects.filter(pk=docs.pk).exists())
+        self.assertEqual(read(kept), b"sales")
+
+    def _member(self, group):
+        self.user.groups.add(group)
+        return User.objects.get(pk=self.user.pk)
+
+    @tree_layout_only
+    def test_the_blobs_follow_the_renamed_folder(self):
+        self._root("Sales", "Shared")
+        other = self._root("Other", "Shared")
+        moved = self._file(other, "a.txt", b"other")
+
+        self._migrate()
+
+        moved.refresh_from_db()
+        self.assertEqual(moved.content.name, "files/groups/Other/a.txt")
+
+    def test_the_group_called_like_the_folder_keeps_the_name(self):
+        self._root("Other", "Sales")
+        self._root("Sales", "sales")
+
+        self._migrate()
+
+        self.assertEqual(self._names(), {"Sales": "sales", "Other": "Other"})
+
+    def test_a_group_name_that_cannot_name_the_folder_leaves_a_copy(self):
+        self._root("Sales", "Shared")
+        self._root("R/D", "Shared")
+        self._root("Other", "Shared")
+        self._root("Third", "Other")
+
+        self._migrate()
+
+        self.assertEqual(
+            self._names(),
+            {
+                "Sales": "Shared",
+                "R/D": "Shared (Copy)",
+                "Other": "Shared (Copy 2)",
+                "Third": "Other",
+            },
+        )
+
+    def test_a_trashed_root_and_a_lone_one_are_left_alone(self):
+        trashed = self._root("Sales", "Shared")
+        trash.trash_subtree(trashed)
+        self._root("Other", "Shared")
+        File.objects.create(owner=self.user, name="Shared", node_type="folder")
+
+        self._migrate()
+
+        self.assertEqual(self._names(), {"Sales": "Shared", "Other": "Shared"})

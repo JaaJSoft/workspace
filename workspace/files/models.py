@@ -508,6 +508,17 @@ class File(models.Model):
                 ),
                 name="file_unique_live_root_name",
             ),
+            # Across groups: every group's root folder is a directory of the
+            # one ``files/groups``, and a folder of WebDAV's ``/Groups``.
+            models.UniqueConstraint(
+                fields=["name_key"],
+                condition=Q(
+                    parent__isnull=True,
+                    group__isnull=False,
+                    deleted_at__isnull=True,
+                ),
+                name="file_unique_live_group_root_name",
+            ),
         ]
 
     # The constraints above, which services.names turns into a name clash.
@@ -515,6 +526,7 @@ class File(models.Model):
         "file_unique_live_group_name",
         "file_unique_live_personal_name",
         "file_unique_live_root_name",
+        "file_unique_live_group_root_name",
     )
     # How SQLite reports them: by their columns rather than by name, and
     # name_key is in no other index.

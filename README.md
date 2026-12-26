@@ -334,4 +334,4 @@ Source-available under the [Business Source License 1.1](LICENSE) (BSL 1.1).
   - offer Workspace to third parties as a hosted or managed service;
   - distribute it, or a derivative work, to third parties for a fee;
   - provide it to third parties as part of a commercial product or service that substantially competes with it.
-- This version converts to MIT License on 2029-12-19.
+- This version converts to MIT License on 2029-12-26.

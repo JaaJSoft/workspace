@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.49.0 - Share & Search
+
+### Highlights
+
+See everything you share in one place, search all your mail at once, and reach your contacts straight from their card. AI assistants can now draw, too.
+
+### Files
+
+- **Shared by me**: a new view with everything you share and your public links. Change who can edit, stop sharing or clear expired links from there.
+- **Remove from my shares**: you can now drop a file someone shared with you from your list, without asking them.
+- **Nicer public folders**: people who open your link see photos as a grid, can sort and search, download everything at once, and see when the link expires.
+- **Welcome text for folders**: add a file named README.md to a folder and its text shows above the files, for you and for the people you share it with.
+- **No more lost changes**: closing a document you are editing saves it or asks you first.
+- See how much storage you use right in the sidebar.
+- Drag a whole folder from your computer to upload it with everything inside.
+- Change a folder's icon and color from its right-click menu.
+- Extracting an archive now shows its progress and can be stopped along the way.
+- Jump from one file to the next with the strip of thumbnails under the open file, in Files and Photos.
+
+### Mail
+
+- **Search all your mail at once**, across every folder and account, with the new *All folders* button.
+- **More precise searches**: type `from:alice` or `has:attachment` to narrow the results. The help window lists all the shortcuts.
+- **One set of labels for all your accounts**: a label now gathers messages from all your mailboxes. Labels with the same name were merged for you.
+- When you add an account, a wrong password or setting is reported right away.
+
+### AI Assistants
+
+- **Assistants can draw**: ask for a diagram, a sketch, an icon or a floor plan, then ask for changes.
+- **Choose how much an assistant thinks** before answering, with a slider next to your message.
+- **Not happy with an answer?** Regenerate asks for a new one.
+- Assistants no longer reply to themselves by mistake.
+- Assistants can now read and edit notes that contain emojis.
+
+### People
+
+- **Get in touch from a contact's card**: send an email or a chat message, call, invite to an event, or see their address on a map.
+- A contact's page shows the conversations you have together.
+
+### Calendar
+
+- The agenda now shows what is happening right now, such as a trip that ends today or a meeting that has already started.
+- **Events that repeat every hour or every few minutes now appear only once**, because they could slow Workspace down for everyone. Events that repeat daily, weekly, monthly or yearly do not change.
+
+### Faster
+
+- Search is up to 5 times faster when there is a lot to search through.
+- New messages and reactions show up faster in Chat.
+- Large photo libraries stay smooth however far you scroll, and large address books open faster.
+- Suggestions appear right away when you type a recipient, even in a very full mailbox.
+
+### Security
+
+- After ten different wrong passwords, sign-in to an account is paused for up to 15 minutes, so nobody can keep guessing yours.
+
+### Fixes
+
+- When you write in a thread while the conversation is still loading, your reply no longer ends up in the main conversation.
+- Links that contain parentheses, such as some Wikipedia pages, open correctly from Chat.
+- Downloaded files keep their name when it is written in Japanese, Cyrillic or another alphabet.
+- *Paste into folder* now pastes into the folder you picked.
+- A file no longer stays locked for others after you close it.
+- File names stay readable when the properties panel is open.
+- You can paste a list of email addresses as recipients, one per line.
+- More of the interface is available in French.
+
 ## 0.48.0 - Faster, Everywhere
 
 ### Highlights

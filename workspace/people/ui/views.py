@@ -1,3 +1,4 @@
+from hashlib import sha256
 from itertools import groupby
 from urllib.parse import urlencode
 
@@ -57,7 +58,7 @@ ENTRY_KINDS = [
 
 PAGE_SIZE = 100
 # Past this SQLite refuses the number, and no address book gets near it.
-MAX_OFFSET = 10**9
+MAX_ROWS = 10**9
 
 # What person_row.html reads: a column missing here costs a query per row.
 ROW_FIELDS = (
@@ -159,27 +160,16 @@ def _addresses(emails):
     }
 
 
-def _most_contacted(user, qs, window):
-    """The *window* of *qs* most contacted first, each person carrying its
-    ``message_count``: the messages exchanged with any of its addresses.
-
-    The counts come from other modules, so every contact is ranked here, on
-    its addresses alone; only those of the window are loaded.
-    """
+def _message_counts(user, qs):
+    """``{uuid: messages exchanged with any of its addresses}`` for every
+    contact of *qs*, in its order."""
     addresses = {
         uuid: _addresses(emails) for uuid, emails in qs.values_list("uuid", "emails")
     }
     per_address = message_count_registry.counts(user, set().union(*addresses.values()))
-    counts = {
+    return {
         uuid: sum(per_address[a] for a in found) for uuid, found in addresses.items()
     }
-    # A stable sort: equal counts stay in the order of the query, by name.
-    ranked = sorted(counts, key=lambda uuid: -counts[uuid])[window]
-    persons = qs.in_bulk(ranked)
-    page = [persons[uuid] for uuid in ranked if uuid in persons]
-    for person in page:
-        person.message_count = counts[person.uuid]
-    return page
 
 
 def _sort(request):
@@ -188,42 +178,65 @@ def _sort(request):
     return asked if asked in SORTS else preferred_sort(request.user)
 
 
-def _offset(request):
-    """How many contacts the list already shows, 0 for anything unreadable."""
+def _row_count(request, name):
+    """The number of rows the parameter gives, 0 for anything unreadable."""
     try:
-        offset = int(request.GET.get("offset", 0))
+        count = int(request.GET.get(name, 0))
     except ValueError:
         return 0
-    return offset if 0 <= offset <= MAX_OFFSET else 0
+    return count if 0 <= count <= MAX_ROWS else 0
 
 
-def _list_context(request, offset=0):
-    """One page of the list, and the address of the next one."""
+def _digest(uuids):
+    """Stands for these rows in this order, short enough for an address."""
+    return sha256(b"".join(uuid.bytes for uuid in uuids)).hexdigest()[:16]
+
+
+def _list_context(request, offset=0, rows=0):
+    """One page of the list, and the address of the next one.
+
+    The page starts under the *offset* rows already shown, or at the top with
+    *rows* of them when more than a page is asked for. The order can change
+    between two pages (a contact added or renamed elsewhere, messages counted
+    again), and a page cut from the new one would skip some contacts and put
+    others under the wrong header. So the address of a page carries a digest
+    of the rows above it: when they are no longer the same, the list is sent
+    again from its top, down to the end of the page asked for.
+    """
     qs, applied = _filtered_persons(request)
     sort = _sort(request)
-    # One more than a page: whether it comes back says if there is a next one.
-    window = slice(offset, offset + PAGE_SIZE + 1)
-    if sort == RECENTLY_ADDED:
-        persons = list(
-            qs.order_by("-created_at", "-uuid").only(*ROW_FIELDS, "created_at")[window]
-        )
-        section = _added_section(timezone.localdate())
-    elif sort == MOST_CONTACTED:
-        persons = _most_contacted(request.user, qs, window)
+    end = offset + PAGE_SIZE if offset else max(rows, PAGE_SIZE)
+    counts = {}
+    if sort == MOST_CONTACTED:
+        # The counts come from other modules, so every contact is ranked here.
+        # A stable sort: equal counts stay in the order of the query, by name.
+        counts = _message_counts(request.user, qs)
+        ranked = sorted(counts, key=lambda uuid: -counts[uuid])
         section = _count_section
     else:
-        persons = list(qs[window])
-        section = _letter
-    has_more = len(persons) > PAGE_SIZE
-    persons = persons[:PAGE_SIZE]
+        if sort == RECENTLY_ADDED:
+            qs = qs.order_by("-created_at", "-uuid").only(*ROW_FIELDS, "created_at")
+            section = _added_section(timezone.localdate())
+        else:
+            section = _letter
+        # One more than needed: whether it comes back says if a page follows.
+        ranked = list(qs.values_list("uuid", flat=True)[: end + 1])
+    if offset and request.GET.get("above") != _digest(ranked[:offset]):
+        offset = 0
+
+    found = qs.in_bulk(ranked[offset:end])
+    persons = [found[uuid] for uuid in ranked[offset:end] if uuid in found]
+    for person in persons:
+        person.message_count = counts.get(person.uuid, 0)
     next_url = ""
-    if has_more:
+    if persons and len(ranked) > end:
         params = {
             "q": applied["query"],
             "scope": applied["scope"],
             "list": applied["list_uuid"],
             "sort": sort,
-            "offset": offset + PAGE_SIZE,
+            "offset": end,
+            "above": _digest(ranked[:end]),
             "section": section(persons[-1]),
         }
         query = urlencode({name: value for name, value in params.items() if value})
@@ -231,6 +244,7 @@ def _list_context(request, offset=0):
     shown = request.GET.get("section", "") if offset else ""
     return {
         "groups_of_persons": _grouped(persons, section, shown),
+        "from_top": not offset,
         "next_url": next_url,
         "sort": sort,
         **applied,
@@ -242,7 +256,11 @@ def _list_context(request, offset=0):
 @ensure_csrf_cookie
 def index(request):
     if request.headers.get("X-Alpine-Request"):
-        context = _list_context(request, offset=_offset(request))
+        context = _list_context(
+            request,
+            offset=_row_count(request, "offset"),
+            rows=_row_count(request, "rows"),
+        )
         return render(request, "people/ui/partials/person_list.html", context)
     context = _list_context(request)
     lists = user_person_lists(request.user).annotate(member_count=Count("members"))

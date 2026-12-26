@@ -497,8 +497,51 @@ test('filters rewrite the entry on screen', () => {
   );
 });
 
-function sentinel({ ajax, observers = [] } = {}) {
+// The list on screen, as the swap reads it: how many rows, scrolled how far.
+function listOnScreen(rows, scrollTop = 0) {
+  const listeners = {};
+  return {
+    scrollTop,
+    querySelectorAll: () => ({ length: rows }),
+    addEventListener: (name, listener) => { listeners[name] = listener; },
+    merge() { listeners['ajax:merge']?.(); },
+  };
+}
+
+test('an edit asks for the rows on screen again and stays where it was', async () => {
+  let list = listOnScreen(350, 9000);
   const ctx = load(undefined, {
+    document: { getElementById: (id) => (id === 'person-list' ? list : null) },
+    location: { search: '' },
+  });
+  const app = ctx.peopleApp({ sort: 'name' });
+  const urls = [];
+  app.$ajax = async (url) => {
+    urls.push(url);
+    // Scrolled on while the answer was on its way.
+    list.scrollTop += 500;
+    list.merge();
+    list = listOnScreen(350);
+  };
+  app.init();
+
+  await app.refreshList();
+  assert.equal(urls.at(-1), '/people?sort=name&rows=350');
+  assert.equal(list.scrollTop, 9500);
+
+  // Another listing starts over, and is then the one on screen.
+  app.query = 'al';
+  await app.refreshList();
+  assert.equal(urls.at(-1), '/people?q=al&sort=name');
+  assert.equal(list.scrollTop, 0);
+  await app.swapList();
+  assert.equal(urls.at(-1), '/people?q=al&sort=name&rows=350');
+});
+
+function sentinel({ ajax, observers = [], alerts = [], connected = true } = {}) {
+  const ctx = load(undefined, {
+    gettext: (s) => s,
+    AppAlert: { show: ({ message }) => alerts.push(message) },
     IntersectionObserver: class {
       constructor(callback, options) {
         Object.assign(this, { callback, options, watching: null });
@@ -511,7 +554,7 @@ function sentinel({ ajax, observers = [] } = {}) {
     },
   });
   const component = ctx.personListSentinel('/people?offset=100');
-  component.$el = { closest: (selector) => ({ selector }) };
+  component.$el = { isConnected: connected, closest: (selector) => ({ selector }) };
   component.$ajax = ajax;
   return component;
 }
@@ -547,9 +590,11 @@ test('the sentinel appends the next page once as it scrolls near', async () => {
   assert.equal(observer.watching, null);
 });
 
-test('a page that failed to load can be asked for again', async () => {
+test('a page that failed to load says so and can be asked for again', async () => {
   let calls = 0;
+  const alerts = [];
   const component = sentinel({
+    alerts,
     ajax: () => {
       calls += 1;
       return Promise.reject(new Error('500'));
@@ -557,29 +602,31 @@ test('a page that failed to load can be asked for again', async () => {
   });
   await component.load();
   assert.equal(component.loading, false);
+  assert.deepEqual(alerts, ['Could not load more contacts.']);
   await component.load();
   assert.equal(calls, 2);
 });
 
-test('a page repeating rows and headers of the one above leaves them out', () => {
+test('a page that failed for a list no longer shown stays quiet', async () => {
+  const alerts = [];
+  const component = sentinel({
+    alerts,
+    connected: false,
+    ajax: () => Promise.reject(new Error('500')),
+  });
+  await component.load();
+  assert.deepEqual(alerts, []);
+});
+
+test('a page sent from the top takes the place of the rows shown', () => {
   const app = load().peopleApp({});
-  const box = (...items) => {
-    const children = items.map((dataset) => ({
-      dataset,
-      remove() { children.splice(children.indexOf(this), 1); },
-    }));
-    return { children };
-  };
-  const target = box({ section: 'A' }, { personUuid: 'p1' }, { section: 'B' }, { personUuid: 'p2' });
-  const content = box(
-    { section: 'A' }, { personUuid: 'p1' }, { section: 'B' }, { personUuid: 'p2' },
-    { personUuid: 'p3' }, { section: 'C' }, { personUuid: 'p4' },
-  );
-  app.dropShownRows({ target, detail: { content } });
-  assert.deepEqual(
-    content.children.map((el) => el.dataset),
-    [{ personUuid: 'p3' }, { section: 'C' }, { personUuid: 'p4' }],
-  );
+  const cleared = [];
+  const target = { replaceChildren: () => cleared.push(true) };
+  const content = (fromTop) => ({ hasAttribute: (name) => fromTop && name === 'data-from-top' });
+  app.mergeRows({ target, detail: { content: content(false) } });
+  assert.equal(cleared.length, 0);
+  app.mergeRows({ target, detail: { content: content(true) } });
+  assert.equal(cleared.length, 1);
 });
 
 function restoreEvent(stale) {

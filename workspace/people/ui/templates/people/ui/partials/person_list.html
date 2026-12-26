@@ -4,25 +4,31 @@
   sentinel at its end asks for the next page, whose #person-rows children
   alpine-ajax appends to the ones shown (x-merge) while its #person-more
   replaces the spent sentinel. A section with no header goes on with the one
-  the page above ended under.
+  the page above ended under. data-from-top: these rows are the list from its
+  start, and take the place of the ones shown instead.
 {% endcomment %}
 <div
   id="person-list"
   class="flex-1 overflow-y-auto"
   data-sort="{{ sort }}"
 >
-  {% if not groups_of_persons %}
-    <div class="p-8 text-center text-sm text-base-content/60">
-      {% if query %}
-        {% blocktranslate trimmed %}
-          No contact matches "{{ query }}".
-        {% endblocktranslate %}
-      {% else %}
-        {% translate "No contacts yet." %}
-      {% endif %}
-    </div>
-  {% endif %}
-  <div id="person-rows" x-merge="append" @ajax:merge="dropShownRows($event)">
+  <div
+    id="person-rows"
+    x-merge="append"
+    @ajax:merge="mergeRows($event)"
+    {% if from_top %}data-from-top{% endif %}
+  >
+    {% if from_top and not groups_of_persons %}
+      <div class="p-8 text-center text-sm text-base-content/60">
+        {% if query %}
+          {% blocktranslate trimmed %}
+            No contact matches "{{ query }}".
+          {% endblocktranslate %}
+        {% else %}
+          {% translate "No contacts yet." %}
+        {% endif %}
+      </div>
+    {% endif %}
     {% for section, persons in groups_of_persons %}
       {% if section %}
         <div
@@ -39,11 +45,10 @@
   </div>
   <div id="person-more">
     {% if next_url %}
-      {% translate "Could not load more contacts." as more_failed %}
       <div
         x-data="personListSentinel('{{ next_url|escapejs }}')"
         class="flex justify-center py-3"
-        @ajax:error.stop="AppAlert.show({ type: 'error', message: '{{ more_failed|escapejs }}' })"
+        @ajax:error.stop
       >
         <button
           type="button"

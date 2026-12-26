@@ -63,15 +63,31 @@ class PeopleListPagingTests(PlaywrightTestCase):
         self.assertEqual(self.page.evaluate(HEADERS), ["A", "B", "C"])
         expect(self.page.get_by_role("button", name="Load more")).to_have_count(0)
 
-    def test_a_contact_added_elsewhere_repeats_no_row(self):
+    def test_contacts_added_elsewhere_land_under_their_own_letter(self):
         self._open()
         expect(self.page.locator(ROWS)).to_have_count(PAGE_SIZE)
-        create_person(owner=self.user, display_name="A000 bis")
+        added = [f"A5{i:02}" for i in range(60)]
+        with batched_changes():
+            for name in added:
+                create_person(owner=self.user, display_name=name)
 
-        self._scroll_until(len(self.names))
+        self._scroll_until(len(self.names) + len(added))
 
-        self.assertEqual(self.page.evaluate(NAMES), self.names)
+        self.assertEqual(self.page.evaluate(NAMES), sorted(self.names + added))
         self.assertEqual(self.page.evaluate(HEADERS), ["A", "B", "C"])
+
+    def test_an_edit_far_down_keeps_the_contact_on_screen(self):
+        self._open()
+        self._scroll_until(2 * PAGE_SIZE)
+        name = self.names[PAGE_SIZE + 50]
+        self.page.locator(ROWS, has_text=name).click()
+        field = self.page.locator("#person-panel").get_by_placeholder("Name")
+        expect(field).to_have_value(name)
+
+        field.fill(f"{name} bis")
+        field.press("Tab")
+
+        expect(self.page.locator(ROWS, has_text=f"{name} bis")).to_be_in_viewport()
 
     def test_a_row_of_the_second_page_opens_its_contact(self):
         self._open()
@@ -94,13 +110,20 @@ class PeopleListPagingTests(PlaywrightTestCase):
         self.assertEqual(self.page.evaluate(HEADERS), ["C"])
 
     def test_a_page_that_fails_can_be_loaded_again(self):
-        self.page.route("**/people?*offset=*", lambda route: route.fulfill(status=500))
+        for failure in (
+            lambda route: route.fulfill(status=500),
+            lambda route: route.abort("internetdisconnected"),
+        ):
+            self._fail_then_load(failure)
+
+    def _fail_then_load(self, failure):
+        self.page.route("**/people?*offset=*", failure)
         self._open()
         self.page.evaluate(
             "() => { const el = document.getElementById('person-list');"
             " el.scrollTop = el.scrollHeight; }"
         )
-        expect(self.page.get_by_text("Could not load more contacts.")).to_be_visible()
+        expect(self.page.get_by_text("Could not load more contacts.")).to_have_count(1)
 
         self.page.unroute("**/people?*offset=*")
         self.page.get_by_role("button", name="Load more").click()

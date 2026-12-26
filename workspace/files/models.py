@@ -681,16 +681,13 @@ class File(models.Model):
         return self.node_type == self.NodeType.FILE
 
     def is_viewable(self):
-        from workspace.files.services.filetype import is_viewable, label_from_mime
+        from workspace.files.services.filetype import is_viewable
 
         if self.node_type != self.NodeType.FILE:
             return False
-        label = (
-            self.type
-            if self.type and self.type != "unknown"
-            else label_from_mime(self.mime_type or "")
-        )
-        return is_viewable(label, self.name or "")
+        # The type and the name, which is what the viewer is looked up from:
+        # the declared MIME type would offer an Open that finds no viewer.
+        return is_viewable(self.type or "", self.name or "")
 
     def is_quarantined(self):
         """True when the malware policy currently denies access to this file.

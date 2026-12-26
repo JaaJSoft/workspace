@@ -20,8 +20,8 @@ from django.utils import timezone
 from workspace.common.uuids import UUID_PATTERN, parse_uuid_or_none
 
 from ..models import File, FileLink, FileLinkState
-from .content_reading import read_text_content
 from .scanning.policy import exclude_blocked
+from .text_extraction import file_text
 
 # Read with patterns rather than with mistune for the time it takes: 12 ms
 # against 895 for a note of 1 MB, the most that is read, and 0.12 against 8.2
@@ -66,9 +66,8 @@ def extract_link_targets(markdown_text) -> set[str]:
     return targets
 
 
-# Notes are text; cap the scan to bound memory. The shared read_text_content
-# helper defaults to 32 KB, which would truncate long notes and miss links.
-LINK_SCAN_MAX_BYTES = 1_048_576  # 1 MiB
+# Notes are text; cap the scan to bound memory.
+LINK_SCAN_MAX_CHARS = 1_048_576
 
 
 def reconcile_file_links(file):
@@ -82,12 +81,12 @@ def reconcile_file_links(file):
     if file.node_type != File.NodeType.FILE or file.type != "markdown":
         return None
 
-    text = read_text_content(file, max_bytes=LINK_SCAN_MAX_BYTES)
+    text = file_text(file, max_chars=LINK_SCAN_MAX_CHARS)
     if text is None:
         # Could not read the content (IO/decode error, or no stored blob).
         # Leave existing edges untouched: clearing them on a transient read
-        # failure would silently drop the note's graph. A genuinely empty note
-        # decodes to "" and still reconciles to zero edges below.
+        # failure would silently drop the note's graph. An empty note reads as
+        # "" and reconciles to zero edges below.
         return None
     candidates = extract_link_targets(text)
 

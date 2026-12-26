@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import codecs
 import logging
+from dataclasses import replace
 
 from workspace.common.documents.extraction import (
     DOCUMENT_MIME_TYPES,
@@ -65,6 +66,10 @@ _PARSED_MIME_TYPES = DOCUMENT_MIME_TYPES | {
     "text/rtf",
 }
 
+# Markup whose indentation and blank lines come out of the parser with the
+# text, often many times its length.
+_MARKUP_MIME_TYPES = frozenset({"text/html", "text/xml", "application/xml"})
+
 # The most a character takes in UTF-8.
 _UTF8_CHAR_BYTES = 4
 
@@ -78,9 +83,10 @@ def is_indexable(mime_type):
 
 
 def file_text(file_obj, *, max_chars):
-    """Plain text of *file_obj*'s content, or None when there is none."""
+    """Plain text of *file_obj*'s content: "" when it was read and holds none,
+    None when it could not be read."""
     document = _read_document(file_obj, max_chars=max_chars)
-    return (document.text or None) if document else None
+    return document.text if document else None
 
 
 def extract_text(file_obj):
@@ -90,7 +96,7 @@ def extract_text(file_obj):
     report's title finds it, and a scan with no text layer is still findable
     by them.
     """
-    document = _read_document(file_obj, max_chars=BODY_CAP)
+    document = _read_document(file_obj, max_chars=BODY_CAP, drop_layout=True)
     if document is None:
         return None
     parts = (
@@ -103,8 +109,18 @@ def extract_text(file_obj):
     return "\n".join(part for part in parts if part)[:BODY_CAP] or None
 
 
-def _read_document(file_obj, *, max_chars):
+def _single_spaced(text, *, max_chars):
+    """*text* with one space between its words, up to *max_chars*."""
+    # Words past the max_chars-th cannot fit, and splitting them out of a
+    # large file would cost an object each.
+    return " ".join(text.split(maxsplit=max_chars))[:max_chars]
+
+
+def _read_document(file_obj, *, max_chars, drop_layout=False):
     """*file_obj*'s content as an ExtractedDocument, or None.
+
+    With *drop_layout*, the whitespace that lays markup out does not count
+    against *max_chars*.
 
     The catch is deliberately broad: the parser is pointed at whatever a user
     chose to upload, and every way one of these files can be unreadable -
@@ -130,7 +146,16 @@ def _read_document(file_obj, *, max_chars):
                         text=text[:max_chars], truncated=len(text) > max_chars
                     )
             data = head + fh.read(MAX_DOCUMENT_BYTES - len(head))
-        return extract_document(data, max_chars=max_chars)
+        if not data:
+            # The parser refuses an empty file, which is read all the same.
+            return ExtractedDocument(text="")
+        if not (drop_layout and mime in _MARKUP_MIME_TYPES):
+            return extract_document(data, max_chars=max_chars)
+        # All of the text, which is no longer than its markup: how much of it
+        # is layout is only known once it is out.
+        document = extract_document(data, max_chars=len(data))
+        text = _single_spaced(document.text, max_chars=max_chars)
+        return replace(document, text=text)
     except Exception as exc:
         logger.info(
             "No text extracted from file %s: %s", scrub(file_obj.pk), scrub(exc)

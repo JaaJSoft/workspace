@@ -177,7 +177,7 @@ def update_content(
     else:
         detected = detection.detect_from_stream(content, name)
         # Honour the extension when Magika's content label is generic (a
-        # sparse ".md" reads as txt) so an edited note keeps type=markdown.
+        # sparse ".ts" reads as txt).
         file_type = detection.refine_with_name(detected.label, name)
     content_field = File._meta.get_field("content")
 

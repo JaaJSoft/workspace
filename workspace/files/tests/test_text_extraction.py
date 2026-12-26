@@ -147,6 +147,28 @@ class ExtractTextTests(TestCase):
         self.assertEqual(body.split(), ["alpha", "beta"])
         self.assertNotIn("<", body)
 
+    def test_indentation_does_not_use_up_the_cap(self):
+        row = b"\n\n" + b" " * 60 + b"<div>\n" + b" " * 64 + b"<b>word</b>\n</div>"
+        rows = row * (2 * BODY_CAP // 64)
+        for name, mime, payload in (
+            ("a.html", "text/html", b"<!DOCTYPE html><html><body>%s</body></html>"),
+            ("a.xml", "application/xml", b'<?xml version="1.0"?><page>%s</page>'),
+        ):
+            with self.subTest(mime=mime):
+                payload = payload % (rows + b"<p>kraken</p>")
+                body = extract_text(self._file(name, mime, payload))
+                self.assertEqual(body.split()[-1], "kraken")
+                self.assertNotIn("  ", body)
+
+    def test_a_long_html_page_is_capped(self):
+        payload = (
+            b"<!DOCTYPE html><html><body>"
+            + b"<p>word</p>\n" * BODY_CAP
+            + b"</body></html>"
+        )
+        body = extract_text(self._file("a.html", "text/html", payload))
+        self.assertEqual(len(body), BODY_CAP)
+
     def test_html_entities_are_decoded(self):
         payload = (
             b"<!DOCTYPE html><html><body><p>caf&eacute; &amp; cr&egrave;me</p>"

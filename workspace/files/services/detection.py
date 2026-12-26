@@ -1,5 +1,6 @@
 """Content-based file type detection using Google Magika."""
 
+import codecs
 import io
 import json
 import os
@@ -131,6 +132,7 @@ _IMAGE_BRANDS = {
 # Generic HEIF brands: the codec is in the compatible brands that follow.
 _GENERIC_IMAGE_BRANDS = frozenset({b"mif1", b"msf1"})
 _HEAD_SIZE = 64
+_TEXT_CHUNK_SIZE = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -180,18 +182,32 @@ def detect_from_bytes(content: bytes) -> DetectionResult:
     return _result(_get_magika().identify_bytes(content), content[:_HEAD_SIZE])
 
 
-def _buffered_stream(stream):
-    """The io.BufferedIOBase under *stream*'s ``.file`` wrappers, or None.
+class _SeekableContent(io.BufferedIOBase):
+    """A seekable binary file of any class, as the buffered stream Magika's
+    identify_stream insists on.
 
-    Magika's identify_stream only accepts a buffered binary stream, and a
-    Django upload wraps one twice: TemporaryUploadedFile -> tempfile wrapper
-    -> BufferedRandom.
+    What detection is handed seldom is one: a Django File, the wrappers of
+    tempfile, a SpooledTemporaryFile. Closing it leaves the file open.
     """
-    for _ in range(3):
-        if isinstance(stream, io.BufferedIOBase):
-            return stream
-        stream = getattr(stream, "file", None)
-    return stream if isinstance(stream, io.BufferedIOBase) else None
+
+    def __init__(self, content):
+        self._content = content
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def read(self, size=-1, /):
+        return self._content.read(size)
+
+    def seek(self, offset, whence=io.SEEK_SET, /):
+        self._content.seek(offset, whence)
+        return self._content.tell()
+
+    def tell(self):
+        return self._content.tell()
 
 
 def _camera_raw(result, stream, filename):
@@ -224,30 +240,65 @@ def _ebook(result, stream, filename):
     )
 
 
+def _is_utf8_text(stream):
+    """Whether *stream* holds nothing but UTF-8 text; its position is kept.
+
+    Stops at the first byte that is not, which in a binary comes early.
+    """
+    position = stream.tell()
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        stream.seek(0)
+        while chunk := stream.read(_TEXT_CHUNK_SIZE):
+            if b"\0" in chunk:
+                return False
+            decoder.decode(chunk)
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        return False
+    finally:
+        stream.seek(position)
+    return True
+
+
+def _markdown(result, stream, filename):
+    """*result*, or Markdown when *filename* says so and *stream* is text.
+
+    Magika names a short note after what it quotes: a link is json or ini, a
+    line of HTML html, a code block python, or even the archive "snap", which
+    is why the bytes are asked and not only the label.
+    """
+    if result.label == "markdown" or label_from_name(filename) != "markdown":
+        return result
+    if not (reads_as_text(result.label) or _is_utf8_text(stream)):
+        return result
+    return DetectionResult(
+        label="markdown",
+        mime_type=_KB["markdown"]["mime_type"],
+        group=_KB["markdown"]["group"],
+        score=result.score,
+    )
+
+
 def detect_from_stream(stream, filename: str = "") -> DetectionResult:
     """The content type of *stream*; *filename* lets a camera RAW, a comic
-    book or a zipped FictionBook be told from the container they share."""
-    # identify_stream samples the head and tail of the file; identify_bytes
-    # needs the whole of it in memory, so it is the last resort.
-    raw = _buffered_stream(stream)
-    seekable = hasattr(stream, "seek")
-    pos = stream.tell() if hasattr(stream, "tell") else 0
-    head = b""
-    if raw is not None and raw.readable():
-        result = _get_magika().identify_stream(raw)
-    else:
-        if seekable:
-            stream.seek(pos)
+    book or a zipped FictionBook be told from the container they share, and a
+    Markdown note from the language it quotes."""
+    if not hasattr(stream, "seek"):
+        # Nothing can be sampled out of a stream that only goes forward.
         content = stream.read()
         result = _get_magika().identify_bytes(content)
-        head = content[:_HEAD_SIZE]
-    if seekable:
-        stream.seek(pos)
-        if not head:
-            head = stream.read(_HEAD_SIZE)
-            stream.seek(pos)
+        return _camera_raw(_result(result, content[:_HEAD_SIZE]), stream, filename)
+    pos = stream.tell()
+    # Samples the head and the tail, where identify_bytes would need the whole
+    # file in memory.
+    result = _get_magika().identify_stream(_SeekableContent(stream))
+    stream.seek(pos)
+    head = stream.read(_HEAD_SIZE)
+    stream.seek(pos)
     result = _camera_raw(_result(result, head), stream, filename)
-    return _ebook(result, stream, filename) if seekable else result
+    result = _ebook(result, stream, filename)
+    return _markdown(result, stream, filename)
 
 
 def labels_from_name(filename: str) -> tuple:
@@ -346,8 +397,9 @@ def detect_from_name(filename: str, text: bool | None = None) -> DetectionResult
     info = _KB.get(label, {})
     return DetectionResult(
         label=label,
-        mime_type=info.get("mime_type", "application/octet-stream"),
-        group=info.get("group", "") or "",
+        # Magika lists formats it has no MIME type for (sqlite, gpx) with None.
+        mime_type=info.get("mime_type") or "application/octet-stream",
+        group=info.get("group") or "",
         score=1.0 if label != "unknown" else 0.0,
     )
 

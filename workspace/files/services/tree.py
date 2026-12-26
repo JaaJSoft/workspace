@@ -150,9 +150,8 @@ def create_file(
         detected = detection.detect_from_name(name, text=True)
         content_hash = ""
 
-    # Magika reads a sparse ".md" as txt; honour the extension for the
-    # stored label so notes stay discoverable (the notes browser and the
-    # [[ search both filter on type=markdown).
+    # Magika reads a sparse ".ts" as txt; honour the extension for the
+    # stored label.
     label = detection.refine_with_name(detected.label, name)
 
     # The declared media type is the only signal that can tell an

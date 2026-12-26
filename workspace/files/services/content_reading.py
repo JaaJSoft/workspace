@@ -7,14 +7,14 @@ from .text_extraction import file_text
 
 
 def read_text_content(file_obj, *, max_bytes=32_768):
-    """Read and return the text content of a file.
+    """Read and return the text content of a file, None when it holds none.
 
     A reader gets its own ceiling and the same parser as the index, so the two
     never disagree about which files hold words. The ceiling counts characters
     of prose rather than bytes of the blob, since a compressed document's size
     says nothing about how much there is to read.
     """
-    return file_text(file_obj, max_chars=max_bytes)
+    return file_text(file_obj, max_chars=max_bytes) or None
 
 
 # The most of an image that is read: of one a model is sent as it is, and of

@@ -162,7 +162,7 @@ def _extension_hints(label: str, name: str) -> tuple[str, str, bool]:
 def _display(label: str) -> tuple[str, str, str, str]:
     """``(icon, color, group, mime_type)`` of a resolved label: no viewer involved."""
     group = _normalize_group(label)
-    mime_type = _KB.get(label, {}).get("mime_type", "application/octet-stream")
+    mime_type = _KB.get(label, {}).get("mime_type") or "application/octet-stream"
     defaults = _GROUP_DEFAULTS.get(group, {})
     overrides = _LABEL_OVERRIDES.get(label, {})
     icon = overrides.get("icon", defaults.get("icon", _DEFAULT_ICON))
@@ -318,8 +318,3 @@ def get_mime_type(label: str) -> str:
 
 def is_viewable(label: str, name: str = "") -> bool:
     return get_info(label, name).viewer is not None
-
-
-def label_from_mime(mime_type: str) -> str:
-    """Convert a MIME type to a Magika label. Returns the input unchanged if no match."""
-    return _resolve_label(mime_type)

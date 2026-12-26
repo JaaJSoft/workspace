@@ -8,6 +8,7 @@ from django.test import TestCase
 
 from workspace.files.models import File, FileLink, FileLinkState
 from workspace.files.services import trash, tree
+from workspace.files.services.content_writes import update_content
 from workspace.files.services.links import (
     EXTRACTOR_VERSION,
     extract_link_targets,
@@ -168,18 +169,48 @@ class ReconcileFileLinksTests(TestCase):
         reconcile_file_links(a)
         self.assertEqual(FileLink.objects.filter(source=a).count(), 0)
 
+    def test_emptying_a_note_deletes_its_edges(self):
+        b = _make_markdown(self.user, "B.md", "# B")
+        for body in ("", " \n\n"):
+            with self.subTest(body=body):
+                a = _make_markdown(self.user, "A.md", f"[B](/notes?file={b.uuid})")
+                reconcile_file_links(a)
+                update_content(a, ContentFile(body.encode(), name="A.md"), edit=True)
+
+                self.assertEqual(reconcile_file_links(a), set())
+
+                self.assertFalse(FileLink.objects.filter(source=a).exists())
+                self.assertNotIn(a, pending_links_qs())
+                a.delete()
+
+    def test_a_note_uploaded_empty_does_not_stay_pending(self):
+        # The second is declared as a type only the document parser reads,
+        # which refuses an empty file.
+        for name, mime_type in (("a.md", "text/markdown"), ("b.md", "text/html")):
+            with self.subTest(mime_type=mime_type):
+                blank = tree.create_file(
+                    owner=self.user,
+                    name=name,
+                    content=ContentFile(b"", name=name),
+                    mime_type=mime_type,
+                )
+                blank.refresh_from_db()
+                self.assertIn(blank, pending_links_qs())
+
+                self.assertEqual(reconcile_file_links(blank), set())
+
+                self.assertNotIn(blank, pending_links_qs())
+
     def test_unreadable_content_preserves_edges(self):
-        # A read failure (read_text_content -> None, e.g. an IO error or a
-        # UTF-8 boundary split on a huge note) must NOT wipe existing edges:
+        # A read failure (file_text -> None, e.g. an IO error or a blob that
+        # vanished) must NOT wipe existing edges:
         # clearing on a transient failure would silently lose the note's graph.
         b = _make_markdown(self.user, "B.md", "# B")
         a = _make_markdown(self.user, "A.md", f"[B](/notes?file={b.uuid})")
         reconcile_file_links(a)
         self.assertEqual(FileLink.objects.filter(source=a).count(), 1)
-        with mock.patch(
-            "workspace.files.services.links.read_text_content", return_value=None
-        ):
-            self.assertIsNone(reconcile_file_links(a))
+        a.content.storage.delete(a.content.name)
+        self.assertIsNone(reconcile_file_links(a))
         self.assertEqual(FileLink.objects.filter(source=a).count(), 1)
 
     def test_embed_creates_edge_to_any_file_type(self):

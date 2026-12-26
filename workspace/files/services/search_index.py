@@ -50,7 +50,7 @@ FILES_FTS = DerivedFulltextIndex(
 # Raise when extract_text() starts reading something it did not before (a new
 # format, a larger cap): every document built by an older version becomes
 # pending, and the catch-up re-extracts the library on its own.
-EXTRACTOR_VERSION = 2
+EXTRACTOR_VERSION = 3
 
 
 def build_document(file_obj):

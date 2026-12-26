@@ -13,34 +13,39 @@ User = get_user_model()
 
 
 class FileSerializerIsViewableTests(APITestCase):
-    """get_is_viewable must mirror File.is_viewable (incl. the MIME fallback)."""
+    """get_is_viewable must mirror File.is_viewable."""
 
     def setUp(self):
         self.user = User.objects.create_user(
             username="viewuser", email="view@example.com", password="testpass123"
         )
 
-    def test_is_viewable_uses_mime_fallback_for_unknown_type(self):
-        """An 'unknown'-typed file with a viewable MIME type must report True.
+    def test_a_declared_mime_type_does_not_promise_a_viewer(self):
+        """Open is offered exactly when the viewer page finds a viewer: content
+        the detection cannot place has none, whatever type it was declared as."""
+        self.client.force_login(self.user)
+        for name, viewable in (("photo", False), ("photo.jpg", True)):
+            with self.subTest(name=name):
+                file_obj = tree.create_file(
+                    self.user,
+                    name,
+                    content=ContentFile(b"\xff\xd8\xff", name=name),
+                    mime_type="image/jpeg",
+                )
+                self.assertEqual(file_obj.type, "unknown")
 
-        File.is_viewable() falls back to the MIME type when ``type`` is empty or
-        'unknown'. The serializer must not bypass that fallback by passing the
-        raw ``type`` straight to the standalone is_viewable utility.
-        """
-        # 'photo' has no extension, so the only viewability signal is the MIME type.
-        file_obj = File(
-            owner=self.user,
-            name="photo",
-            node_type=File.NodeType.FILE,
-            type="unknown",
-            mime_type="image/jpeg",
-        )
-
-        self.assertTrue(file_obj.is_viewable())
-        self.assertEqual(
-            FileSerializer().get_is_viewable(file_obj),
-            file_obj.is_viewable(),
-        )
+                self.assertIs(file_obj.is_viewable(), viewable)
+                self.assertIs(FileSerializer().get_is_viewable(file_obj), viewable)
+                actions = self.client.post(
+                    "/api/v1/files/available-actions",
+                    {"uuids": [str(file_obj.uuid)]},
+                    format="json",
+                ).json()["files"][str(file_obj.uuid)]
+                self.assertIs("view" in actions, viewable)
+                page = self.client.get(
+                    f"/files/view/{file_obj.uuid}", headers={"X-Alpine-Request": "true"}
+                )
+                self.assertEqual(page.status_code, 200 if viewable else 400)
 
     def test_is_viewable_false_for_folder(self):
         folder = File(

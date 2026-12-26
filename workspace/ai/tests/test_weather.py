@@ -1,7 +1,9 @@
 from unittest.mock import MagicMock, patch
 
+import httpx2
 from django.test import TestCase
 
+from workspace.ai.services.fetch_errors import FetchError
 from workspace.ai.services.weather import (
     describe_weather_code,
     geocode,
@@ -69,16 +71,25 @@ class GeocodeTests(TestCase):
         self.assertIsNone(geocode("Nowhereville"))
 
     @patch("workspace.ai.services.weather.httpx2.Client")
-    def test_http_error_returns_none(self, mock_client_cls):
-        import httpx2
-
+    def test_a_failed_request_is_not_an_unknown_place(self, mock_client_cls):
         client = MagicMock()
         client.__enter__ = MagicMock(return_value=client)
         client.__exit__ = MagicMock(return_value=False)
         client.get.side_effect = httpx2.ConnectError("boom")
         mock_client_cls.return_value = client
 
-        self.assertIsNone(geocode("Paris"))
+        with self.assertRaises(FetchError) as caught:
+            geocode("Paris")
+        self.assertTrue(caught.exception.transient)
+
+    @patch("workspace.ai.services.weather.httpx2.Client")
+    def test_an_answer_that_is_not_json_is_a_failure(self, mock_client_cls):
+        client = _mock_client(None)
+        client.get.return_value.json.side_effect = ValueError("not json")
+        mock_client_cls.return_value = client
+
+        with self.assertRaises(FetchError):
+            geocode("Paris")
 
 
 class GetCurrentWeatherTests(TestCase):
@@ -132,9 +143,7 @@ class GetCurrentWeatherTests(TestCase):
         self.assertIsNone(get_current_weather("Nowhereville"))
 
     @patch("workspace.ai.services.weather.httpx2.Client")
-    def test_forecast_error_returns_none(self, mock_client_cls):
-        import httpx2
-
+    def test_a_failed_forecast_is_not_an_unknown_place(self, mock_client_cls):
         geo = _mock_client(
             {
                 "results": [
@@ -153,4 +162,6 @@ class GetCurrentWeatherTests(TestCase):
         forecast.get.side_effect = httpx2.ConnectError("boom")
         mock_client_cls.side_effect = [geo, forecast]
 
-        self.assertIsNone(get_current_weather("Paris"))
+        with self.assertRaises(FetchError) as caught:
+            get_current_weather("Paris")
+        self.assertTrue(caught.exception.transient)

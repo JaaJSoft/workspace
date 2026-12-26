@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.test import TestCase
 
 from workspace.ai.services.feeds import looks_like_feed, parse_feed
@@ -124,6 +126,54 @@ class ParseFeedTests(TestCase):
         )
 
         self.assertEqual(feed.entries[0].date, "last thursday")
+
+    def test_a_date_too_large_to_hold_is_kept_as_written(self):
+        for date in (
+            "03 Jun 99999999999999999999 09:00:00 GMT",
+            "03 Jun 2025 09:00 +99999999999999999999",
+        ):
+            with self.subTest(date=date):
+                feed = parse_feed(
+                    RSS.replace(b"Tue, 03 Jun 2025 09:00:00 GMT", date.encode()),
+                    "https://example.com/feed.xml",
+                )
+
+                self.assertEqual(feed.entries[0].date, date)
+                self.assertEqual(feed.entries[1].date, "2025-06-04")
+
+    @patch(
+        "workspace.ai.services.feeds.parsedate_to_datetime", side_effect=OverflowError
+    )
+    def test_a_python_that_overflows_on_a_date_keeps_it_as_written(self, _):
+        # What the first 3.14 releases raise for the dates above.
+        feed = parse_feed(RSS, "https://example.com/feed.xml")
+
+        self.assertEqual(feed.entries[0].date, "Tue, 03 Jun 2025 09:00:00 GMT")
+
+    def test_an_invalid_link_costs_the_entry_its_link_only(self):
+        broken = b"http://[oops]/a"
+        for name, document in (
+            ("rss", RSS.replace(b"/posts/1", broken)),
+            ("guid", RSS.replace(b"https://example.com/posts/2", broken)),
+            ("atom", ATOM.replace(b"/releases/2", broken)),
+            ("rdf", RDF.replace(b"https://example.com/r/1", broken)),
+        ):
+            with self.subTest(name):
+                feed = parse_feed(document, "https://example.com/feed.xml")
+
+                self.assertIn("", [entry.url for entry in feed.entries])
+                self.assertNotIn(broken.decode(), [e.url for e in feed.entries])
+
+        feed = parse_feed(
+            RSS.replace(b"/posts/1", broken), "https://example.com/feed.xml"
+        )
+        self.assertEqual(
+            [(entry.title, entry.url) for entry in feed.entries],
+            [
+                ("Hello & welcome", ""),
+                ("Second post", "https://example.com/posts/2"),
+            ],
+        )
 
     def test_entry_cap(self):
         items = b"".join(

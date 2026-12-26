@@ -688,23 +688,27 @@ and narrow it with time_range, category or site when the plain search would rank
 the wrong kind of page first. \
 Returns titles, URLs and short snippets — read the promising ones with \
 read_webpage rather than answering from the snippets."""
+        from .services.fetch_errors import FetchError
         from .services.web import search_many
 
         queries = list(dict.fromkeys(q.strip() for q in args.queries if q.strip()))
         if not queries:
             raise ToolError("at least one query is required")
 
-        results = search_many(
-            queries[:WEB_SEARCH_MAX_QUERIES],
-            max_results=clamp_limit(
-                args.max_results,
-                default=WEB_SEARCH_DEFAULT_RESULTS,
-                maximum=WEB_SEARCH_MAX_RESULTS,
-            ),
-            time_range=args.time_range,
-            category=args.category,
-            site=args.site,
-        )
+        try:
+            results = search_many(
+                queries[:WEB_SEARCH_MAX_QUERIES],
+                max_results=clamp_limit(
+                    args.max_results,
+                    default=WEB_SEARCH_DEFAULT_RESULTS,
+                    maximum=WEB_SEARCH_MAX_RESULTS,
+                ),
+                time_range=args.time_range,
+                category=args.category,
+                site=args.site,
+            )
+        except FetchError as exc:
+            raise ToolError(str(exc), retryable=exc.transient) from None
         if not results:
             return _no_results_message(args)
 
@@ -738,22 +742,19 @@ an article needs all of it. \
 A page too long for one result — with or without a query — ends by saying which part \
 of it you just read and which one follows; set part to that number to read on, as many \
 times as the question needs."""
-        from .services.web import FetchError, fetch_and_extract
+        from .services.fetch_errors import FetchError
+        from .services.web import fetch_and_extract
 
         url = args.url.strip()
         if not url:
             raise ToolError("url is required")
 
         try:
-            text = fetch_and_extract(url, query=args.query.strip(), part=args.part)
+            return fetch_and_extract(url, query=args.query.strip(), part=args.part)
         except FetchError as exc:
             raise ToolError(str(exc), retryable=exc.transient) from None
         except ValueError as exc:
             raise ToolError(str(exc)) from None
-
-        if not text:
-            raise ToolError("no text content could be extracted from this page")
-        return text
 
 
 class WeatherToolProvider(ToolProvider):
@@ -771,15 +772,19 @@ class WeatherToolProvider(ToolProvider):
 Call this when the user asks about the weather, temperature, or conditions somewhere \
 (e.g. "what's the weather in Paris?", "is it raining in Tokyo?"). \
 Returns temperature, feels-like, humidity, wind, and a description of the conditions."""
+        from .services.fetch_errors import FetchError
         from .services.weather import get_current_weather
 
         location = args.location.strip()
         if not location:
             raise ToolError("location is required")
 
-        weather = get_current_weather(location)
+        try:
+            weather = get_current_weather(location)
+        except FetchError as exc:
+            raise ToolError(str(exc), retryable=exc.transient) from None
         if weather is None:
-            return f'Could not find weather for "{location}".'
+            raise ToolError(f'No place named "{location}" was found.')
 
         return json.dumps(weather, ensure_ascii=False)
 

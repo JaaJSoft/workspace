@@ -386,6 +386,23 @@ class ReadForQueryChunkingTests(SimpleTestCase):
         self.assertIn("Block 99:", text)
         self.assertNotIn("Block 0:", text)
 
+    def test_an_outline_is_announced_only_when_there_is_one(self):
+        page = self._page(5 * (MAX_CHUNKS + 4))
+        titled = f"# The manual\n\n{page}"
+
+        with self.assertLogs("workspace.ai.services.reading", level="INFO"):
+            outlined, _ = self._read(titled, max_chars=4000)
+            untitled, _ = self._read(page, max_chars=4000)
+            nothing_found, _ = self._read(titled, _answers(), max_chars=4000)
+            with override_settings(AI_READING_MODEL="", AI_SMALL_MODEL="", AI_MODEL=""):
+                unread, _ = self._read(titled, max_chars=4000)
+
+        self.assertIn("The outline below covers all of it.", outlined)
+        self.assertIn("## Page outline", outlined)
+        for text in (untitled, nothing_found, unread):
+            self.assertNotIn("outline", text)
+            self.assertIn("part=2 for the next stretch of the page", text)
+
     def test_a_page_read_whole_says_nothing_about_a_cut(self):
         text, _ = self._read(self._page(MAX_CHUNKS), max_chars=4000)
 

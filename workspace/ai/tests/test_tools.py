@@ -9,6 +9,7 @@ from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx2
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
@@ -323,14 +324,32 @@ class ExecuteToolCallTests(TestCase):
     def test_get_weather_not_found(self, mock_weather):
         mock_weather.return_value = None
 
-        result = run_tool(
-            "get_weather",
-            {"location": "Nowhereville"},
-            user=self.user,
-            bot=self.bot_user,
-        )
+        with self.assertRaises(ToolError) as caught:
+            run_tool(
+                "get_weather",
+                {"location": "Nowhereville"},
+                user=self.user,
+                bot=self.bot_user,
+            )
 
-        self.assertIn("Could not find weather", result)
+        self.assertIn('No place named "Nowhereville"', caught.exception.reason)
+        self.assertFalse(caught.exception.retryable)
+
+    def test_get_weather_from_a_service_that_is_down_may_be_retried(self):
+        with (
+            patch(
+                "workspace.ai.services.weather.httpx2.Client.get",
+                side_effect=httpx2.ConnectError("boom"),
+            ),
+            self.assertLogs("workspace.ai.services.weather", level="ERROR"),
+            self.assertRaises(ToolError) as caught,
+        ):
+            run_tool(
+                "get_weather", {"location": "Paris"}, user=self.user, bot=self.bot_user
+            )
+
+        self.assertIn("weather service could not be reached", caught.exception.reason)
+        self.assertTrue(caught.exception.retryable)
 
     def test_get_weather_missing_location(self):
         with self.assertRaises(ToolError) as caught:

@@ -15,6 +15,8 @@ import httpx2
 
 from workspace.common.logging import scrub
 
+from .fetch_errors import FetchError, is_transient
+
 logger = logging.getLogger(__name__)
 
 _GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -62,33 +64,39 @@ def describe_weather_code(code) -> str:
         return "Unknown conditions"
 
 
+def _ask(url: str, params: dict, place: str) -> dict:
+    """The JSON answer of Open-Meteo about *place*, or a :class:`FetchError`."""
+    try:
+        with httpx2.Client(timeout=10, follow_redirects=True) as client:
+            resp = client.get(url, params=params)
+            resp.raise_for_status()
+            return resp.json()
+    except (httpx2.HTTPError, ValueError) as exc:
+        logger.exception("Weather request failed for place: %.80s", scrub(place))
+        raise FetchError(
+            "The weather service could not be reached or failed, so this says "
+            "nothing about whether the place exists.",
+            transient=is_transient(exc),
+        ) from exc
+
+
 def geocode(name: str) -> dict | None:
     """Resolve a place name to coordinates via Open-Meteo geocoding.
 
     Returns a dict with ``name``, ``country``, ``latitude`` and ``longitude``,
-    or ``None`` when the place is unknown or the request fails.
+    or ``None`` when the place is unknown. Raises :class:`FetchError` when the
+    request fails.
     """
     query = name.strip()
     if not query:
         return None
 
-    try:
-        with httpx2.Client(timeout=10, follow_redirects=True) as client:
-            resp = client.get(
-                _GEOCODE_URL,
-                params={
-                    "name": query,
-                    "count": 1,
-                    "language": "en",
-                    "format": "json",
-                },
-            )
-            resp.raise_for_status()
-    except httpx2.HTTPError:
-        logger.exception("Geocoding failed for place: %.80s", scrub(query))
-        return None
-
-    results = resp.json().get("results") or []
+    payload = _ask(
+        _GEOCODE_URL,
+        {"name": query, "count": 1, "language": "en", "format": "json"},
+        query,
+    )
+    results = payload.get("results") or []
     if not results:
         return None
 
@@ -108,31 +116,24 @@ def get_current_weather(name: str) -> dict | None:
 
     Geocodes *name*, then fetches the current conditions from Open-Meteo.
     Returns a dict describing the location and conditions, or ``None`` when
-    the place cannot be resolved or the forecast request fails.
+    the place is unknown. Raises :class:`FetchError` when a request fails.
     """
     place = geocode(name)
     if place is None:
         return None
 
-    try:
-        with httpx2.Client(timeout=10, follow_redirects=True) as client:
-            resp = client.get(
-                _FORECAST_URL,
-                params={
-                    "latitude": place["latitude"],
-                    "longitude": place["longitude"],
-                    "current": (
-                        "temperature_2m,apparent_temperature,"
-                        "relative_humidity_2m,wind_speed_10m,weather_code,is_day"
-                    ),
-                },
-            )
-            resp.raise_for_status()
-    except httpx2.HTTPError:
-        logger.exception("Forecast failed for place: %.80s", scrub(name))
-        return None
-
-    payload = resp.json()
+    payload = _ask(
+        _FORECAST_URL,
+        {
+            "latitude": place["latitude"],
+            "longitude": place["longitude"],
+            "current": (
+                "temperature_2m,apparent_temperature,"
+                "relative_humidity_2m,wind_speed_10m,weather_code,is_day"
+            ),
+        },
+        name,
+    )
     current = payload.get("current") or {}
     units = payload.get("current_units") or {}
     code = current.get("weather_code")

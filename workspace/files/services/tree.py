@@ -134,7 +134,7 @@ def create_file(
     # guarantee - the INSERT is - but it spares the loser of a known
     # collision both passes.
     if not keep_both:
-        names.check_name_available(owner, parent, name, File.NodeType.FILE)
+        names.check_name_available(owner, parent, name, File.NodeType.FILE, group=group)
     if check_quota:
         check_write_allowed(
             owner=owner,
@@ -214,7 +214,7 @@ def create_folder(
     name = canonical_name(name)
     group = node_group(parent, group)
 
-    names.check_name_available(owner, parent, name, File.NodeType.FOLDER)
+    names.check_name_available(owner, parent, name, File.NodeType.FOLDER, group=group)
 
     folder = File(
         owner=owner,

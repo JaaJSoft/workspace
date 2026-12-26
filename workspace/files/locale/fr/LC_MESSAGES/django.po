@@ -381,6 +381,10 @@ msgid "A folder with the same name already exists in this folder."
 msgstr "Un dossier portant le même nom existe déjà dans ce dossier."
 
 #: services/names.py
+msgid "A group folder already has this name."
+msgstr "Un dossier de groupe porte déjà ce nom."
+
+#: services/names.py
 msgid "Cannot move a folder into itself."
 msgstr "Impossible de déplacer un dossier dans lui-même."
 

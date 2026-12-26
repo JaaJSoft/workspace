@@ -64,6 +64,7 @@ from workspace.files.services.locking import (
 from workspace.files.services.names import (
     FILE_NAME_TAKEN,
     FOLDER_NAME_TAKEN,
+    GROUP_FOLDER_NAME_TAKEN,
     NameTaken,
     find_name_conflict,
 )
@@ -153,7 +154,10 @@ def ensure_unlocked(user, target):
 
 def name_taken_error(error):
     """The 400 a taken name owes the client, built from constants only."""
-    message = FOLDER_NAME_TAKEN if error.held_by_folder else FILE_NAME_TAKEN
+    if error.among_group_roots:
+        message = GROUP_FOLDER_NAME_TAKEN
+    else:
+        message = FOLDER_NAME_TAKEN if error.held_by_folder else FILE_NAME_TAKEN
     return serializers.ValidationError({"name": [message]})
 
 

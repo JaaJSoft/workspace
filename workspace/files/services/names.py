@@ -36,31 +36,44 @@ FILE_NAME_TAKEN = gettext_lazy(
 FOLDER_NAME_TAKEN = gettext_lazy(
     "A folder with the same name already exists in this folder."
 )
+GROUP_FOLDER_NAME_TAKEN = gettext_lazy("A group folder already has this name.")
 
 
 class NameTaken(ValueError):
-    """A live node of that folder already holds the name."""
+    """A live node of that folder already holds the name.
 
-    def __init__(self, held_by_folder=False):
+    ``among_group_roots``: the name was asked for a group's root folder, and
+    the root folder of a group the caller may know nothing of can hold it.
+    """
+
+    def __init__(self, held_by_folder=False, *, among_group_roots=False):
         self.held_by_folder = held_by_folder
-        super().__init__(FOLDER_NAME_TAKEN if held_by_folder else FILE_NAME_TAKEN)
+        self.among_group_roots = among_group_roots
+        if among_group_roots:
+            message = GROUP_FOLDER_NAME_TAKEN
+        else:
+            message = FOLDER_NAME_TAKEN if held_by_folder else FILE_NAME_TAKEN
+        super().__init__(message)
 
 
 class ParentGone(Exception):
     """The folder a node was to be created in is deleted or in the trash."""
 
 
-def _taken(owner, parent, name):
-    conflict = find_node_conflict(owner, parent, name)
+def _taken(owner, parent, name, group=None):
+    conflict = find_node_conflict(owner, parent, name, group=group)
     return NameTaken(
         held_by_folder=conflict is not None
-        and conflict.node_type == File.NodeType.FOLDER
+        and conflict.node_type == File.NodeType.FOLDER,
+        among_group_roots=_among_group_roots(parent, group),
     )
 
 
 @contextmanager
-def name_claim(owner, parent, name):
+def name_claim(owner, parent, name, *, group=None):
     """Run a row write that takes *name*, raising ``NameTaken`` if it is held.
+
+    *group* as for :func:`sibling_nodes`.
 
     The block runs in its own savepoint, so a refused write leaves an
     enclosing transaction usable.
@@ -72,7 +85,7 @@ def name_claim(owner, parent, name):
         markers = File.LIVE_NAME_CONSTRAINTS + File.LIVE_NAME_CLASH_MARKERS
         if not any(marker in str(error) for marker in markers):
             raise
-        raise _taken(owner, parent, name) from error
+        raise _taken(owner, parent, name, group) from error
 
 
 class _Staged:
@@ -200,7 +213,7 @@ def _insert(node, content, *, live_parent=False):
                 field.generate_filename(node, node.name),
                 max_length=field.max_length,
             )
-        with name_claim(node.owner, node.parent, node.name):
+        with name_claim(node.owner, node.parent, node.name, group=node.group_id):
             node.save()
         touch_folders(node.parent_id)
         if isinstance(content, _Staged):
@@ -234,16 +247,24 @@ def insert_node_keeping_both(node, content=None):
     with _staged(content) as staged:
         for _ in range(CLAIM_ATTEMPTS):
             node.name = available_node_name(
-                node.owner, node.parent, requested, node.node_type
+                node.owner,
+                node.parent,
+                requested,
+                node.node_type,
+                group=node.group_id,
             )
             try:
                 return _insert(node, staged)
             except NameTaken:
                 continue
-    raise _taken(node.owner, node.parent, node.name)
+    raise _taken(node.owner, node.parent, node.name, node.group_id)
 
 
-def sibling_nodes(owner, parent):
+def _among_group_roots(parent, group):
+    return parent is None and group is not None
+
+
+def sibling_nodes(owner, parent, *, group=None):
     """Live nodes that share a namespace with a node *owner* puts in *parent*.
 
     Both node types, because the storage layout mirrors the tree: a file and
@@ -253,8 +274,16 @@ def sibling_nodes(owner, parent):
 
     At the root the two namespaces are separate directories - ``files/users/
     <username>`` and ``files/groups`` - so a personal node never competes
-    with a group root folder the same user happens to own.
+    with a group root folder the same user happens to own. The root folders of
+    every group do compete with one another, since they all sit in the one
+    directory: with *group* (a group or its id) and no *parent*, the siblings
+    are the other groups' roots. They are only good for comparing names: the
+    caller may have no access to them.
     """
+    if _among_group_roots(parent, group):
+        return File.objects.filter(
+            group__isnull=False, parent__isnull=True, deleted_at__isnull=True
+        )
     owner_id = getattr(owner, "pk", owner)
     group_id = parent.group_id if parent else None
     return File.objects.filter(
@@ -266,7 +295,8 @@ def sibling_files(owner, parent):
     """The file half of :func:`sibling_nodes`.
 
     Only for the replace-on-conflict flows, which need the row they would be
-    overwriting: replacing a folder with a file is not a thing.
+    overwriting: replacing a folder with a file is not a thing. So it never
+    reaches the other groups' roots, which are not the caller's to overwrite.
     """
     return sibling_nodes(owner, parent).filter(node_type=File.NodeType.FILE)
 
@@ -279,35 +309,49 @@ def find_name_conflict(owner, parent, name, *, exclude_pk=None):
     return qs.first()
 
 
-def find_node_conflict(owner, parent, name, *, exclude_pk=None):
-    """Return the live file *or folder* already using *name*, or None."""
-    qs = sibling_nodes(owner, parent).filter(name_key=caseless(name))
+def find_node_conflict(owner, parent, name, *, group=None, exclude_pk=None):
+    """Return the live file *or folder* already using *name*, or None.
+
+    *group* as for :func:`sibling_nodes`.
+    """
+    qs = sibling_nodes(owner, parent, group=group).filter(name_key=caseless(name))
     if exclude_pk is not None:
         qs = qs.exclude(pk=exclude_pk)
     return qs.first()
 
 
-def check_name_available(owner, parent, name, node_type, *, exclude_pk=None):
+def check_name_available(
+    owner, parent, name, node_type, *, group=None, exclude_pk=None
+):
     """Raise ``ValueError`` if the name is taken in that folder.
 
     Caseless, across both node types, ignoring soft-deleted records (a
     trashed node's bytes are moved out of the tree, so its name is free).
     For group folders, uniqueness is scoped to the group rather than the
-    owner.
+    owner, and a group's root folder (*group*, without a parent) competes
+    with those of the other groups.
     """
-    conflict = find_node_conflict(owner, parent, name, exclude_pk=exclude_pk)
+    conflict = find_node_conflict(
+        owner, parent, name, group=group, exclude_pk=exclude_pk
+    )
     if conflict is None:
         return
-    raise NameTaken(held_by_folder=conflict.node_type == File.NodeType.FOLDER)
+    raise NameTaken(
+        held_by_folder=conflict.node_type == File.NodeType.FOLDER,
+        among_group_roots=_among_group_roots(parent, group),
+    )
 
 
-def available_node_name(owner, parent, name, node_type, *, avoiding=()):
+def available_node_name(owner, parent, name, node_type, *, group=None, avoiding=()):
     """*name*, or the first free ``name (Copy N)`` variant in that folder.
 
     *avoiding* lists further folders whose names must not be reused either -
     a file renamed before it moves must fit both its old and its new folder.
+    *group* as for :func:`sibling_nodes`.
     """
-    taken = set(sibling_nodes(owner, parent).values_list("name", flat=True))
+    taken = set(
+        sibling_nodes(owner, parent, group=group).values_list("name", flat=True)
+    )
     for other in avoiding:
         taken.update(sibling_nodes(owner, other).values_list("name", flat=True))
     return unique_copy_name(canonical_name(name), node_type, taken)

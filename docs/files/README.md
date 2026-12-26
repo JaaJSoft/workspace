@@ -140,7 +140,7 @@ dimensions.
   are with. A file in the trash, or of a group the user has left, is not listed.
 - **Group folders** are shared spaces, one per group, created by any member
   from the sidebar. Their files count against the group's quota, not the
-  members'.
+  members'. Two groups cannot give their folders the same name.
 
 ## Storage
 

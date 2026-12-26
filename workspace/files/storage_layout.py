@@ -4,7 +4,8 @@ A disk mirrors the tree:
 
     files/users/<username>/<tree path>    a user's personal tree
     files/groups/<tree path>              the groups' trees, each under its
-                                          root folder
+                                          root folder, whose name no other
+                                          group's has
 
 A node's blob or directory is its tree path under the root of its tree, name
 as given: nothing else decides where a live node's bytes belong. Trashed

@@ -315,6 +315,9 @@ window.calendarApp = function calendarApp() {
 
       this.calendar.changeView(view);
       this.currentView = view;
+      // Coming from the agenda, the grid was still hidden when FullCalendar
+      // drew it, and it measured a box with no width.
+      this.$nextTick(() => this.calendar.updateSize());
       this.calendar.setOption('selectable', true);
       this._syncTitle();
       if (!restoring) this._syncUrl();

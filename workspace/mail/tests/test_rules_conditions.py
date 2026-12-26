@@ -213,9 +213,19 @@ class RegexConditionTests(_BaseConditionTests):
         with self.assertLogs("workspace.mail.services.rules.conditions"):
             self.assertFalse(evaluate_node(node, self.msg))
 
+    def test_a_pattern_over_the_compile_bounds_matches_nothing(self):
+        # A rule stored before the bounds existed: the compilation the bound
+        # refuses is the cost the bound exists for, so the leaf never reaches
+        # the engine - a subject of the same length would have matched it.
+        self.msg.subject = "a" * 100000
+        node = _node("subject", "matches_regex", "a{100000}")
+        with self.assertLogs("workspace.mail.services.rules.conditions"):
+            self.assertFalse(evaluate_node(node, self.msg))
+
     def test_a_pattern_the_engine_fails_on_leaves_the_other_conditions_alone(self):
-        # Accepted when it is compiled with the case, a TypeError without; and
-        # one nested deeper than the engine can go.
+        # Accepted when it is compiled with the case, a TypeError without;
+        # and one past the compile bounds, which the engine would not have
+        # survived either.
         for pattern in (r"(?V1)[a&&[\PL\pL]]", "(" * 500 + "a" + ")" * 500):
             node = parse_conditions(
                 {

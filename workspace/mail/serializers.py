@@ -34,6 +34,7 @@ from .services.folder_tree import folder_parents
 from .services.network_policy import mail_network_policy
 from .services.rules.schema import (
     SchemaError,
+    costly_pattern,
     parse_actions,
     parse_conditions,
     unreadable_pattern,
@@ -879,6 +880,14 @@ def _validate_conditions(value):
                 "the tree depth and total leaf count are within limits."
             )
         ) from None
+    # Before unreadable_pattern compiles: the compilation is what a costly
+    # pattern turns against the process.
+    pattern = costly_pattern(node)
+    if pattern is not None:
+        raise serializers.ValidationError(
+            _("This regular expression is too long or too complex: %(pattern)s")
+            % {"pattern": pattern}
+        )
     pattern = unreadable_pattern(node)
     if pattern is not None:
         raise serializers.ValidationError(

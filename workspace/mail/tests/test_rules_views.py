@@ -382,6 +382,40 @@ class MailRuleTestEndpointTests(_Base):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data, {"is_match": True})
 
+    def test_a_costly_pattern_is_refused_before_it_is_run(self):
+        resp = self._test(
+            conditions={
+                "field": "subject",
+                "op": "matches_regex",
+                "value": "a{100000}",
+            }
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("conditions", resp.data)
+
+    def test_a_stored_rule_over_the_bounds_matches_nothing(self):
+        # A rule stored before the bounds existed: the test runs it, and the
+        # leaf over the bounds matches nothing - a subject of the same length
+        # would have matched it had it been compiled.
+        self.msg.subject = "a" * 100000
+        self.msg.save(update_fields=["subject"])
+        rule = MailRule.objects.create(
+            account=self.account,
+            name="r",
+            conditions={
+                "field": "subject",
+                "op": "matches_regex",
+                "value": "a{100000}",
+            },
+            actions=[{"type": "mark_read"}],
+        )
+
+        resp = self._test(rule=str(rule.uuid))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data, {"is_match": False})
+
     def test_nothing_is_applied(self):
         rule = MailRule.objects.create(
             account=self.account,
@@ -744,6 +778,33 @@ class MailRulePatternTests(_Base):
 
                 self.assertEqual(resp.status_code, 400)
                 self.assertIn(pattern, str(resp.data["conditions"][0]))
+
+    def test_a_pattern_too_costly_to_compile_is_refused(self):
+        # a{100000} compiles without complaint - in some 20 ms and some 40 MB
+        # of the process every other user shares - and matches nothing a rule
+        # would ever need. The bound refuses it before anything is compiled.
+        resp = self._create("a{100000}")
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("a{100000}", str(resp.data["conditions"]))
+        self.assertFalse(MailRule.objects.exists())
+
+    def test_a_pattern_too_long_to_compile_is_refused(self):
+        resp = self._create("a" * 501)
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(MailRule.objects.exists())
+
+    def test_an_update_to_a_costly_pattern_is_refused_too(self):
+        uuid = self._create("urgent").data["uuid"]
+
+        resp = self.client.patch(
+            f"/api/v1/mail/rules/{uuid}",
+            {"conditions": self._conditions("(?:(?:a{99}){99}){99}")},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, 400)
 
     def test_a_valid_pattern_is_stored_as_written(self):
         resp = self._create(r"^\S+ Urgent")

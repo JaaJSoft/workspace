@@ -105,6 +105,11 @@ msgid "This is not a valid regular expression: %(pattern)s"
 msgstr "Cette expression régulière n’est pas valide : %(pattern)s"
 
 #: serializers.py
+#, python-format
+msgid "This regular expression is too long or too complex: %(pattern)s"
+msgstr "Cette expression régulière est trop longue ou trop complexe : %(pattern)s"
+
+#: serializers.py
 msgid ""
 "Invalid actions: check that each action has a valid type and the required "
 "label_id or folder_id when applicable."

@@ -169,6 +169,9 @@ def trash_subtree(node, deleted_at=None):
     if deleted_at is None:
         deleted_at = timezone.now()
 
+    # Held before the update below, which picks its rows and only then waits
+    # for their locks: a file added below the node by whoever held it would
+    # stay live in a trashed folder.
     lock_in_tree(node.pk)
     refresh_place(node)
     source = storage_ops.current_node_path(node)

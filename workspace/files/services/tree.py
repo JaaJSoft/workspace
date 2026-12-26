@@ -8,6 +8,7 @@ ask the action registry and the lock before calling here.
 """
 
 import logging
+import posixpath
 from contextlib import nullcontext
 
 from django.db import transaction
@@ -19,6 +20,7 @@ from workspace.common.logging import scrub
 from ..metrics import FILES_UPLOAD_BYTES
 from ..models import File, FileEvent, canonical_name
 from ..queries import can_create_in
+from ..storage_layout import live_path
 from . import bucket_usage, detection, names, storage_ops
 from .content_hash import hash_storage_file, upload_hash
 from .events import record_event
@@ -244,6 +246,14 @@ def register_disk_file(
 
     *content_path* names the blob as it is stored, which the caller
     has put under the composed *name* first.
+
+    The hash is read before any lock is taken: hashing a large file takes
+    seconds, and a lock held that long stalls every writer of the tree.
+    The insert then locks *parent* and the folders above it and checks the
+    folder is still where *content_path* puts it: a rename or move committed
+    in between would register the row at a place the bytes have left, and the
+    next sync sees the name on both sides and leaves it unreadable there.
+    Returns None then - the next sync reads the file where the folder is now.
     """
     name = canonical_name(name)
     detected = detection.detect_from_name(name)
@@ -272,9 +282,29 @@ def register_disk_file(
         # The row is still worth registering; the backfill command
         # picks the hash up later.
         logger.warning("Cannot hash disk file %s: %s", scrub(content_path), scrub(e))
-    names.insert_node(file_obj)
+
+    if parent is not None:
+        with transaction.atomic():
+            lock_in_tree(parent.pk)
+            folder = File.objects.select_related("owner").filter(pk=parent.pk).first()
+            if folder is None or not _folder_still_holds(folder, content_path):
+                logger.info(
+                    "Folder moved meanwhile, left to the next sync: %s",
+                    scrub(content_path),
+                )
+                return None
+            names.insert_node(file_obj)
+    else:
+        names.insert_node(file_obj)
     record_event(file_obj, acting_user, FileEvent.Action.CREATED)
     return file_obj
+
+
+def _folder_still_holds(folder, content_path):
+    """Whether *folder* is still the folder *content_path* sits under."""
+    return folder.deleted_at is None and live_path(folder) == posixpath.dirname(
+        content_path
+    )
 
 
 def check_move_allowed(file_obj, new_parent, *, acting_user=None):

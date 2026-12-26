@@ -1006,6 +1006,38 @@ class RowsChangedDuringTheWalkTests(SyncReconciliationTestCase):
         self._assert_left_alone(result, "draft.txt", logs)
         self.assertEqual(File.objects.filter(name="new.txt").count(), 1)
 
+    def test_a_folder_whose_old_place_is_taken_keeps_what_it_holds(self):
+        # Something outside the app makes Work/ again while its rename is being
+        # committed: the walk reads an empty directory at the folder's place,
+        # and the rename commits once the walk has checked that place.
+        folder = tree.create_folder(self.user, "Work")
+        logs = tree.create_folder(self.user, "Logs", folder)
+        tree.move(self.node, folder)
+        in_place = disk_sync._Level.in_place
+
+        def rename_once_checked(level):
+            answer = in_place(level)
+            if level.parent_pk == folder.pk:
+                tree.rename(File.objects.get(pk=folder.pk), "Work 2025")
+            return answer
+
+        scan = disk_sync._Walk.scan
+
+        def scan_emptied(walk, storage_prefix):
+            return (
+                [] if storage_prefix.endswith("/Work") else scan(walk, storage_prefix)
+            )
+
+        with (
+            patch.object(disk_sync._Walk, "scan", scan_emptied),
+            patch.object(disk_sync._Level, "in_place", rename_once_checked),
+        ):
+            result = self._sync()
+
+        self._assert_left_alone(result, "draft.txt", folder)
+        logs.refresh_from_db()
+        self.assertIsNone(logs.deleted_at)
+
     def test_a_file_added_meanwhile_is_no_error(self):
         content = ContentFile(b"new", name="new.txt")
 
@@ -1027,6 +1059,29 @@ class RowsChangedDuringTheWalkTests(SyncReconciliationTestCase):
             file=self.node, action=FileEvent.Action.DELETED
         )
         self.assertEqual(deletions.count(), 1)
+
+    def test_files_dropped_in_a_folder_renamed_meanwhile_can_be_read(self):
+        folder = tree.create_folder(self.user, "Photos")
+        self._write("Photos", "a.jpg")
+        self._write("Photos", "b.jpg")
+        hash_file = tree.hash_storage_file
+
+        def hash_then_rename(storage, name):
+            digest = hash_file(storage, name)
+            if name.endswith("/Photos/a.jpg"):
+                with self.captureOnCommitCallbacks(execute=True):
+                    tree.rename(File.objects.get(pk=folder.pk), "Photos 2025")
+            return digest
+
+        with patch.object(tree, "hash_storage_file", hash_then_rename):
+            self._sync()
+        self._sync()
+
+        files = File.objects.filter(parent=folder, deleted_at=None)
+        self.assertEqual(files.count(), 2)
+        for node in files:
+            with node.content.open("rb") as handle:
+                self.assertEqual(handle.read(), b"data")
 
 
 class RenameOnDiskTests(SyncReconciliationTestCase):

@@ -590,6 +590,8 @@ def _adopt(level, entry_name, name, node_type, shortcut, holder):
         size=size,
         acting_user=user,
     )
+    if created is None:
+        return  # the folder moved: the next sync reads the file where it is now
     walk.index.add(level.parent_pk, created.name, node_type, created.pk)
     result.files_created += 1
     log.info("Created file: %s (%s bytes)", scrub(name), size)

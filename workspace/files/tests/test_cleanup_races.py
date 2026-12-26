@@ -13,6 +13,7 @@ from unittest import mock, skipUnless
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import Collector
 from django.test import TransactionTestCase
@@ -154,5 +155,84 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
         self.assertEqual(result, disk_sync.SyncResult())
         node.refresh_from_db()
         self.assertEqual((node.deleted_at, node.parent_id), (None, folder.pk))
+        with node.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"draft")
+
+    def test_a_rename_committed_while_the_sync_holds_its_folder_is_carried_along(self):
+        user = User.objects.create_user(username="renamer", password="pw")
+        folder = tree.create_folder(user, "Archive")
+        default_storage.replace(
+            f"files/users/{user.username}/Archive/dropped.txt",
+            ContentFile(b"draft"),
+        )
+        lock_folder = tree._lock_folder
+        threads, outcome = [], {}
+
+        def rename():
+            tree.rename(File.objects.get(pk=folder.pk), "Archive 2")
+            outcome["renamed"] = True
+
+        # The sync holds the folder's lock while the rename waits on it: the
+        # row it registers is then carried along by the rename's path and
+        # content rewrite, instead of being left at the folder's old place.
+        def lock_then_hold(pk):
+            row = lock_folder(pk)
+            threads.append(in_thread(rename))
+            outcome["sync_waited"] = another_connection_waits_on_a_lock()
+            return row
+
+        with mock.patch.object(tree, "_lock_folder", lock_then_hold):
+            result = disk_sync.sync_user_tree(user)
+        threads[0].join()
+
+        self.assertEqual(outcome, {"sync_waited": True, "renamed": True})
+        self.assertEqual(result, disk_sync.SyncResult(files_created=1))
+        node = File.objects.get(owner=user, name="dropped.txt")
+        self.assertEqual(node.path, "Archive 2/dropped.txt")
+        self.assertEqual(
+            node.content.name,
+            f"files/users/{user.username}/Archive 2/dropped.txt",
+        )
+        with node.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"draft")
+
+    def test_a_rename_of_a_folder_above_committed_while_the_sync_holds_its_chain_is_carried_along(
+        self,
+    ):
+        user = User.objects.create_user(username="above", password="pw")
+        top = tree.create_folder(user, "Top")
+        tree.create_folder(user, "Inner", top)
+        default_storage.replace(
+            f"files/users/{user.username}/Top/Inner/dropped.txt",
+            ContentFile(b"draft"),
+        )
+        lock_folder = tree._lock_folder
+        threads, outcome = [], {}
+
+        def rename():
+            tree.rename(File.objects.get(pk=top.pk), "Top 2")
+            outcome["renamed"] = True
+
+        # Locking the folder alone would not do: the rename of the folder
+        # above would rewrite the paths below it against a snapshot without
+        # the registered row. The whole chain is held, topmost first.
+        def lock_then_hold(pk):
+            row = lock_folder(pk)
+            threads.append(in_thread(rename))
+            outcome["sync_waited"] = another_connection_waits_on_a_lock()
+            return row
+
+        with mock.patch.object(tree, "_lock_folder", lock_then_hold):
+            result = disk_sync.sync_user_tree(user)
+        threads[0].join()
+
+        self.assertEqual(outcome, {"sync_waited": True, "renamed": True})
+        self.assertEqual(result, disk_sync.SyncResult(files_created=1))
+        node = File.objects.get(owner=user, name="dropped.txt")
+        self.assertEqual(node.path, "Top 2/Inner/dropped.txt")
+        self.assertEqual(
+            node.content.name,
+            f"files/users/{user.username}/Top 2/Inner/dropped.txt",
+        )
         with node.content.open("rb") as handle:
             self.assertEqual(handle.read(), b"draft")

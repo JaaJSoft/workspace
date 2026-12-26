@@ -14,6 +14,7 @@ import regex
 
 from workspace.common.html_text import html_to_text
 
+from .patterns import pattern_within_bounds
 from .schema import (
     BOOL_FIELDS,
     DATE_FIELDS,
@@ -102,6 +103,11 @@ def _normalize(s: str, case_sensitive: bool) -> str:
 
 
 def _matches_pattern(values: list, pattern: str, case_sensitive: bool) -> bool:
+    if not pattern_within_bounds(pattern):
+        # A rule stored before the bounds existed: the compilation it would
+        # ask for is the cost the bounds exist for, so it matches nothing.
+        logger.warning("regex pattern over the compile bounds, matching nothing")
+        return False
     # The case is the engine's to ignore: a pattern put in lower case says
     # something else, \S becoming \s.
     flags = 0 if case_sensitive else regex.IGNORECASE

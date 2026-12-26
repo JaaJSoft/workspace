@@ -18,6 +18,8 @@ from pydantic import (
     model_validator,
 )
 
+from .patterns import pattern_within_bounds
+
 
 class SchemaError(ValueError):
     """Wraps a pydantic.ValidationError into a single exception type
@@ -172,12 +174,34 @@ def validate_tree_limits(node: LeafCondition | GroupCondition) -> None:
         raise SchemaError(f"too many conditions ({total} > {MAX_LEAVES})")
 
 
+def costly_pattern(node: LeafCondition | GroupCondition) -> str | None:
+    """The first ``matches_regex`` value of the tree that is too long or too
+    complex to compile safely, None when there is none.
+
+    Asked before the pattern is compiled - ``unreadable_pattern`` compiles,
+    and the compilation is what a costly pattern turns against the process -
+    and, through ``conditions.py``, before it runs: a leaf over the bounds
+    matches nothing.
+    """
+    if isinstance(node, GroupCondition):
+        found = (costly_pattern(child) for child in node.conditions)
+        return next((pattern for pattern in found if pattern is not None), None)
+    if node.op != "matches_regex":
+        return None
+    if not pattern_within_bounds(node.value):
+        return node.value
+    return None
+
+
 def unreadable_pattern(node: LeafCondition | GroupCondition) -> str | None:
     """The first ``matches_regex`` value of the tree that is no regular
     expression, None when there is none.
 
     Asked when a rule is written, never when it runs: a stored rule keeps the
     rest of its conditions, and the leaf that cannot be read matches nothing.
+    Patterns over the compile bounds are refused before this, by
+    ``costly_pattern``: the compilation here is what they turn against the
+    process.
     """
     if isinstance(node, GroupCondition):
         found = (unreadable_pattern(child) for child in node.conditions)

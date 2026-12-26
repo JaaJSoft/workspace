@@ -1761,7 +1761,8 @@ class FileOperation(models.Model):
     items = models.JSONField(default=list)
     total = models.PositiveIntegerField(default=0)
     processed = models.PositiveIntegerField(default=0)
-    # Only a copy measures bytes; null until the runner has sized the batch.
+    # Only a copy and an extraction measure bytes, those they read; null until
+    # the runner has sized the batch.
     bytes_total = models.BigIntegerField(null=True, blank=True)
     bytes_done = models.BigIntegerField(default=0)
     # {outcome: number of items}, the outcomes being those of

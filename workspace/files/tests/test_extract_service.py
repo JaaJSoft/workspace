@@ -12,6 +12,7 @@ from django.test import TestCase, override_settings
 from workspace.files.models import File
 from workspace.files.services import tree
 from workspace.files.services.extract import extract_zip
+from workspace.files.services.names import ParentGone
 from workspace.files.tests.blobs import written_blobs
 
 User = get_user_model()
@@ -353,6 +354,65 @@ class ExtractZipServiceTests(TestCase):
 
         self.assertEqual(depths, [depth_outside, depth_outside])
 
+    def test_no_transaction_is_held_while_an_entry_is_hashed_and_stored(self):
+        """A large entry takes long to hash and to store, on a bucket most of
+        all: neither may hold SQLite's writer."""
+        archive = self._make_archive_file(_make_zip([("a.txt", b"a")]))
+        depth_outside = len(connection.atomic_blocks)
+        storage = File._meta.get_field("content").storage
+        depths = {}
+
+        def recording(step, real):
+            def run(*args, **kwargs):
+                depths[step] = len(connection.atomic_blocks)
+                return real(*args, **kwargs)
+
+            return run
+
+        with (
+            patch.object(tree, "upload_hash", recording("hash", tree.upload_hash)),
+            patch.object(storage, "save", recording("store", storage.save)),
+        ):
+            extract_zip(archive, self.dest, acting_user=self.user)
+
+        self.assertEqual(depths, {"hash": depth_outside, "store": depth_outside})
+
+    def test_a_checkpoint_is_told_how_much_of_the_archive_is_behind(self):
+        archive = self._make_archive_file(
+            _make_zip([("a.txt", b"a"), ("sub/", None), ("b.txt", b"b")])
+        )
+        told = []
+
+        extract_zip(archive, self.dest, acting_user=self.user, checkpoint=told.append)
+
+        with zipfile.ZipFile(archive.content.open("rb")) as zf:
+            first, folder, _last = (info.compress_size for info in zf.infolist())
+        self.assertEqual(told, [0, first, first + folder])
+
+    def test_a_checkpoint_that_raises_leaves_nothing_behind(self):
+        class Stop(Exception):
+            pass
+
+        archive = self._make_archive_file(
+            _make_zip([("new/a.txt", b"a"), ("new/b.txt", b"b")])
+        )
+
+        def stop_after_the_first(bytes_read):
+            if bytes_read:
+                self.assertTrue(File.objects.filter(name="a.txt").exists())
+                raise Stop
+
+        with self.assertRaises(Stop):
+            extract_zip(
+                archive,
+                self.dest,
+                acting_user=self.user,
+                checkpoint=stop_after_the_first,
+            )
+
+        self.assertFalse(File.objects.filter(parent=self.dest).exists())
+        self.assertFalse(File.objects.filter(name__in=["a.txt", "b.txt"]).exists())
+
     def test_a_failure_takes_back_what_was_created_and_nothing_else(self):
         existing = tree.create_folder(self.user, "sub", self.dest)
         kept = tree.create_file(
@@ -422,10 +482,14 @@ class ExtractZipServiceTests(TestCase):
 
     def test_a_folder_trashed_between_two_entries_receives_no_more(self):
         from workspace.files.services import trash
-        from workspace.files.services.extract import ExtractionTargetGoneError
 
-        payload = _make_zip([("new/a.txt", b"a"), ("new/b.txt", b"b")])
-        archive = self._make_archive_file(payload)
+        for following in ("new/b.txt", "new/deep/b.txt"):
+            with self.subTest(following=following):
+                self._assert_refused_once_trashed(trash, following)
+
+    def _assert_refused_once_trashed(self, trash, following):
+        payload = _make_zip([("new/a.txt", b"a"), (following, b"b")])
+        archive = self._make_archive_file(payload, name=f"{len(following)}.zip")
 
         # Someone trashes the folder once the first entry is in it.
         def trash_after_first(sender, instance, created, **kwargs):
@@ -434,13 +498,14 @@ class ExtractZipServiceTests(TestCase):
 
         post_save.connect(trash_after_first, sender=File, weak=False)
         try:
-            with self.assertRaises(ExtractionTargetGoneError):
+            with self.assertRaises(ParentGone):
                 extract_zip(archive, self.dest, acting_user=self.user)
         finally:
             post_save.disconnect(trash_after_first, sender=File)
 
-        self.assertFalse(File.objects.filter(name="b.txt").exists())
-        self.assertFalse(File.objects.filter(name="a.txt").exists())
+        self.assertFalse(
+            File.objects.filter(name__in=["a.txt", "b.txt", "deep", "new"]).exists()
+        )
 
     def test_extract_reuses_existing_intermediate_folder(self):
         payload = _make_zip(

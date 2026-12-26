@@ -61,6 +61,8 @@ Kind = FileOperation.Kind
 TARGETED_KINDS = frozenset({Kind.MOVE, Kind.COPY, Kind.EXTRACT})
 # Kinds that only take a name collision into account.
 TRANSFER_KINDS = frozenset({Kind.MOVE, Kind.COPY})
+# Kinds whose items are long enough to show progress inside one.
+MEASURED_KINDS = frozenset({Kind.COPY, Kind.EXTRACT})
 # Kinds whose items are in the trash.
 TRASHED_KINDS = frozenset({Kind.RESTORE, Kind.PURGE, Kind.EMPTY_TRASH})
 
@@ -225,7 +227,7 @@ def purge_finished_operations():
 
 
 def _weight(node):
-    """Bytes a copy of *node* writes."""
+    """Bytes there are to read in *node*: a folder's files, an archive's own."""
     if node.node_type == File.NodeType.FOLDER:
         return subtree_bytes(node, include_trashed=False)
     if node.node_type == File.NodeType.FILE:
@@ -237,7 +239,7 @@ class _Runner:
     def __init__(self, operation):
         self.operation = operation
         self.user = operation.owner
-        self.measures_bytes = operation.kind == Kind.COPY
+        self.measures_bytes = operation.kind in MEASURED_KINDS
         self.in_trash = operation.kind in TRASHED_KINDS
         self._deadline = monotonic() + SLICE_SECONDS
         self._last_tick = monotonic()
@@ -324,7 +326,7 @@ class _Runner:
         if kind == Kind.OPTIMIZE:
             return optimize_item(user, node)
         if kind == Kind.EXTRACT:
-            extract_item(user, node, self._target())
+            extract_item(user, node, self._target(), checkpoint=self._extracted)
         elif kind == Kind.TRASH:
             trash_item(user, node)
         elif kind == Kind.RESTORE:
@@ -356,6 +358,14 @@ class _Runner:
                 operation.bytes_done + (node.size or 0),
                 self._bytes_before + self._item_weight,
             )
+        self._tick()
+
+    def _extracted(self, bytes_read):
+        """Checkpoint of an extraction: that much of the archive is behind."""
+        # An archive declares the size of its entries, and can lie.
+        self.operation.bytes_done = self._bytes_before + min(
+            bytes_read, self._item_weight
+        )
         self._tick()
 
     def _tick(self):

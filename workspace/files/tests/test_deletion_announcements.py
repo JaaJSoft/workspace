@@ -1,6 +1,8 @@
 """A file gone for good is announced: to who reached it, once for what it held,
 and whoever or whatever deleted it."""
 
+import io
+import zipfile
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -9,7 +11,7 @@ from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.db import transaction
-from django.db.models.signals import pre_delete
+from django.db.models.signals import post_save, pre_delete
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
@@ -18,6 +20,7 @@ from workspace.core.tests.subscribers import held_subscribers
 from workspace.files.models import File, FileShare
 from workspace.files.services import hard_delete, trash, tree
 from workspace.files.services.content_writes import move_content_from
+from workspace.files.services.extract import extract_zip
 from workspace.files.services.hard_delete import (
     delete_for_good,
     delete_for_good_in_batches,
@@ -436,6 +439,68 @@ class DeletionCutShortTests(DeletionAnnouncementTestCase):
             self._doing(lambda: delete_for_good_in_batches(expired))
 
         self.assertEqual(self._subjects(self.owner), [str(self.first.pk)])
+
+
+class ExtractionTakenBackTests(DeletionAnnouncementTestCase):
+    """Every node an extraction creates is announced as it lands, so one that
+    fails has to say they are gone."""
+
+    def setUp(self):
+        super().setUp()
+        self.dest = tree.create_folder(self.owner, "Dest")
+        self.created = {}
+        post_save.connect(self._note, sender=File)
+        self.addCleanup(post_save.disconnect, self._note, sender=File)
+
+    def _note(self, sender, instance, created, **kwargs):
+        if created:
+            self.created[instance.name] = str(instance.pk)
+
+    def _failing_archive(self, *names):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name in (*names, "../refused.txt"):
+                archive.writestr(zipfile.ZipInfo(name), b"x")
+        node = tree.create_file(
+            self.owner,
+            "archive.zip",
+            content=ContentFile(buffer.getvalue(), name="archive.zip"),
+        )
+        File.objects.filter(pk=node.pk).update(type="zip")
+        node.refresh_from_db()
+        return node
+
+    def _extract(self, archive):
+        with self.assertRaises(ValueError):
+            extract_zip(archive, self.dest, acting_user=self.owner)
+
+    def test_what_it_had_created_is_announced_gone(self):
+        archive = self._failing_archive("loose.txt", "new/one.txt", "new/two.txt")
+
+        self._doing(lambda: self._extract(archive))
+
+        # The created folder speaks for the files it held.
+        self.assertCountEqual(
+            self._subjects(self.owner),
+            [self.created["loose.txt"], self.created["new"]],
+        )
+        for event in self._told(self.owner):
+            self.assertEqual(event["actor"]["username"], "alice")
+
+    def test_a_folder_it_leaves_in_place_does_not_speak_for_the_files(self):
+        archive = self._failing_archive("new/one.txt")
+
+        def add_beside(sender, instance, created, **kwargs):
+            if created and instance.name == "one.txt":
+                self._file("theirs.txt", parent=instance.parent)
+
+        post_save.connect(add_beside, sender=File, weak=False)
+        self.addCleanup(post_save.disconnect, add_beside, sender=File)
+
+        self._doing(lambda: self._extract(archive))
+
+        self.assertTrue(File.objects.filter(pk=self.created["new"]).exists())
+        self.assertEqual(self._subjects(self.owner), [self.created["one.txt"]])
 
 
 class CommittedBatchTests(TransactionTestCase):

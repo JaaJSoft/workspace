@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.files.base import ContentFile
+from django.db.models.signals import post_save
 from django.test import TestCase
 from django.utils import timezone
 
@@ -30,6 +31,7 @@ from workspace.files.services.operations import (
 from workspace.files.services.transfers import move_item
 from workspace.files.sse_provider import SLUG
 from workspace.files.tasks import run_file_operation, sweep_file_operations
+from workspace.files.tests.blobs import written_blobs
 
 User = get_user_model()
 
@@ -855,6 +857,64 @@ class ExtractKindTests(OperationFixture):
             self.run_to_end(operation)
 
         self.assertEqual(operation.errors[0]["reason"], "archive_too_large")
+
+    def _cancelled_once_written(self, operation, name):
+        """Ask for the cancellation as soon as the entry *name* is written."""
+
+        def cancel(sender, instance, created, **kwargs):
+            if created and instance.name == name:
+                request_cancel(operation)
+
+        post_save.connect(cancel, sender=File, weak=False)
+        self.addCleanup(post_save.disconnect, cancel, sender=File)
+
+    def test_stopping_an_extraction_stops_it_at_the_next_entry(self):
+        archive = self.archive(_zip([(f"{i}.txt", b"x") for i in range(5)]))
+        operation = self.start(EXTRACT, [archive], self.dst)
+        self._cancelled_once_written(operation, "1.txt")
+
+        with (
+            written_blobs() as blobs,
+            patch.object(operations, "_PROGRESS_INTERVAL", 0),
+        ):
+            result = self.run_to_end(operation)
+
+        self.assertEqual(result, Slice.FINISHED)
+        self.assertEqual(operation.status, Status.CANCELLED)
+        self.assertEqual(operation.processed, 0)
+        self.assertEqual(operation.bytes_done, 0)
+        self.assertEqual(operation.counts, {})
+        self.assertEqual(len(blobs), 2)
+        self.assertEqual(_names(self.dst), [])
+
+    def test_an_extraction_reports_how_far_it_is_in_the_archive(self):
+        archive = self.archive(_zip([(f"{i}.txt", b"x" * 100) for i in range(4)]))
+        operation = self.start(EXTRACT, [archive], self.dst)
+        reported = []
+
+        with (
+            patch.object(operations, "_PROGRESS_INTERVAL", 0),
+            patch.object(
+                operations,
+                "push_progress",
+                lambda running: reported.append(running.bytes_done),
+            ),
+        ):
+            self.run_to_end(operation)
+
+        # Before the archive, before each of its entries, and at the end.
+        self.assertEqual(reported, [0, 0, 100, 200, 300, archive.size])
+        self.assertEqual(operation.bytes_total, archive.size)
+
+    def test_an_archive_lying_about_its_entries_never_passes_its_own_size(self):
+        archive = self.archive(_zip([("one.txt", b"1"), ("two.txt", b"2")]))
+        operation = self.start(EXTRACT, [archive], self.dst)
+        runner = operations._Runner(operation)
+        runner._item_weight = archive.size
+
+        runner._extracted(archive.size * 1000)
+
+        self.assertEqual(operation.bytes_done, archive.size)
 
     def test_only_an_archive_is_extracted(self):
         operation = self.start(EXTRACT, self.files[:1], self.dst)

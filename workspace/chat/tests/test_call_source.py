@@ -85,7 +85,7 @@ class NamingTests(ConversationCallTestCase):
 class SystemLineTests(ConversationCallTestCase):
     def setUp(self):
         super().setUp()
-        self.call, _created = call_of(self.alice, "conversation", self.group.pk)
+        self.call, _ = call_of(self.alice, "conversation", self.group.pk)
 
     def committed(self, action, *args):
         with self.captureOnCommitCallbacks(execute=True):
@@ -169,7 +169,7 @@ class SystemLineTests(ConversationCallTestCase):
 
 class DeletedConversationTests(ConversationCallTestCase):
     def test_its_call_ends_and_goes_with_it(self):
-        call, _created = call_of(self.alice, "conversation", self.group.pk)
+        call, _ = call_of(self.alice, "conversation", self.group.pk)
         with self.captureOnCommitCallbacks(execute=True):
             enter(call, self.alice)
         before = log_head(self.bob.pk)
@@ -177,7 +177,7 @@ class DeletedConversationTests(ConversationCallTestCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.group.delete()
 
-        ((_position, ended),), _end = read_user_events(CALLS, self.bob.pk, before)
+        ((_, ended),), _ = read_user_events(CALLS, self.bob.pk, before)
         self.assertEqual(ended["type"], "calls.call.ended")
         self.assertEqual(ended["data"]["uuid"], str(call.pk))
         self.assertFalse(Call.objects.exists())

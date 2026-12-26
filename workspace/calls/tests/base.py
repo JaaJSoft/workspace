@@ -49,7 +49,7 @@ class CallTestCase(TestCase):
             for name in ("alice", "bob", "carol")
         )
         cls.conversation = new_conversation(cls.alice, cls.bob, title="Launch")
-        cls.call, _created = call_of(cls.alice, "conversation", cls.conversation.pk)
+        cls.call, _ = call_of(cls.alice, "conversation", cls.conversation.pk)
 
     def committed(self, action, *args, **kwargs):
         """*action* as a request runs it: what it announces goes out."""

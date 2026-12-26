@@ -26,7 +26,7 @@ class CallBrowserTestCase(PlaywrightTestCase):
         self.alice, self.bob = (
             self.create_user(name, first_name=name.title()) for name in ("alice", "bob")
         )
-        self.conversation, _created = start_conversation(self.alice, [self.bob])
+        self.conversation, _ = start_conversation(self.alice, [self.bob])
         self.login_as(self.alice)
 
     def page_of(self, user):

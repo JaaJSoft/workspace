@@ -200,7 +200,7 @@ class LeavingTests(CallTestCase):
 
         self.enter(self.bob)
 
-        ((event_type, data), _joined) = told(self.alice, after=before)
+        (event_type, data), _ = told(self.alice, after=before)
         self.assertEqual(event_type, "calls.call.started")
         self.assertEqual(data["uuid"], str(self.call.pk))
         self.assertEqual(data["started_by"], summary(self.bob))

@@ -177,7 +177,9 @@ def _group_intro(pattern: str, start: int) -> tuple[int, bool | str] | None:
     if pattern[i : i + 1] == ":":
         return (i + 1, True)  # "(?:"
     j = i
-    while j < end and (pattern[j] == "-" or pattern[j].isascii() and pattern[j].isalpha()):
+    while j < end and (
+        pattern[j] == "-" or pattern[j].isascii() and pattern[j].isalpha()
+    ):
         j += 1
     if j > i and j < end and pattern[j] in ":)":
         if "x" in pattern[i:j]:

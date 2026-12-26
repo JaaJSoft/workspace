@@ -66,6 +66,7 @@ function makeApp(search = '?view=month') {
     today() { this.moves.push('today'); this.date = new Date(); },
     changeView(v) { this.moves.push(v); },
     setOption() {},
+    updateSize() {},
   };
   const app = ctx.calendarApp();
   app.calendar = fc;

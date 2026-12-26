@@ -110,6 +110,14 @@ class SearchTextTests(TestCase):
                 stored = Person.objects.get(pk=person.pk)
                 self.assertEqual(stored.search_text, search_text_for(person))
 
+    def test_update_fields_can_be_an_iterator(self):
+        person = Person.objects.create(owner=self.user, display_name="Bob")
+        person.organization = "ACME"
+        person.save(update_fields=iter(["display_name", "organization"]))
+        person.refresh_from_db()
+        self.assertEqual(person.organization, "ACME")
+        self.assertEqual(person.search_text, "bob acme")
+
     def test_search_text_is_capped(self):
         person = Person(owner=self.user, display_name="a" * 2000)
         self.assertEqual(len(search_text_for(person)), 1024)

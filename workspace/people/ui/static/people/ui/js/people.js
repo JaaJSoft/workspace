@@ -112,7 +112,9 @@ window.personListSentinel = function personListSentinel(url) {
     },
 
     async load() {
-      if (this.loading) return;
+      // A refresh under way asked for the rows shown when it left: a page added
+      // since would go with them. It brings a sentinel of its own.
+      if (this.loading || this.refreshes) return;
       this.loading = true;
       try {
         await this.$ajax(url, { targets: ['person-rows', 'person-more'], focus: false });
@@ -157,6 +159,8 @@ window.peopleApp = function peopleApp(config) {
     // `picking` is the action whose links the menu lists, when it has several.
     ctxMenu: { open: false, x: 0, y: 0, type: null, data: null, actions: null, picking: null },
     _menuGeneration: 0,
+    // How many swaps of the list are under way.
+    refreshes: 0,
     // The address of the listing on screen.
     _listed: '',
 
@@ -204,7 +208,12 @@ window.peopleApp = function peopleApp(config) {
       let scrollTop = 0;
       // Read as late as the merge, the list can be scrolled until then.
       if (list) list.addEventListener('ajax:merge', () => { scrollTop = list.scrollTop; });
-      await this.$ajax(this.listFragmentUrl(rows), { target: 'person-list' });
+      this.refreshes += 1;
+      try {
+        await this.$ajax(this.listFragmentUrl(rows), { target: 'person-list' });
+      } finally {
+        this.refreshes -= 1;
+      }
       this._listed = url;
       if (scrollTop) document.getElementById('person-list').scrollTop = scrollTop;
     },

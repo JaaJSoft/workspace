@@ -7,6 +7,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import connection
+from django.db.models import QuerySet
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -398,6 +399,37 @@ class PersonListPagingTests(TestCase):
         self.counts["p4@x.com"] = 90
         second = self._get(first.context["next_url"])
         self.assertEqual(self._rows(second), ["P4", "P0", "P1", "P2"])
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 2)
+    def test_a_count_that_changes_a_header_above_sends_the_list_from_its_top(self):
+        for i, person in enumerate(self._add("P0", "P1", "P2")):
+            update_person(person, emails=[{"type": "work", "value": f"p{i}@x.com"}])
+        self.counts = {"p0@x.com": 50, "p1@x.com": 9, "p2@x.com": 8}
+        next_url = self._get("/people", {"sort": "most_contacted"}).context["next_url"]
+
+        # Another count under the same header is no reason to send it all again.
+        self.counts["p0@x.com"] = 51
+        self.assertEqual(self._rows(self._get(next_url)), ["P2"])
+
+        self.counts.update({"p1@x.com": 12, "p2@x.com": 11})
+        response = self._get(next_url)
+        self.assertEqual(self._rows(response), ["P0", "P1", "P2"])
+        self.assertContains(response, 'data-section="10 to 99 messages"', count=1)
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 1)
+    def test_rows_lost_between_ranking_and_reading_leave_a_next_page(self):
+        ann, _ = self._add("Ann", "Bob")
+        read = QuerySet.in_bulk
+
+        def deleted_first(queryset, uuids):
+            ann.delete()
+            return read(queryset, uuids)
+
+        with patch.object(QuerySet, "in_bulk", deleted_first):
+            first = self._get("/people")
+        self.assertEqual(self._rows(first), [])
+        self.assertNotContains(first, "No contacts yet.")
+        self.assertEqual(self._rows(self._get(first.context["next_url"])), ["Bob"])
 
     @patch("workspace.people.ui.views.PAGE_SIZE", 2)
     def test_a_refresh_renders_as_many_rows_as_it_is_asked_for(self):

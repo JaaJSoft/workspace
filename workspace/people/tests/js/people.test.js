@@ -590,6 +590,36 @@ test('the sentinel appends the next page once as it scrolls near', async () => {
   assert.equal(observer.watching, null);
 });
 
+test('no page is asked for while the list is being refreshed', async () => {
+  let calls = 0;
+  const component = sentinel({ ajax: async () => { calls += 1; } });
+  // Alpine hands the sentinel the properties of the page around it.
+  component.refreshes = 1;
+  await component.load();
+  assert.equal(calls, 0);
+  component.refreshes = 0;
+  await component.load();
+  assert.equal(calls, 1);
+});
+
+test('a refresh is over whether it succeeds or fails', async () => {
+  const app = load().peopleApp({});
+  let settle;
+  app.$ajax = () => new Promise((resolve, reject) => { settle = { resolve, reject }; });
+
+  const refreshed = app.swapList();
+  assert.equal(app.refreshes, 1);
+  settle.resolve();
+  await refreshed;
+  assert.equal(app.refreshes, 0);
+
+  const failed = app.swapList();
+  assert.equal(app.refreshes, 1);
+  settle.reject(new Error('offline'));
+  await assert.rejects(failed);
+  assert.equal(app.refreshes, 0);
+});
+
 test('a page that failed to load says so and can be asked for again', async () => {
   let calls = 0;
   const alerts = [];

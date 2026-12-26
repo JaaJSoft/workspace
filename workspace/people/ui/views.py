@@ -142,12 +142,12 @@ def _added_section(today):
     return section
 
 
-def _count_section(person):
-    if person.message_count >= 100:
+def _count_section(count):
+    if count >= 100:
         return gettext("100 messages or more")
-    if person.message_count >= 10:
+    if count >= 10:
         return gettext("10 to 99 messages")
-    if person.message_count >= 1:
+    if count >= 1:
         return gettext("1 to 9 messages")
     return gettext("No messages")
 
@@ -187,9 +187,15 @@ def _row_count(request, name):
     return count if 0 <= count <= MAX_ROWS else 0
 
 
-def _digest(uuids):
-    """Stands for these rows in this order, short enough for an address."""
-    return sha256(b"".join(uuid.bytes for uuid in uuids)).hexdigest()[:16]
+def _digest(uuids, counts):
+    """Stands for these rows in this order, short enough for an address.
+
+    With *counts*, for the header of each as well: a count can move a contact
+    under another one without changing its rank."""
+    headers = (_count_section(counts[uuid]) for uuid in uuids) if counts else ()
+    return sha256(
+        "".join([*(uuid.hex for uuid in uuids), *headers]).encode()
+    ).hexdigest()[:16]
 
 
 def _list_context(request, offset=0, rows=0):
@@ -212,7 +218,10 @@ def _list_context(request, offset=0, rows=0):
         # A stable sort: equal counts stay in the order of the query, by name.
         counts = _message_counts(request.user, qs)
         ranked = sorted(counts, key=lambda uuid: -counts[uuid])
-        section = _count_section
+
+        def section(person):
+            return _count_section(person.message_count)
+
     else:
         if sort == RECENTLY_ADDED:
             qs = qs.order_by("-created_at", "-uuid").only(*ROW_FIELDS, "created_at")
@@ -221,7 +230,7 @@ def _list_context(request, offset=0, rows=0):
             section = _letter
         # One more than needed: whether it comes back says if a page follows.
         ranked = list(qs.values_list("uuid", flat=True)[: end + 1])
-    if offset and request.GET.get("above") != _digest(ranked[:offset]):
+    if offset and request.GET.get("above") != _digest(ranked[:offset], counts):
         offset = 0
 
     found = qs.in_bulk(ranked[offset:end])
@@ -229,15 +238,17 @@ def _list_context(request, offset=0, rows=0):
     for person in persons:
         person.message_count = counts.get(person.uuid, 0)
     next_url = ""
-    if persons and len(ranked) > end:
+    if len(ranked) > end:
         params = {
             "q": applied["query"],
             "scope": applied["scope"],
             "list": applied["list_uuid"],
             "sort": sort,
             "offset": end,
-            "above": _digest(ranked[:end]),
-            "section": section(persons[-1]),
+            "above": _digest(ranked[:end], counts),
+            # No row when they all went since they were ranked. The digest
+            # stands for them still, so the next page starts from the top.
+            "section": section(persons[-1]) if persons else "",
         }
         query = urlencode({name: value for name, value in params.items() if value})
         next_url = f"{reverse('people_ui:index')}?{query}"

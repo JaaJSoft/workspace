@@ -18,7 +18,7 @@
     @ajax:merge="mergeRows($event)"
     {% if from_top %}data-from-top{% endif %}
   >
-    {% if from_top and not groups_of_persons %}
+    {% if from_top and not groups_of_persons and not next_url %}
       <div class="p-8 text-center text-sm text-base-content/60">
         {% if query %}
           {% blocktranslate trimmed %}

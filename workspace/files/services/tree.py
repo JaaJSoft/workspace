@@ -10,6 +10,7 @@ ask the action registry and the lock before calling here.
 import logging
 import posixpath
 from contextlib import nullcontext
+from itertools import pairwise
 
 from django.db import transaction
 from django.db.models import F
@@ -248,11 +249,11 @@ def register_disk_file(
 
     The hash is read before any lock is taken: hashing a large file takes
     seconds, and a lock held that long stalls every writer of the tree.
-    The insert then locks *parent* and the folders above it, topmost
-    first, and checks the folder is still where *content_path* puts it:
-    a rename or move committed in between would register the row at a
-    place the bytes have left, and the next sync sees the name on both
-    sides and leaves it unreadable there. Returns None then - the next
+    The insert then locks *parent* and the folders above it and checks the
+    folder is still where *content_path* puts it: a rename or move committed
+    in between would register the row at a place the bytes have left, and the
+    next sync sees the name on both sides and leaves it unreadable there.
+    Returns None then, or while another writer holds one of them - the next
     sync reads the file where the folder is now.
     """
     name = canonical_name(name)
@@ -288,7 +289,7 @@ def register_disk_file(
             folder = _lock_folder(parent.pk)
             if folder is None or not _folder_still_holds(folder, content_path):
                 logger.info(
-                    "Folder moved meanwhile, left to the next sync: %s",
+                    "Folder moved or busy, left to the next sync: %s",
                     scrub(content_path),
                 )
                 return None
@@ -307,41 +308,57 @@ def _folder_still_holds(folder, content_path):
 
 
 def _lock_folder(parent_pk):
-    """Lock the folder of *parent_pk* and every folder above it, topmost first.
+    """Lock the folder *parent_pk* and every folder above it, without waiting.
 
-    Returns the locked folder's row, or None when one of them is gone.
+    Returns the locked folder's row, or None when the chain is not to be had:
+    a folder of it is gone, changed parents since the walk up, or is held by
+    another writer.
 
-    A rename or move of a folder above takes that folder's row lock before
-    it rewrites the paths below it, so a registration holding the whole
+    A rename, move or trashing of a folder above takes that folder's row lock
+    before it rewrites the rows below it, so a registration holding the whole
     chain makes it wait for the insert to commit, and the rewrite - every
     statement of which then reads a snapshot that holds the new row -
     carries the row along. Locking the folder alone would let the rewrite
     run against a snapshot without the row, leaving it at a path the bytes
     have left.
 
-    The walk up reads the parent links without locking, and the locks go
-    down from the root: the order a rename above takes them, so the two
-    never wait on each other.
+    Those writers take a folder and then its parent, which they date, or a
+    folder and then what is below it: no order of ours suits both, and
+    waiting for one lock while holding another could deadlock with them.
+    """
+    chain = _folder_chain(parent_pk)
+    if chain is None:
+        return None
+    locked = {
+        folder.pk: folder
+        for folder in File.objects.select_for_update(
+            of=("self",), skip_locked=True, no_key=True
+        )
+        .select_related("owner")
+        .filter(pk__in=chain)
+    }
+    # The links were read before the locks: a folder that left for another
+    # parent meanwhile has one above it that is not held.
+    for pk, above in pairwise([*chain, None]):
+        if pk not in locked or locked[pk].parent_id != above:
+            return None
+    return locked[parent_pk]
+
+
+def _folder_chain(parent_pk):
+    """The keys of the folder *parent_pk* and of those above it, nearest first.
+
+    None when one of them is gone.
     """
     chain = []
     pk = parent_pk
     while pk is not None:
-        row = File.objects.filter(pk=pk).values_list("pk", "parent_id").first()
-        if row is None:
-            return None  # hard-deleted: its subtree went with it
-        chain.append(row[0])
-        pk = row[1]
-    folder = None
-    for pk in reversed(chain):
-        folder = (
-            File.objects.select_for_update(of=("self",))
-            .select_related("owner")
-            .filter(pk=pk)
-            .first()
-        )
-        if folder is None:
+        above = File.objects.filter(pk=pk).values_list("parent_id", flat=True)[:1]
+        if not above:
             return None
-    return folder
+        chain.append(pk)
+        pk = above[0]
+    return chain
 
 
 def check_move_allowed(file_obj, new_parent, *, acting_user=None):

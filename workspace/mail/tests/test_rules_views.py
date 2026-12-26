@@ -15,6 +15,7 @@ from workspace.mail.models import (
     MailRule,
     MailRuleLog,
 )
+from workspace.mail.services.rules.patterns import MAX_PATTERN_LENGTH
 
 User = get_user_model()
 
@@ -789,8 +790,20 @@ class MailRulePatternTests(_Base):
         self.assertIn("a{100000}", str(resp.data["conditions"]))
         self.assertFalse(MailRule.objects.exists())
 
+    def test_a_flag_group_is_stored_and_read_as_the_engine_reads_it(self):
+        # Reading the introducers instead of refusing them: a rule that works
+        # today keeps working.
+        resp = self._create("(?i)urgent")
+
+        self.assertEqual(resp.status_code, 201)
+
+    def test_a_long_alternation_of_addresses_is_stored(self):
+        resp = self._create("|".join(f"alice{i}@example.com" for i in range(30)))
+
+        self.assertEqual(resp.status_code, 201)
+
     def test_a_pattern_too_long_to_compile_is_refused(self):
-        resp = self._create("a" * 501)
+        resp = self._create("a" * (MAX_PATTERN_LENGTH + 1))
 
         self.assertEqual(resp.status_code, 400)
         self.assertFalse(MailRule.objects.exists())

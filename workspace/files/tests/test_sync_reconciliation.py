@@ -1028,6 +1028,29 @@ class RowsChangedDuringTheWalkTests(SyncReconciliationTestCase):
         )
         self.assertEqual(deletions.count(), 1)
 
+    def test_files_dropped_in_a_folder_renamed_meanwhile_can_be_read(self):
+        folder = tree.create_folder(self.user, "Photos")
+        self._write("Photos", "a.jpg")
+        self._write("Photos", "b.jpg")
+        hash_file = tree.hash_storage_file
+
+        def hash_then_rename(storage, name):
+            digest = hash_file(storage, name)
+            if name.endswith("/Photos/a.jpg"):
+                with self.captureOnCommitCallbacks(execute=True):
+                    tree.rename(File.objects.get(pk=folder.pk), "Photos 2025")
+            return digest
+
+        with patch.object(tree, "hash_storage_file", hash_then_rename):
+            self._sync()
+        self._sync()
+
+        files = File.objects.filter(parent=folder, deleted_at=None)
+        self.assertEqual(files.count(), 2)
+        for node in files:
+            with node.content.open("rb") as handle:
+                self.assertEqual(handle.read(), b"data")
+
 
 class RenameOnDiskTests(SyncReconciliationTestCase):
     """Renaming a disk entry aside never replaces what holds the new name.

@@ -94,9 +94,10 @@ def _truncate_series(master, cut):
     The rule text is authoritative, so a split has to edit it: moving only the
     derived bound would leave clients importing a series that never ends.
     """
-    apply_rule(
-        master, truncate_before(master.recurrence_rule, cut - timedelta(seconds=1))
+    rule = truncate_before(
+        master.recurrence_rule, cut - timedelta(seconds=1), all_day=master.all_day
     )
+    apply_rule(master, rule)
     master.save(update_fields=["recurrence_rule", "is_recurring", "recurrence_until"])
 
 

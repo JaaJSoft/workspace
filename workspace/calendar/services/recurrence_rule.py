@@ -829,7 +829,7 @@ def continue_after(rule_text, dtstart, instant, tz=None):
     return "\n".join(out)
 
 
-def truncate_before(rule_text, instant):
+def truncate_before(rule_text, instant, *, all_day=False):
     """Return *rule_text* rewritten so the series stops at or before *instant*.
 
     Used by the "this and all following occurrences" split. UNTIL is inclusive
@@ -841,7 +841,16 @@ def truncate_before(rule_text, instant):
     the same RRULE, so a counted series has to be re-expressed as a dated one
     to be truncatable at all, and appending an UNTIL beside a COUNT produces a
     rule clients reject.
+
+    *instant* arrives as the clock of whoever made the cut shows it, while the
+    rule is read in the series' zone, so UNTIL is written in UTC. An all-day
+    series takes the bare date of the last day to keep: the picker shows a
+    DATE-TIME on the reader's day, east of UTC the first day dropped, and
+    saving it would bring that day back.
     """
+    until = instant.astimezone(UTC)
+    if all_day:
+        until = until.date()
     out = []
     for line in _rule_lines(rule_text):
         name, _sep, body = line.partition(":")
@@ -850,7 +859,7 @@ def truncate_before(rule_text, instant):
         parts = _recur_parts(parsed[2]) if prop == "RRULE" else None
         if parts is not None:
             parts.pop("COUNT", None)
-            parts["UNTIL"] = [instant]
+            parts["UNTIL"] = [until]
             out.append(f"{name}:" + vRecur(parts).to_ical().decode())
         elif prop == "RRULE":
             # A body icalendar cannot read is a body ``parse`` refuses too, so

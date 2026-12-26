@@ -123,6 +123,42 @@ class ExtractionTakeBackRaceTests(TransactionTestCase):
 @ON_POSTGRES
 @tree_layout_only
 class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
+    def test_a_folder_renamed_while_its_old_place_is_taken_keeps_its_content(self):
+        user = User.objects.create_user(username="renamed", password="pw")
+        folder = tree.create_folder(user, "Work")
+        content = ContentFile(b"draft", name="draft.txt")
+        node = tree.create_file(user, "draft.txt", folder, content=content)
+        renamed = threading.Event()
+        threads, outcome = [], {}
+
+        def rename():
+            with transaction.atomic():
+                tree.rename(File.objects.get(pk=folder.pk), "Work 2025")
+                default_storage.make_dir(f"files/users/{user.username}/Work")
+                renamed.set()
+                outcome["sync_waited"] = another_connection_waits_on_a_lock()
+
+        scan = disk_sync._Walk.scan
+
+        # The walk finds the directory made again at the folder's old place,
+        # with rows that do not say it moved until the rename commits.
+        def scan_once_renamed(walk, storage_prefix):
+            if storage_prefix.endswith("/Work") and not threads:
+                threads.append(in_thread(rename))
+                self.assertTrue(renamed.wait(5))
+            return scan(walk, storage_prefix)
+
+        with mock.patch.object(disk_sync._Walk, "scan", scan_once_renamed):
+            result = disk_sync.sync_user_tree(user)
+        threads[0].join()
+
+        self.assertEqual(outcome, {"sync_waited": True})
+        self.assertEqual(result, disk_sync.SyncResult())
+        node.refresh_from_db()
+        self.assertEqual((node.deleted_at, node.path), (None, "Work 2025/draft.txt"))
+        with node.content.open("rb") as handle:
+            self.assertEqual(handle.read(), b"draft")
+
     def test_a_move_committed_while_the_sync_waits_for_its_row_is_kept(self):
         user = User.objects.create_user(username="mover", password="pw")
         folder = tree.create_folder(user, "Archive")

@@ -41,6 +41,8 @@ INSTALLED_APPS = [
     "workspace.users.ui",
     "workspace.chat",
     "workspace.chat.ui",
+    "workspace.calls",
+    "workspace.calls.ui",
     "workspace.calendar",
     "workspace.calendar.ui",
     "workspace.mail",

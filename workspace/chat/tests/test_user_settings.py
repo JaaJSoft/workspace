@@ -35,7 +35,3 @@ class ChatSettingsTests(SettingsApiTestCase):
                 "compact",
             ],
         )
-
-    def test_call_sounds_are_on_or_off(self):
-        self.assertAccepts("call_sounds", [False, True])
-        self.assertRefuses("call_sounds", ["loud", 11])

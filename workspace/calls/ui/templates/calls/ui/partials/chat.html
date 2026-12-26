@@ -1,0 +1,61 @@
+{# The chat of a call, in the scope of callPage(): plain text, read by those who are there and gone with the call. #}
+{% load i18n %}
+<div
+  class="flex items-center justify-between gap-2 px-4 py-3 border-b border-base-300"
+>
+  <h2 class="font-semibold">{% translate "Call chat" %}</h2>
+  <button
+    type="button"
+    class="btn btn-ghost btn-sm btn-square"
+    aria-label="{% translate 'Close' %}"
+    @click="toggleChat()"
+  >
+    <i data-lucide="x" class="w-4 h-4"></i>
+  </button>
+</div>
+{# Reversed, a box stays scrolled to its end as it fills. #}
+<div class="flex-1 min-h-0 overflow-y-auto flex flex-col-reverse p-4">
+  <template x-if="!messages.length">
+    <p class="m-auto text-center text-sm text-base-content/60 max-w-56">
+      {% translate "Only those who are in the call read these messages. They are not kept." %}
+    </p>
+  </template>
+  <ol class="space-y-3" data-testid="call-messages">
+    <template x-for="(message, index) in messages" :key="index">
+      <li class="text-sm">
+        <div class="flex items-baseline gap-2">
+          <span class="font-medium truncate" x-text="userDisplayName(message.sender)"></span>
+          <time
+            class="text-xs text-base-content/50 shrink-0"
+            data-localtime="time"
+            :datetime="message.at"
+          ></time>
+        </div>
+        <p class="whitespace-pre-wrap wrap-anywhere" x-text="message.text"></p>
+      </li>
+    </template>
+  </ol>
+</div>
+<form
+  class="flex gap-2 p-3 border-t border-base-300"
+  @submit.prevent="say()"
+>
+  <input
+    type="text"
+    x-ref="draft"
+    x-model="draft"
+    maxlength="{{ message_max_length }}"
+    autocomplete="off"
+    class="input input-sm flex-1 min-w-0"
+    placeholder="{% translate 'Write a message...' %}"
+    aria-label="{% translate 'Write a message...' %}"
+  />
+  <button
+    type="submit"
+    class="btn btn-module btn-sm btn-square"
+    aria-label="{% translate 'Send' %}"
+    :disabled="!draft.trim()"
+  >
+    <i data-lucide="send" class="w-4 h-4"></i>
+  </button>
+</form>

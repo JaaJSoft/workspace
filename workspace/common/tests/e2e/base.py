@@ -46,6 +46,14 @@ TOUCH_CONTEXT = {
 }
 
 
+# A microphone that beeps, a camera that shows a clock and a screen to share,
+# each handed over without asking.
+FAKE_MEDIA = [
+    "--use-fake-ui-for-media-stream",
+    "--use-fake-device-for-media-stream",
+]
+
+
 def stub_global_sse(context):
     """Keep the pages of ``context`` from opening a stream on the live server.
 
@@ -72,6 +80,8 @@ class PlaywrightTestCase(StaticLiveServerTestCase):
     # Override in subclasses if you need a different browser (``firefox``, ``webkit``).
     BROWSER_NAME = "chromium"
     HEADLESS = True
+    # Command-line switches of the browser, e.g. FAKE_MEDIA.
+    BROWSER_ARGS: list[str] = []
     # When True, the test fails if the browser raised any uncaught JS
     # exception (``pageerror``) or any same-origin request failed during
     # the test. Third-party CDN failures and navigation-aborted requests
@@ -97,7 +107,7 @@ class PlaywrightTestCase(StaticLiveServerTestCase):
 
         cls._playwright = sync_playwright().start()
         browser_type = getattr(cls._playwright, cls.BROWSER_NAME)
-        cls.browser = launch(browser_type, headless=cls.HEADLESS)
+        cls.browser = launch(browser_type, headless=cls.HEADLESS, args=cls.BROWSER_ARGS)
 
     @classmethod
     def tearDownClass(cls):
@@ -317,8 +327,9 @@ class PlaywrightTestCase(StaticLiveServerTestCase):
         if wait_for_redirect:
             self.page.wait_for_url(lambda url: "/login" not in url)
 
-    def login_as(self, user):
-        """Authenticate the current browser context as ``user`` without the UI.
+    def login_as(self, user, context=None):
+        """Authenticate a browser context as ``user`` without the UI, the
+        test's own unless told otherwise.
 
         Creates a session in the test DB via Django's test ``Client`` and
         copies the session cookie into the Playwright ``BrowserContext``.
@@ -335,7 +346,7 @@ class PlaywrightTestCase(StaticLiveServerTestCase):
         client = Client()
         client.force_login(user)
         cookie = client.cookies[settings.SESSION_COOKIE_NAME]
-        self.context.add_cookies(
+        (context or self.context).add_cookies(
             [
                 {
                     "name": settings.SESSION_COOKIE_NAME,

@@ -216,7 +216,13 @@ window.chatSseMixin = function chatSseMixin() {
     // The event says a message was edited, not what it says now: that is
     // read from the server, for a message on screen only.
     async handleSSEMessageEdited(detail) {
-      if (!this._isOpenConversation(detail) || !this._messageEls(detail.uuid).length) return;
+      if (!this._isOpenConversation(detail)) return;
+      if (!this._messageEls(detail.uuid).length) {
+        // No bubble to paint: a line about a call is drawn again, a message
+        // that is not on screen is not.
+        this._scheduleSseRefresh({ uuids: [detail.uuid] });
+        return;
+      }
       let message;
       try {
         const resp = await fetch(`/api/v1/chat/messages/${detail.uuid}`, { credentials: 'same-origin' });

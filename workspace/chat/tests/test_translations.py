@@ -8,11 +8,6 @@ from django.utils import translation
 from rest_framework.test import APITestCase
 
 from workspace.chat.models import Conversation, ConversationMember, Message
-from workspace.chat.services.calls import (
-    _render_system_call_body,
-    call_duration_label,
-    system_call_label,
-)
 from workspace.chat.services.notifications import notify_new_message
 from workspace.notifications.models import Notification
 from workspace.users.services.settings import set_setting
@@ -200,28 +195,6 @@ class SidebarLanguageTests(TestCase):
         set_setting(self.user, "core", "language", "fr")
         response = self.client.get("/chat/conversations")
         self.assertContains(response, "dominique : Appel démarré")
-
-
-class SystemCallLabelTests(TestCase):
-    def test_labels_follow_the_active_language(self):
-        ended = {"state": "ended", "duration_seconds": 300, "duration_label": "5 min"}
-        with translation.override("fr"):
-            self.assertEqual(system_call_label(ended), "Appel terminé - 5 min")
-            self.assertEqual(system_call_label({"state": "active"}), "Appel démarré")
-        with translation.override("en"):
-            self.assertEqual(system_call_label(ended), "Call ended - 5 min")
-
-    def test_duration_is_formatted_for_the_reader_not_as_stored(self):
-        ended = {"state": "ended", "duration_seconds": 45, "duration_label": "45s"}
-        with translation.override("fr"):
-            self.assertEqual(call_duration_label(ended), "45 s")
-        with translation.override("en"):
-            self.assertEqual(call_duration_label(ended), "45s")
-
-    def test_stored_texts_stay_in_the_source_language(self):
-        with translation.override("fr"):
-            self.assertEqual(_render_system_call_body("active"), "Call started")
-            self.assertEqual(_render_system_call_body("ended", 45), "Call ended - 45s")
 
 
 class MemberRoleLabelTests(TestCase):

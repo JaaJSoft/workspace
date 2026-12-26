@@ -43,14 +43,10 @@
   @sse:chat-member-removed.dot.window="handleSSEMemberRemoved($event.detail)"
   @sse:chat-member-left.dot.window="handleSSEMemberLeft($event.detail)"
   @sse:chat-member-updated.dot.window="handleSSEMemberUpdated($event.detail)"
-  @sse:chat-call-started.dot.window="onCallStarted($event.detail)"
-  @sse:chat-call_participant-joined.dot.window="onCallParticipantJoined($event.detail)"
-  @sse:chat-call_participant-left.dot.window="onCallParticipantLeft($event.detail)"
-  @sse:chat-call_participant-updated.dot.window="onCallParticipantUpdated($event.detail)"
-  @sse:chat-call-ended.dot.window="onCallEnded($event.detail)"
-  @sse:chat-call_signal-sent.dot.window="onCallSignal($event.detail)"
-  @sse:chat-call_diagnostic_signal-sent.dot.window="onCallDiagnosticSignal($event.detail)"
-  @chat-run-diagnostic.window="openDiagnostic()"
+  @sse:calls-call-started.dot.window="onCallChanged($event.detail)"
+  @sse:calls-call-ended.dot.window="onCallChanged($event.detail)"
+  @sse:calls-participant-joined.dot.window="onCallChanged($event.detail)"
+  @sse:calls-participant-left.dot.window="onCallChanged($event.detail)"
   @keydown.window="
   if ($event.altKey && $event.key === 'n') { $event.preventDefault(); showNewConversationDialog(); }
   if (($event.ctrlKey || $event.metaKey) && $event.key === 'f' && activeConversation) { $event.preventDefault(); toggleSearchPanel(); }
@@ -109,7 +105,7 @@
           >
             {# Below lg these actions are the bar at the bottom of the list, where Preferences opens as a dialog. #}
             <div>
-              {% include "ui/partials/preferences_popover.html" with component="chatPreferences()" content="chat/ui/partials/_preferences_content.html" accent="text-module" button_class="hover:text-module" close_on_event="chat-run-diagnostic" %}
+              {% include "ui/partials/preferences_popover.html" with component="chatPreferences()" content="chat/ui/partials/_preferences_content.html" accent="text-module" button_class="hover:text-module" close_on_event="call-diagnostic" %}
             </div>
             {% if ai_enabled %}
               <button
@@ -237,56 +233,6 @@
         </ul>
       </div>
 
-      <!-- Passive call banner. The call itself lives in the dedicated room tab;
-         here we only reflect server state and offer Join / Return to room. -->
-      <div
-        x-show="callBannerAction()"
-        x-cloak
-        data-testid="call-banner"
-        class="border-t border-base-300 px-3 py-2 mb-2"
-      >
-        <div
-          x-show="!sidebarCollapsed()"
-          x-cloak
-          class="rounded-lg border border-base-300 bg-base-100 p-2 flex flex-col gap-2"
-        >
-          <div class="flex items-center gap-2">
-            <i data-lucide="phone-call" class="w-4 h-4 text-success shrink-0"></i>
-            <div class="flex flex-col min-w-0 leading-tight flex-1">
-              <span class="text-xs font-semibold text-success">{% translate "Call in progress" %}</span>
-              <span
-                class="text-[0.6rem] text-base-content/60 truncate"
-                x-text="callParticipantCountLabel()"
-              ></span>
-            </div>
-          </div>
-          {% translate "Return to room" as return_to_room_label %}
-          {% translate "Join call" as join_call_label %}
-          <button
-            type="button"
-            class="btn btn-xs btn-success gap-1"
-            @click="openCallRoom(callSession && callSession.conversation_id)"
-          >
-            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-            <span
-              x-text="callBannerAction() === 'return' ? '{{ return_to_room_label|escapejs }}' : '{{ join_call_label|escapejs }}'"
-            ></span>
-          </button>
-        </div>
-        <ul x-show="sidebarCollapsed()" x-cloak class="menu p-0 w-full">
-          <li class="list-none flex justify-center">
-            <button
-              type="button"
-              class="flex items-center justify-center w-10 h-10 p-0! rounded-lg text-success hover:bg-success/10 transition-colors"
-              @click="openCallRoom(callSession && callSession.conversation_id)"
-              title="{% translate 'Open voice room' %}"
-            >
-              <i data-lucide="phone-call" class="w-5 h-5 shrink-0"></i>
-            </button>
-          </li>
-        </ul>
-      </div>
-
       {% comment %}
         Bottom actions. The desktop pair follows the collapsed preference; the
         phone pair is always the full width of the list, and Preferences there
@@ -334,6 +280,7 @@
 
 {% block content %}
   {% include "chat/ui/partials/conversation_pane.html" %}
+  {% include "calls/ui/partials/diagnostic.html" %}
 {% endblock %}
 
 {% block extra_scripts %}

@@ -358,6 +358,8 @@ jobs:
             min_coverage: 45
           - module: dashboard
             min_coverage: 95
+          - module: calls
+            min_coverage: 95
           - module: notifications
             min_coverage: 80
     steps:
@@ -439,6 +441,7 @@ jobs:
           - module: calendar
           - module: mail
           - module: common
+          - module: calls
           - module: dashboard
           - module: imports
     steps:

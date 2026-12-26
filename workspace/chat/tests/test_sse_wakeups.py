@@ -6,7 +6,6 @@ is the one of a process without Redis: whoever announces wakes its streams.
 """
 
 from unittest.mock import MagicMock, patch
-from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -15,7 +14,6 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from workspace.chat.models import Conversation, ConversationMember
-from workspace.chat.services.call_signaling import send_signal
 from workspace.chat.services.posting import post_message
 from workspace.chat.sse_provider import ChatSSEProvider
 from workspace.core import sse_hub
@@ -86,15 +84,6 @@ class ChatWakeUpTests(TestCase):
         self.assertIn('"type":"chat.typing.started"', stream)
         self.assertIn('"username":"alice"', stream)
         self.assertNotIn('"type":"chat.unread.changed"', stream)
-
-    def test_a_call_signal_reaches_its_peer_without_the_chat_queries(self):
-        with self.captureOnCommitCallbacks(execute=True):
-            send_signal(uuid4(), self.bob.id, self.alice, {"type": "candidate"})
-
-        with self.assertNumQueries(0):
-            stream = self._bobs_stream()
-
-        self.assertIn('"type":"chat.call_signal.sent"', stream)
 
     def test_a_message_still_reaches_the_other_member(self):
         with self.captureOnCommitCallbacks(execute=True):

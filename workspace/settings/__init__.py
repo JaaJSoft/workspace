@@ -23,6 +23,7 @@ from .api import *  # noqa: F403
 from .apps import *  # noqa: F403
 from .base import *  # noqa: F403
 from .cache import *  # noqa: F403
+from .calls import *  # noqa: F403
 from .celery import *  # noqa: F403
 from .chat import *  # noqa: F403
 from .db import *  # noqa: F403

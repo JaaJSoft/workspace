@@ -38,9 +38,9 @@
  * instead of resizing the element, so a sidebar mixing pictures and initials
  * stays aligned.
  *
- * index.html / room.html load this in <head> without `defer`, so the element
- * upgrades while the document parses and the server-rendered sidebar avatars
- * never flash unstyled.
+ * The page loads this in <head> without `defer`, so the element upgrades while
+ * the document parses and the server-rendered sidebar avatars never flash
+ * unstyled.
  */
 
 /**

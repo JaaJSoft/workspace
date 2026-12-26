@@ -153,16 +153,19 @@ SPECTACULAR_SETTINGS = {
             "description": "Public endpoints for guest poll participation.",
         },
         {
+            "name": "Calls",
+            "description": (
+                "Audio and video calls: who is in each, their connections, and "
+                "the chat of the call."
+            ),
+        },
+        {
             "name": "Chat - Conversations",
             "description": "Direct and group conversations: membership, read state, pins, avatars, schedules, and goals.",
         },
         {
             "name": "Chat - Messages",
             "description": "Messages within a conversation: sending, editing, reactions, pins, threads, and search.",
-        },
-        {
-            "name": "Chat - Calls",
-            "description": "Audio/video call signaling and state.",
         },
         {
             "name": "Chat - Attachments",

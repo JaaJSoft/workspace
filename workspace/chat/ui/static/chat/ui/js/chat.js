@@ -30,7 +30,6 @@ function chatApp(currentUserId) {
     ...chatBotMixin(),
     ...chatInputMixin(),
     ...chatCallMixin(),
-    ...chatCallDiagnosticMixin(),
     ...chatRecorderMixin(),
 
     // ── Init: orchestrates first paint and global listeners ─
@@ -39,37 +38,8 @@ function chatApp(currentUserId) {
       // on browsers that cannot record.
       this.initRecorder();
 
-      // React to room presence from other tabs of this browser: re-sync the
-      // banner so Join/Return reflects reality immediately.
-      try {
-        this._callChannel = new BroadcastChannel('chat-call');
-        this._callChannel.onmessage = (e) => {
-          const d = e.data || {};
-          if (d.type === 'room-open' || d.type === 'room-closed') {
-            if (this.activeConversation && this.activeConversation.uuid === d.conversationId && typeof this._refreshCallState === 'function') {
-              this._refreshCallState();
-              if (d.type === 'room-closed') {
-                // The server-side leave may still be in-flight; re-check after a
-                // short delay so the banner clears without waiting on SSE.
-                setTimeout(() => { try { this._refreshCallState(); } catch (e) {} }, 1200);
-              }
-            }
-          }
-        };
-      } catch (e) { /* unsupported: server state still drives the banner */ }
-
-      // Whenever the open conversation changes (initial load, F5, navigation),
-      // sync the call banner so an already-ongoing call is joinable - SSE events
-      // only fire for calls that start while you are already here.
-      this.$watch('activeConversation', () => this._syncCallBanner?.());
-
-      // Clean up an in-progress call when the page goes away (navigating to
-      // another module, reload, tab close) so others are not left waiting for
-      // the ~1 min stale-call sweep.
-      window.addEventListener('pagehide', () => { if (this.inCall) this._leaveBeacon?.(); });
-
-      // Apply the user's call-sound preference to the audio engine.
-      this._initCallSounds?.();
+      // The events only tell of the calls that begin while the page is open.
+      this.$watch('activeConversation?.uuid', () => this.refreshCall());
 
       // Keep listening for cross-component updates fired by the
       // preferences popover/dialog.
@@ -167,7 +137,7 @@ function chatApp(currentUserId) {
       // An unpin made while the stream was down is not replayed to it.
       this.loadPinnedMessages(this.activeConversation.uuid);
       this._refreshCurrentMessages();
-      this._syncCallBanner();
+      this.refreshCall();
     },
 
     // ── Sidebar collapse ───────────────────────────────────

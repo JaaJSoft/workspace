@@ -8,7 +8,7 @@ stored once for every member.
 
 from django.utils.translation import gettext, ngettext
 
-from .calls import system_call_label
+from .call_labels import system_call_label
 
 CALL = "call"
 MEMBER_ADDED = "member_added"

@@ -57,7 +57,7 @@ A timeline of the photos and videos you already keep in Files, ordered by the da
 <p align="center"><sub>Screenshot photos licensed CC BY 2.0 by their authors: see the <a href="docs/images/CREDITS.md">credits</a>.</sub></p>
 
 ### [Chat](docs/chat/)
-Direct and group conversations with live delivery, threads, mentions, reactions, read receipts, attachments and voice messages. Built-in audio and video calls with screen sharing, per-conversation notification levels and group admins.
+Direct and group conversations with live delivery, threads, mentions, reactions, read receipts, attachments and voice messages. Built-in [audio and video calls](docs/calls/) with screen sharing, per-conversation notification levels and group admins.
 
 <p align="center">
   <img src="docs/images/chat_2.png" width="49%" alt="A thread">
@@ -232,7 +232,7 @@ The same variables configure every deployment, whatever sets them: a ConfigMap a
 
 To add AI, set `AI_API_KEY` and `AI_MODEL`. For a self-hosted LLM, point `AI_BASE_URL` to LM Studio or vLLM and still give `AI_API_KEY` a value, any one: AI stays off without it.
 
-The most common variables are listed below. [`.env.example`](.env.example) has more, annotated: AI model tiers, web search (SearXNG), OpenID Connect, OAuth2 mail providers, Web Push (VAPID) and chat calls (STUN/TURN). The settings of one module are on its page in [`docs/`](docs/), those of the processes in [Processes](docs/deployments/README.md#processes).
+The most common variables are listed below. [`.env.example`](.env.example) has more, annotated: AI model tiers, web search (SearXNG), OpenID Connect, OAuth2 mail providers, Web Push (VAPID) and calls (STUN/TURN). The settings of one module are on its page in [`docs/`](docs/), those of the processes in [Processes](docs/deployments/README.md#processes).
 
 | Variable               | Description                                       | Default                      |
 |------------------------|---------------------------------------------------|------------------------------|

@@ -34,8 +34,7 @@ function load({ putResolves = true, putOk = true, immediateTimers = false } = {}
       }
       return { ok: true, json: async () => ({ value: {} }) };
     },
-    // The factory reads the call-sounds seed at construction, and every write
-    // broadcasts a change event.
+    // Every write broadcasts a change event.
     document: { getElementById: () => null },
     CustomEvent: class {
       constructor(type, init) {
@@ -136,13 +135,4 @@ test('updateChatPref puts the whole cache with the changed key', () => {
   assert.equal(puts.length, 1);
   assert.equal(puts[0].url, '/api/v1/settings/chat/preferences');
   assert.equal(JSON.parse(puts[0].body).value.composerMode, 'markdown');
-});
-
-test('call sounds have a setting of their own', () => {
-  const h = load();
-  h.app.saveCallSounds(false);
-  const puts = h.puts();
-  assert.equal(puts.length, 1);
-  assert.equal(puts[0].url, '/api/v1/settings/chat/call_sounds');
-  assert.deepStrictEqual(JSON.parse(puts[0].body), { value: false });
 });

@@ -3,7 +3,7 @@ import json
 from django import template
 
 from workspace.ai.services.reasoning import ReasoningEffort
-from workspace.chat.services.calls import call_duration_label
+from workspace.chat.services.call_labels import call_duration_label
 from workspace.chat.services.interactions import question_to_show
 from workspace.chat.services.person_section import person_conversations
 from workspace.chat.services.rendering import DIAGRAM_LANGUAGE

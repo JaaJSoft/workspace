@@ -4,11 +4,7 @@ import logging
 
 from celery import shared_task
 
-from workspace.common.task_priority import (
-    BACKGROUND_PRIORITY,
-    INTERACTIVE_PRIORITY,
-    NORMAL_PRIORITY,
-)
+from workspace.common.task_priority import BACKGROUND_PRIORITY, INTERACTIVE_PRIORITY
 
 from .models import Message
 from .services.link_preview import attach_previews
@@ -53,14 +49,3 @@ def fetch_link_previews(message_uuid: str, urls: list[str]):
         logger.warning("fetch_link_previews: message %s not found", message_uuid)
         return
     attach_previews(message, urls)
-
-
-@shared_task(name="chat.end_stale_calls", priority=NORMAL_PRIORITY, ignore_result=True)
-def end_stale_calls():
-    """Reap call sessions whose participants all stopped sending heartbeats."""
-    from .services.calls import end_stale_calls as _end_stale_calls
-
-    count = _end_stale_calls()
-    if count:
-        logger.info("end_stale_calls: ended %s stale call(s)", count)
-    return count

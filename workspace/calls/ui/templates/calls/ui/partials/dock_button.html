@@ -1,0 +1,35 @@
+{% comment %}
+  A round button of the dock of a call that is on or off.
+
+  Params:
+    on_expr                  Alpine expression, whether it is on
+    onclick                  Alpine expression a click runs
+    label_on / label_off     what a click does while it is on, and off
+    icon_on / icon_off       Lucide names
+    class_on / class_off     its colour, "btn-module" on and "btn-neutral" off
+                             by default
+    show_expr                optional Alpine expression, false leaves it out
+    count_expr               optional Alpine expression, a number shown on the
+                             button when there is one
+{% endcomment %}
+<button
+  type="button"
+  class="btn btn-circle border-0 relative"
+  :class="{{ on_expr }} ? '{{ class_on|default:'btn-module'|escapejs }}' : '{{ class_off|default:'btn-neutral'|escapejs }}'"
+  {% if show_expr %}x-show="{{ show_expr }}"{% endif %}
+  :title="{{ on_expr }} ? '{{ label_on|escapejs }}' : '{{ label_off|escapejs }}'"
+  :aria-label="{{ on_expr }} ? '{{ label_on|escapejs }}' : '{{ label_off|escapejs }}'"
+  @click="{{ onclick }}"
+>
+  <i
+    :data-lucide="{{ on_expr }} ? '{{ icon_on|escapejs }}' : '{{ icon_off|escapejs }}'"
+    class="w-5 h-5"
+  ></i>
+  {% if count_expr %}
+    <span
+      x-show="{{ count_expr }}"
+      x-text="{{ count_expr }}"
+      class="badge badge-error badge-xs absolute -top-1 -right-1"
+    ></span>
+  {% endif %}
+</button>

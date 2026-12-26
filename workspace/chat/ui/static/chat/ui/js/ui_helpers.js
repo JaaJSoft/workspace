@@ -1,11 +1,5 @@
-// Shared UI helpers used by both the chat page (chatApp) and the voice room
-// (chatRoomApp): viewport checks, the active composer ref, autoresize, and
-// display/date formatting. Kept in a mixin so both factories expose them.
-
-// The name to show for a user as the API and the stream describe one.
-window.chatUserName = function chatUserName(user) {
-  return `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username;
-};
+// UI helpers of the chat page: viewport checks, the active composer ref,
+// autoresize, and display/date formatting.
 
 window.chatUiHelpersMixin = function chatUiHelpersMixin() {
   return {
@@ -38,28 +32,12 @@ window.chatUiHelpersMixin = function chatUiHelpersMixin() {
     },
 
     memberDisplayName(member) {
-      const u = member.user;
-      const full = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
-      return full || u.username;
+      return window.userDisplayName(member.user);
     },
 
     // "N pins" badge of the pinned-messages banner.
     pinnedCountLabel(count) {
       return interpolate(ngettext('%(count)s pin', '%(count)s pins', count), { count }, true);
-    },
-
-    // Text of the join-call banner, with the participant count once known.
-    callBannerLabel(participantCount) {
-      if (!participantCount) return gettext('Call in progress');
-      return interpolate(
-        ngettext(
-          'Call in progress - %(count)s participant',
-          'Call in progress - %(count)s participants',
-          participantCount,
-        ),
-        { count: participantCount },
-        true,
-      );
     },
 
     autoResize(el) {

@@ -1,0 +1,124 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: workspace\n"
+"POT-Creation-Date: 2026-12-26 12:32+0000\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n == 0 || n == 1) ? 0 : n != 0 && n % "
+"1000000 == 0 ? 1 : 2;\n"
+
+#: ui/static/calls/ui/js/call_page.js
+msgid "Could not join the call."
+msgstr "Impossible de rejoindre l’appel."
+
+#: ui/static/calls/ui/js/call_page.js
+msgid "Microphone permission is required to join a call."
+msgstr "L’accès au micro est nécessaire pour rejoindre un appel."
+
+#: ui/static/calls/ui/js/call_page.js
+msgid "You left the call."
+msgstr "Vous avez quitté l’appel."
+
+#: ui/static/calls/ui/js/call_page.js
+msgid ""
+"You are no longer in the call: it was opened on another page, or the "
+"connection was lost."
+msgstr ""
+"Vous n’êtes plus dans l’appel : vous l’avez ouvert sur une autre page, ou la "
+"connexion a été perdue."
+
+#: ui/static/calls/ui/js/call_page.js
+msgid "%(count)s participant"
+msgid_plural "%(count)s participants"
+msgstr[0] "%(count)s participant"
+msgstr[1] "%(count)s de participants"
+msgstr[2] "%(count)s participants"
+
+#: ui/static/calls/ui/js/call_page.js
+msgid "Camera permission is required to turn on video."
+msgstr "L’accès à la caméra est nécessaire pour activer la vidéo."
+
+#: ui/static/calls/ui/js/call_page.js
+msgid "Could not send the message."
+msgstr "Impossible d’envoyer le message."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Microphone access"
+msgstr "Accès au micro"
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Network / ICE servers"
+msgstr "Réseau / serveurs ICE"
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Server relay + WebRTC loopback"
+msgstr "Relais serveur + boucle WebRTC"
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Connection problem detected. Calls may not work here."
+msgstr ""
+"Problème de connexion détecté. Les appels risquent de ne pas fonctionner ici."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Everything works. Your connection is ready for calls."
+msgstr "Tout fonctionne. Votre connexion est prête pour les appels."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Calls should work, but some checks need attention."
+msgstr ""
+"Les appels devraient fonctionner, mais certaines vérifications demandent "
+"votre attention."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Requesting microphone..."
+msgstr "Demande d’accès au micro..."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Microphone unavailable or permission denied."
+msgstr "Micro indisponible ou accès refusé."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Microphone captured."
+msgstr "Micro accessible."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Gathering ICE candidates..."
+msgstr "Collecte des candidats ICE..."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "TURN reachable."
+msgstr "TURN joignable."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "STUN reachable (no TURN)."
+msgstr "STUN joignable (sans TURN)."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Local network only."
+msgstr "Réseau local uniquement."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "No candidates gathered."
+msgstr "Aucun candidat collecté."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Connecting through the server..."
+msgstr "Connexion via le serveur..."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Server relay OK, but the media connection timed out (NAT/firewall?)."
+msgstr "Relais serveur OK, mais la connexion média a expiré (NAT/pare-feu ?)."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "No response from the server relay."
+msgstr "Aucune réponse du relais serveur."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Connected end-to-end through the server."
+msgstr "Connecté de bout en bout via le serveur."
+
+#: ui/static/calls/ui/js/diagnostic.js
+msgid "Server relay OK. Establishing media..."
+msgstr "Relais serveur OK. Établissement de la connexion média..."

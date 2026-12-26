@@ -2,7 +2,7 @@
 
 const assert = require('node:assert');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
 const { clockGlobals } = require('../../../common/tests/js/clock');
 
 // Stub matchMedia so the script loads without a real browser.
@@ -13,7 +13,10 @@ const matchMediaStub = (q) => ({
   removeEventListener: () => {},
 });
 
-const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/ui_helpers.js', {
+const ctx = loadScripts([
+  'workspace/users/ui/static/users/ui/js/user_name.js',
+  'workspace/chat/ui/static/chat/ui/js/ui_helpers.js',
+], {
   matchMedia: matchMediaStub,
   getUserLocale: () => 'en-US',
   ...clockGlobals(),
@@ -23,22 +26,10 @@ test('chatUiHelpersMixin is exposed on window', () => {
   assert.equal(typeof ctx.chatUiHelpersMixin, 'function');
 });
 
-test('memberDisplayName returns full name when available', () => {
+test('a member goes by the name of the user they are', () => {
   const h = ctx.chatUiHelpersMixin();
   const result = h.memberDisplayName({ user: { first_name: 'Alice', last_name: 'Dupont', username: 'alice' } });
   assert.equal(result, 'Alice Dupont');
-});
-
-test('memberDisplayName falls back to username when names are blank', () => {
-  const h = ctx.chatUiHelpersMixin();
-  const result = h.memberDisplayName({ user: { first_name: '', last_name: '', username: 'alice42' } });
-  assert.equal(result, 'alice42');
-});
-
-test('memberDisplayName falls back to username when first_name is absent', () => {
-  const h = ctx.chatUiHelpersMixin();
-  const result = h.memberDisplayName({ user: { username: 'bob' } });
-  assert.equal(result, 'bob');
 });
 
 test('formatDate returns a non-empty string for valid ISO date', () => {
@@ -99,11 +90,4 @@ test('pinnedCountLabel picks the plural form for the count', () => {
   const h = ctx.chatUiHelpersMixin();
   assert.equal(h.pinnedCountLabel(1), '1 pin');
   assert.equal(h.pinnedCountLabel(3), '3 pins');
-});
-
-test('callBannerLabel names the participant count once known', () => {
-  const h = ctx.chatUiHelpersMixin();
-  assert.equal(h.callBannerLabel(0), 'Call in progress');
-  assert.equal(h.callBannerLabel(1), 'Call in progress - 1 participant');
-  assert.equal(h.callBannerLabel(4), 'Call in progress - 4 participants');
 });

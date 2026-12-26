@@ -276,33 +276,3 @@ test('leaving is taking oneself off the members', async () => {
   ]);
   assert.equal(app.conversations.length, 0);
 });
-
-test('a call the API answers is kept as the page tracks it, participants named by user id', () => {
-  const ctx = loadScripts([`${JS}ui_helpers.js`, `${JS}call.js`]);
-
-  const call = ctx.chatCallFromApi(
-    {
-      is_active: true,
-      uuid: 's1',
-      started_by: { id: 1 },
-      started_at: '2026-11-29T21:41:17Z',
-      media_kind: 'audio',
-      participants: [
-        { user: { id: 1, username: 'alex', first_name: 'Alex', last_name: 'Martin' }, media_state: { audio: true } },
-        { user: { id: 2, username: 'sam', first_name: '', last_name: '' }, media_state: { audio: false } },
-      ],
-    },
-    'c1',
-  );
-
-  assert.equal(call.session_id, 's1');
-  assert.equal(call.conversation_id, 'c1');
-  assert.equal(call.started_by, 1);
-  assert.equal(
-    JSON.stringify(call.participants),
-    JSON.stringify([
-      { user_id: 1, display_name: 'Alex Martin', media_state: { audio: true } },
-      { user_id: 2, display_name: 'sam', media_state: { audio: false } },
-    ]),
-  );
-});

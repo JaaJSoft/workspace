@@ -7,10 +7,6 @@ from workspace.core.events import ActorField, Event, user_summary
 
 from .services.conversations import member_user_ids
 
-# How long a WebRTC signal is worth handing over: past it, the negotiation it
-# belongs to has been given up or started again.
-_SIGNAL_LIFETIME = 30
-
 
 class _AboutAMessage(Event):
     """Told to the people of the message's conversation."""
@@ -223,89 +219,3 @@ class UnreadChanged(Event):
 
     total = serializers.IntegerField()
     conversations = serializers.DictField(child=serializers.IntegerField())
-
-
-class _AboutACall(Event):
-    """Told to the people of the call's conversation."""
-
-    @staticmethod
-    def recipients(session, context):
-        return member_user_ids(session.conversation_id)
-
-
-class CallStarted(_AboutACall):
-    type = "chat.call.started"
-
-    uuid = serializers.UUIDField()
-    conversation = serializers.UUIDField(source="conversation_id")
-    started_by = ActorField()
-    media_kind = serializers.CharField()
-
-
-class CallEnded(_AboutACall):
-    type = "chat.call.ended"
-
-    uuid = serializers.UUIDField()
-    duration = serializers.SerializerMethodField()
-    duration_label = serializers.SerializerMethodField()
-
-    def get_duration(self, session) -> int:
-        return self.context["duration"]
-
-    def get_duration_label(self, session) -> str:
-        return self.context["duration_label"]
-
-
-class _AboutAParticipant(_AboutACall):
-    """Who is concerned is the ``user`` handed to ``emit()``: it is not the
-    actor when the server drops someone whose page went away."""
-
-    call = serializers.UUIDField(source="uuid")
-    user = serializers.SerializerMethodField()
-
-    def get_user(self, session) -> dict:
-        return user_summary(self.context["user"])
-
-
-class _WithMediaState(_AboutAParticipant):
-    media_state = serializers.SerializerMethodField()
-
-    def get_media_state(self, session) -> dict:
-        return self.context["media_state"]
-
-
-class CallParticipantJoined(_WithMediaState):
-    type = "chat.call_participant.joined"
-
-
-class CallParticipantUpdated(_WithMediaState):
-    type = "chat.call_participant.updated"
-    skip_actor = True
-
-
-class CallParticipantLeft(_AboutAParticipant):
-    type = "chat.call_participant.left"
-
-
-class CallSignalSent(Event):
-    """A WebRTC signal for one peer, named by ``to`` in ``emit()``."""
-
-    type = "chat.call_signal.sent"
-    ephemeral = True
-    lifetime = _SIGNAL_LIFETIME
-
-    call = serializers.UUIDField()
-    sender = ActorField()
-    signal = serializers.JSONField()
-
-
-class CallDiagnosticSignalSent(Event):
-    """A signal of the connection diagnostic, echoed to whoever sent it."""
-
-    type = "chat.call_diagnostic_signal.sent"
-    ephemeral = True
-    lifetime = _SIGNAL_LIFETIME
-
-    lane = serializers.CharField()
-    signal = serializers.JSONField()
-    run_id = serializers.CharField()

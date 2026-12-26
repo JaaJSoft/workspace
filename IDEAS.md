@@ -241,8 +241,6 @@ Personal videos stay in Photos and Files, where the work is making them play eve
   - the cascade delete with the group (archive instead);
   - the "reader = member" assumption, once previews exist;
   - per-message read receipts past N members.
-- [ ] **Calls v2** - an optional SFU past 6 participants (LiveKit, as a separate service), persistent voice rooms, raised hands, camera and screen share together (L)
-- [ ] **Meetings with external guests** - split PR #983: guests and `participant_key` on calls first, then a meeting chat that is a regular conversation - #912 (L)
 - [ ] **Bots in group conversations** - a bot identity with its own rights, or replies only the asker sees. Same base as background research - #803 (L)
 - [ ] **Attachments stored in Files** - in the group's folder, counted in quotas and searchable; see #1719 (L)
 - [ ] **Import from Slack, Mattermost, Discord and Rocket.Chat** (L)
@@ -254,6 +252,13 @@ Personal videos stay in Photos and Files, where the work is making them play eve
 - [ ] **Shared helpers** - for the 28 copies of the "not a member" check and the 7 message querysets; split `info_panel.html` (S/M)
 - [ ] **Archive rather than purge** abandoned conversations (S)
 - [ ] **Coverage** - raise the 55% floor (S)
+
+### Calls
+
+- [ ] **Meetings with external guests** - #912 (L), in steps:
+  1. A call that no conversation hosts, started on its own or from a calendar event.
+  2. Guests who come in from a link, through a waiting room, after TURN credentials that expire (#1725) and limits per address (#1704).
+- [ ] **Calls v2** - an optional SFU past 6 participants (LiveKit, as a separate service), persistent voice rooms, raised hands, camera and screen share together (L)
 
 ### Files
 
@@ -663,7 +668,6 @@ Personal videos stay in Photos and Files, where the work is making them play eve
   - #1175 first: it unlocks instance email;
   - #1412 and #1475;
   - #1468, on the availability service;
-  - #983, to split;
   - #1353, with the Vault batch;
   - #1188.
 

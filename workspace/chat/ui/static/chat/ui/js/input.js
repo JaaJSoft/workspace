@@ -263,9 +263,9 @@ window.chatInputMixin = function chatInputMixin() {
       });
     },
 
-    // What the conversation pane needs wired once its host mounts, on the
-    // chat page and in the call room alike: the emoji picker, Save to Files
-    // from the attachment viewer, and the requests to repaint the messages.
+    // What the conversation pane needs wired once its host mounts: the emoji
+    // picker, Save to Files from the attachment viewer, and the requests to
+    // repaint the messages.
     listenToConversationPane() {
       // Save-to-files from attachment viewer modal
       window.addEventListener('chat-save-attachment-to-files', (e) => {
@@ -713,12 +713,12 @@ window.chatInputMixin = function chatInputMixin() {
     typingText() {
       const users = this.activeTypingUsers();
       if (users.length === 0) return '';
-      const first = window.chatUserName(users[0]);
+      const first = window.userDisplayName(users[0]);
       if (users.length === 1) return interpolate(gettext('%(name)s is typing'), { name: first }, true);
       if (users.length === 2) {
         return interpolate(
           gettext('%(name)s and %(other)s are typing'),
-          { name: first, other: window.chatUserName(users[1]) },
+          { name: first, other: window.userDisplayName(users[1]) },
           true,
         );
       }

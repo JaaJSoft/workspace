@@ -1,0 +1,14 @@
+{# What the user chooses for their calls, drawn by the tag call_preferences. #}
+{% load i18n %}
+{% translate "Call sounds" as call_sounds_label %}
+<div x-data="{ sounds: {{ sounds|yesno:'true,false' }} }">
+  {% include "ui/partials/pref_toggle.html" with label=call_sounds_label state="sounds" change="sounds = $event.target.checked; saveUserSetting('calls', 'sounds', sounds).catch(() => {})" accent="toggle-module" only %}
+</div>
+<button
+  type="button"
+  class="btn btn-ghost btn-sm w-full justify-start gap-2 hover:text-module"
+  @click="$dispatch('call-diagnostic'); $el.closest('dialog')?.close()"
+>
+  <i data-lucide="activity" class="w-4 h-4 text-module"></i>
+  <span class="text-sm">{% translate "Test call connection" %}</span>
+</button>

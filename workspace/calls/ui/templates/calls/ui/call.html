@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% load i18n static %}
+
+{% block title %}{{ call.source_name }} - {% translate "Call" %} - Workspace{% endblock %}
+
+{# The hue of the chat, whose conversations open it: a call has no module tile. #}
+{% block body_class %}module-sky bg-base-200 h-dvh overflow-hidden{% endblock %}
+
+{% block body %}
+  <main
+    class="h-full flex flex-col"
+    x-data="callPage('{{ call.uuid|escapejs }}', {{ sounds|yesno:'true,false' }})"
+    @sse:calls-participant-joined.dot.window="onJoined($event.detail)"
+    @sse:calls-participant-updated.dot.window="onUpdated($event.detail)"
+    @sse:calls-participant-left.dot.window="onLeft($event.detail)"
+    @sse:calls-signal-sent.dot.window="onSignal($event.detail)"
+    @sse:calls-message-sent.dot.window="onSaid($event.detail)"
+    @pagehide.window="leave()"
+  >
+    <header class="flex items-center gap-2 px-4 py-2 text-sm shrink-0">
+      <h1 class="font-semibold truncate">{{ call.source_name }}</h1>
+      <template x-if="stage === 'in'">
+        <p class="text-base-content/70 shrink-0 tabular-nums">
+          <span x-text="participantCount()"></span>
+          <span aria-hidden="true">&middot;</span>
+          <span x-text="duration()"></span>
+        </p>
+      </template>
+    </header>
+
+    <template x-if="stage === 'joining'">
+      <div
+        class="flex-1 flex flex-col items-center justify-center gap-3 text-base-content/60"
+      >
+        <span class="loading loading-spinner"></span>
+        <p class="text-sm">{% translate "Joining the call..." %}</p>
+      </div>
+    </template>
+
+    <template x-if="stage === 'out'">
+      <div class="flex-1 empty-state">
+        <i data-lucide="phone-off" class="empty-state-icon"></i>
+        <p class="empty-state-title max-w-md" x-text="why"></p>
+        <div class="flex flex-wrap justify-center gap-2 mt-2">
+          <button type="button" class="btn btn-module btn-sm" @click="join()">{% translate "Join again" %}</button>
+          <a href="{{ call.source_url }}" class="btn btn-ghost btn-sm">
+            {% blocktranslate trimmed with name=call.source_name %}
+              Back to {{ name }}
+            {% endblocktranslate %}
+          </a>
+        </div>
+      </div>
+    </template>
+
+    <template x-if="stage === 'in'">
+      <div class="flex-1 min-h-0 flex flex-col">
+        <div class="flex-1 min-h-0 flex relative">
+          <section class="flex-1 min-w-0 relative">
+            <div
+              class="absolute inset-0 px-4 grid gap-3 grid-cols-[repeat(var(--wide),minmax(0,1fr))] portrait:grid-cols-[repeat(var(--tall),minmax(0,1fr))]"
+              :class="spotlight() ? 'grid-rows-[minmax(0,1fr)_6rem]' : 'auto-rows-fr'"
+              :style="columns()"
+            >
+              <template x-for="person in participants" :key="person.uuid">
+                {% include "calls/ui/partials/tile.html" %}
+              </template>
+            </div>
+            <template x-if="!others().length">
+              <div class="absolute inset-0 pointer-events-none empty-state">
+                <i data-lucide="users" class="empty-state-icon"></i>
+                <p class="empty-state-title">{% translate "Waiting for others to join..." %}</p>
+              </div>
+            </template>
+          </section>
+          <aside
+            x-show="chatOpen"
+            class="absolute inset-0 z-20 lg:static lg:w-80 lg:rounded-xl lg:mr-4 bg-base-100 flex flex-col"
+          >
+            {% include "calls/ui/partials/chat.html" %}
+          </aside>
+        </div>
+
+        <footer class="flex justify-center gap-3 p-3 shrink-0">
+          {% include "calls/ui/partials/dock_button.html" with on_expr="media.audio" onclick="toggleMicrophone()" label_on=_("Mute") label_off=_("Unmute") icon_on="mic" icon_off="mic-off" class_on="btn-neutral" class_off="btn-error" only %}
+          {% include "calls/ui/partials/dock_button.html" with on_expr="media.video" onclick="toggleVideo('video')" label_on=_("Turn camera off") label_off=_("Turn camera on") icon_on="video" icon_off="video-off" only %}
+          {% include "calls/ui/partials/dock_button.html" with on_expr="media.screen" onclick="toggleVideo('screen')" label_on=_("Stop sharing") label_off=_("Share screen") icon_on="screen-share-off" icon_off="screen-share" show_expr="canShareScreen" only %}
+          {% include "calls/ui/partials/dock_button.html" with on_expr="chatOpen" onclick="toggleChat()" label_on=_("Close the chat") label_off=_("Open the chat") icon_on="message-square" icon_off="message-square" count_expr="unread" only %}
+          <button
+            type="button"
+            class="btn btn-neutral btn-circle border-0"
+            title="{% translate 'Connection diagnostic' %}"
+            aria-label="{% translate 'Connection diagnostic' %}"
+            @click="$dispatch('call-diagnostic')"
+          >
+            <i data-lucide="activity" class="w-5 h-5"></i>
+          </button>
+          <button
+            type="button"
+            class="btn btn-error btn-circle border-0"
+            title="{% translate 'Leave call' %}"
+            aria-label="{% translate 'Leave call' %}"
+            @click="leave(); window.close()"
+          >
+            <i data-lucide="phone-off" class="w-5 h-5"></i>
+          </button>
+        </footer>
+      </div>
+    </template>
+  </main>
+
+  {% include "calls/ui/partials/diagnostic.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+  {# The API, the mesh and the audio level come with the diagnostic. #}
+  <script src="{% static 'calls/ui/js/sounds.js' %}"></script>
+  <script src="{% static 'calls/ui/js/call_page.js' %}"></script>
+{% endblock %}

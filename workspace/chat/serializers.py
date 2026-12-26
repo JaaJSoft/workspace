@@ -28,7 +28,6 @@ from .models import (
 )
 from .services.avatar import conversation_avatar_initial
 from .services.bot_tasks import can_manage_bot_task
-from .services.call_signaling import DIAGNOSTIC_LANES
 from .services.conversations import members_allow_clear
 from .services.sending import MAX_FILES
 
@@ -609,54 +608,3 @@ class ScheduledMessageSerializer(_BotTaskSerializer):
                     }
                 )
         return attrs
-
-
-class CallMediaStateSerializer(serializers.Serializer):
-    """What a participant sends. One they said nothing of is left out."""
-
-    audio = serializers.BooleanField(required=False)
-    video = serializers.BooleanField(required=False)
-    screen = serializers.BooleanField(required=False)
-
-
-class CallParticipantSerializer(serializers.Serializer):
-    user = UserSummarySerializer()
-    media_state = CallMediaStateSerializer(
-        help_text="What the participant last said they send."
-    )
-
-
-class CallSerializer(serializers.Serializer):
-    """The call of a conversation. Without one, ``is_active`` is false and
-    every other key is null or empty."""
-
-    is_active = serializers.BooleanField()
-    uuid = serializers.UUIDField(allow_null=True)
-    started_by = UserSummarySerializer(allow_null=True)
-    started_at = InstantField(allow_null=True)
-    media_kind = serializers.CharField(allow_null=True)
-    participants = CallParticipantSerializer(many=True)
-
-
-class CallJoinSerializer(serializers.Serializer):
-    call = CallSerializer()
-    ice_servers = serializers.ListField(
-        child=serializers.DictField(), help_text="What a WebRTC connection is given."
-    )
-
-
-class CallSignalSerializer(serializers.Serializer):
-    recipient = serializers.IntegerField(help_text="The id of the member to signal.")
-    signal = serializers.DictField()
-
-
-class CallHeartbeatSerializer(serializers.Serializer):
-    media_state = CallMediaStateSerializer(
-        required=False, default=None, allow_null=True
-    )
-
-
-class CallDiagnosticSignalSerializer(serializers.Serializer):
-    lane = serializers.ChoiceField(choices=sorted(DIAGNOSTIC_LANES))
-    signal = serializers.DictField()
-    run_id = serializers.CharField()

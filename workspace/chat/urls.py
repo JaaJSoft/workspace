@@ -3,7 +3,6 @@ from django.urls import path
 from .views import (
     attachments,
     avatar,
-    calls,
     conversations,
     goals,
     messages,
@@ -147,37 +146,6 @@ urlpatterns = [
         f"{ATTACHMENT}/save-to-files",
         attachments.AttachmentSaveToFilesView.as_view(),
         name="chat-attachment-save-to-files",
-    ),
-    # Calls
-    path(
-        "api/v1/chat/call/diagnostic/signal",
-        calls.CallDiagnosticSignalView.as_view(),
-        name="chat-call-diagnostic-signal",
-    ),
-    path(
-        f"{IN_CONVERSATION}/call",
-        calls.CallStateView.as_view(),
-        name="chat-call-state",
-    ),
-    path(
-        f"{IN_CONVERSATION}/call/join",
-        calls.CallJoinView.as_view(),
-        name="chat-call-join",
-    ),
-    path(
-        f"{IN_CONVERSATION}/call/leave",
-        calls.CallLeaveView.as_view(),
-        name="chat-call-leave",
-    ),
-    path(
-        f"{IN_CONVERSATION}/call/signal",
-        calls.CallSignalView.as_view(),
-        name="chat-call-signal",
-    ),
-    path(
-        f"{IN_CONVERSATION}/call/heartbeat",
-        calls.CallHeartbeatView.as_view(),
-        name="chat-call-heartbeat",
     ),
     # What an assistant does on its own
     path(

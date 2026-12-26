@@ -269,19 +269,24 @@ class _Level:
     def row(self, pk, name, node_type):
         """The row of the level that holds *name*, to act on.
 
-        None when it no longer does: it was renamed, moved or deleted since
-        the walk read the names, and the next run finds it where it is now.
+        None when it no longer does: it, or a folder above it, was renamed,
+        moved or deleted since the walk read the names, and the next run finds
+        it where it is now. The whole path is compared: what happens to a
+        folder above changes nothing else on the row.
 
         To call in the transaction that acts on the row, which it locks: a
         move takes the bytes to their new place and commits after, and a row
         read in between still names the old one.
         """
         row = user_files_qs(self.walk.user).select_for_update().filter(pk=pk).first()
-        if row is not None and (
-            (row.parent_id, row.name, row.node_type)
-            == (self.parent_pk, name, node_type)
-        ):
-            return row
+        if row is not None:
+            row.owner = self.walk.user  # known, and live_path would query it
+            if (row.parent_id, row.node_type, live_path(row)) == (
+                self.parent_pk,
+                node_type,
+                f"{self.storage_prefix}/{name}",
+            ):
+                return row
         self.walk.index.discard(self.parent_pk, name, node_type)
         return None
 

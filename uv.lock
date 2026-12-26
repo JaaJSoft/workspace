@@ -1006,14 +1006,14 @@ wheels = [
 
 [[package]]
 name = "django-unfold"
-version = "0.112.0"
+version = "0.113.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3e/c7/52444bdfcea14986a573c70f6b6e98b5fa640242ee4fa6a2104983ec190f/django_unfold-0.112.0.tar.gz", hash = "sha256:ced2ed9cbc27d908a79ba6c0c48f9fc5b9503ca1b80a2cd80206dc4865ef9fc8", size = 1177005, upload-time = "2026-12-07T08:28:31.202Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/d8/2ec6a5ee12c7e44cba88fb16f8313cc72be02e4c519913ed140bf76714f1/django_unfold-0.113.0.tar.gz", hash = "sha256:7af03dde67072bd7f934a3764646dc21153a36a2af60243a88559cef10f507b8", size = 1192846, upload-time = "2026-12-21T08:41:32.079Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0b/1c/4bf61ee81eb46781a545db040a0d4f497029a89a7af421e94289f43c915c/django_unfold-0.112.0-py3-none-any.whl", hash = "sha256:e814dade2a057f2e6579c6378a2104f581879159e68f9412f0700d9c38b044cc", size = 1307710, upload-time = "2026-12-07T08:28:29.986Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/45/931c6a660c5bfa2cb337024ebb8f572e9eb47f6efcbe39ceec0868adabf1/django_unfold-0.113.0-py3-none-any.whl", hash = "sha256:5740c4b313fbb91cdc519598d1faef61c0125e2d18ad71f9c8aa42f4015d895b", size = 1333470, upload-time = "2026-12-21T08:41:30.81Z" },
 ]
 
 [[package]]
@@ -3914,7 +3914,7 @@ requires-dist = [
     { name = "django-prometheus", specifier = ">=2.6.0.dev26" },
     { name = "django-redis", specifier = ">=7.0.0" },
     { name = "django-rest-knox", specifier = ">=6.0.0" },
-    { name = "django-unfold", specifier = ">=0.112.0" },
+    { name = "django-unfold", specifier = ">=0.113.0" },
     { name = "djangorestframework", specifier = "==3.18.3" },
     { name = "drf-spectacular", specifier = "==0.30.0" },
     { name = "fastembed", specifier = ">=0.10.0" },

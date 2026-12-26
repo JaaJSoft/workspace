@@ -30,6 +30,7 @@ function build({ others = [], answers = {}, devices = {}, sounds = true } = {}) 
   const seen = {
     requests: [], mesh: [], cues: [], alerts: [], captured: [],
     volume: 0,
+    closed: false,
     sent: (path) => seen.requests.filter((request) => request.path === path),
   };
   const replies = {
@@ -59,6 +60,7 @@ function build({ others = [], answers = {}, devices = {}, sounds = true } = {}) 
     Date,
     setInterval: (...args) => setInterval(...args),
     clearInterval: (...args) => clearInterval(...args),
+    close: () => { seen.closed = true; },
     MediaStream: FakeStream,
     AudioContext: class {
       // A page nobody clicked in may only listen once it has a microphone.
@@ -199,6 +201,42 @@ test('leaving lets go of everything the page held', async () => {
   assert.equal(seen.requests[0].method, 'DELETE');
   assert.equal(seen.requests[0].keepalive, true);
   assert.equal(seen.cues.at(-1), 'leave');
+});
+
+// Leaves with the button of the page. The server takes its time: it answers
+// when the test calls `answered`.
+async function leaveAndClose() {
+  let answerLeaving;
+  const { page, seen } = await enter({
+    answers: {
+      '/participants/p2': () => new Promise((resolve) => {
+        answerLeaving = () => resolve(answer(204));
+      }),
+    },
+  });
+  const leaving = page.leaveAndClose();
+  return { page, seen, answered: () => { answerLeaving(); return leaving; } };
+}
+
+test('the tab closes once the server knows its person left', async () => {
+  const { page, seen, answered } = await leaveAndClose();
+  await settled();
+  assert.equal(page.stage, 'out');
+  assert.equal(seen.closed, false, 'the request could go with the tab');
+
+  await answered();
+
+  assert.equal(seen.closed, true);
+});
+
+test('the tab stays when its person came in again before the answer', async () => {
+  const { page, seen, answered } = await leaveAndClose();
+  await page.join();
+
+  await answered();
+
+  assert.equal(page.stage, 'in');
+  assert.equal(seen.closed, false);
 });
 
 test('a page that is out has nothing left to say when it closes', async () => {

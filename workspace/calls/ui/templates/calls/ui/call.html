@@ -99,7 +99,7 @@
             class="btn btn-error btn-circle border-0"
             title="{% translate 'Leave call' %}"
             aria-label="{% translate 'Leave call' %}"
-            @click="leave(); window.close()"
+            @click="leaveAndClose()"
           >
             <i data-lucide="phone-off" class="w-5 h-5"></i>
           </button>

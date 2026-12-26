@@ -123,9 +123,20 @@
         cue('join');
       },
 
-      leave(why = gettext('You left the call.')) {
-        if (this.me) callsApi.send(`/participants/${this.me}`, { method: 'DELETE', keepalive: true });
+      // Settled once the server has answered.
+      async leave(why = gettext('You left the call.')) {
+        const answer = this.me
+          && callsApi.send(`/participants/${this.me}`, { method: 'DELETE', keepalive: true });
         this._out(why);
+        await answer;
+      },
+
+      // A tab that closes itself right after making a request can take it along,
+      // `keepalive` or not: this one waits for the answer.
+      async leaveAndClose() {
+        await this.leave();
+        // Unless the person came in again meanwhile.
+        if (this.stage === 'out') window.close();
       },
 
       _out(why) {

@@ -7,6 +7,7 @@ window.mailRulesMixin = function mailRulesMixin() {
     async showRules(account) {
       this.rulesAccount = account;
       this.rulesEditing = null;
+      this.rulesCancelApply();
       this.rulesList = [];
       this.rulesSearch = '';
 
@@ -84,7 +85,7 @@ window.mailRulesMixin = function mailRulesMixin() {
         add_label: gettext('Add label'),
         remove_label: gettext('Remove label'),
         move_to_folder: gettext('Move to folder'),
-        delete: gettext('Delete'),
+        delete: gettext('Move to trash'),
       }[type] || type || '';
     },
 

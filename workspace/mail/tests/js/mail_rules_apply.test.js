@@ -199,3 +199,26 @@ test('a rule made from a message belongs to the account of the message', async (
   assert.deepEqual({ ...app.rulesForm.simpleCondition }, { field: 'from', op: 'equals', value: 'alice@example.com' });
   assert.equal(app.rulesEditing.name, 'From Alice');
 });
+
+test('opening the dialog leaves the apply view of another account', async () => {
+  const { fetchImpl } = recordingFetch();
+  const app = makeApp(fetchImpl);
+  Object.assign(app, { folders: { 'acc-2': [] }, labelsLoaded: true, rulesApplyResult: { matched: 7 } });
+
+  await app.showRules({ uuid: 'acc-2' });
+
+  assert.equal(app.rulesApplying, null);
+  assert.equal(app.rulesApplyFolderId, '');
+  assert.equal(app.rulesApplyResult, null);
+});
+
+test('a rule that moves to trash is listed and found under that name', () => {
+  const app = makeApp(recordingFetch().fetchImpl);
+  const conditions = { field: 'from', op: 'equals', value: 'a' };
+  const rule = { uuid: 'r', name: 'Newsletters', conditions, actions: [{ type: 'delete' }] };
+  app.rulesList = [rule, { uuid: 's', name: 'Other', conditions, actions: [{ type: 'star' }] }];
+
+  assert.match(app.rulesDescribe(rule), /Move to trash/);
+  app.rulesSearch = 'trash';
+  assert.deepEqual(Array.from(app.filteredRulesList(), (r) => r.uuid), ['r']);
+});

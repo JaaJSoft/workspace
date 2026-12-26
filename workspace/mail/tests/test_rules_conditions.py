@@ -106,6 +106,11 @@ class TextConditionTests(_BaseConditionTests):
     def test_folder_equals(self):
         self.assertTrue(evaluate_node(_node("folder", "equals", "Inbox"), self.msg))
 
+    def test_a_blank_value_stored_before_it_was_refused_matches_nothing(self):
+        for op in ("contains", "starts_with", "ends_with", "matches_regex"):
+            with self.subTest(op=op):
+                self.assertFalse(evaluate_node(_node("from", op, ""), self.msg))
+
     def test_in_list_match_any(self):
         self.assertTrue(
             evaluate_node(

@@ -96,6 +96,7 @@ function makeSavingApp(answer = () => ({ ok: true, status: 201, json: async () =
     rulesAccount: { uuid: 'acc-1' },
     rulesEditing: null,
     rulesForm: { mode: 'simple', error: '', saving: false },
+    rulesLabels: () => [{ uuid: 'lbl-1', name: 'Urgent' }, { uuid: 'lbl-2', name: 'Later' }],
     $nextTick: (fn) => fn(),
     async _loadRules() { reloads += 1; },
   });
@@ -208,4 +209,111 @@ test('a rule refused with nothing to read says it could not be saved', async () 
   await app.rulesSave();
 
   assert.equal(app.rulesForm.error, 'Could not save.');
+});
+
+// ----- What the simple form can hold -----
+
+const MARK_READ = [{ type: 'mark_read' }];
+
+function openRule(conditions, actions = MARK_READ) {
+  const saving = makeSavingApp();
+  saving.app.rulesOpenForm({ uuid: 'rule-1', name: 'r', is_enabled: true, is_final: false, conditions, actions });
+  return saving;
+}
+
+async function savedAfterRename({ app, requests }) {
+  app.rulesEditing.name = 'renamed';
+  await app.rulesSave();
+  const { conditions, actions } = requests[0].body;
+  return { conditions, actions };
+}
+
+test('renaming a rule keeps its conditions and actions, whatever they hold', async () => {
+  const from = { field: 'from', op: 'contains', value: 'Bob' };
+  const rules = [
+    [from, 'simple'],
+    [{ ...from, case_sensitive: false }, 'simple', from],
+    [{ ...from, case_sensitive: true }, 'advanced'],
+    [{ type: 'any', conditions: [from] }, 'advanced'],
+    [{ field: 'from', op: 'in_list', value: ['a@x.com', 'b@x.com'] }, 'simple'],
+    [{ field: 'from', op: 'in_list', value: ['Doe, Jane'] }, 'advanced'],
+    [{ field: 'is_starred', op: 'is_true' }, 'simple'],
+  ];
+  for (const [conditions, mode, stored = conditions] of rules) {
+    const saving = openRule(conditions);
+    assert.equal(saving.app.rulesForm.mode, mode, JSON.stringify(conditions));
+    assert.deepEqual(await savedAfterRename(saving), { conditions: stored, actions: MARK_READ });
+  }
+});
+
+test('a rule on a label that is gone does not take the first label', async () => {
+  const actions = [{ type: 'add_label', label_id: 'deleted' }];
+  const saving = openRule({ field: 'from', op: 'equals', value: 'a' }, actions);
+
+  assert.equal(saving.app.rulesForm.mode, 'advanced');
+  assert.deepEqual((await savedAfterRename(saving)).actions, actions);
+});
+
+test('the simple form is refused for a rule it cannot show, which is kept', async () => {
+  const conditions = { type: 'all', conditions: [
+    { field: 'from', op: 'contains', value: 'a' },
+    { field: 'is_starred', op: 'is_true' },
+  ] };
+  const actions = [{ type: 'star' }, { type: 'mark_read' }];
+  const saving = openRule(conditions, actions);
+
+  saving.app.rulesSetMode('simple');
+
+  assert.equal(saving.app.rulesForm.mode, 'advanced');
+  assert.match(saving.app.rulesForm.error, /Simple mode/);
+  assert.deepEqual(await savedAfterRename(saving), { conditions, actions });
+});
+
+test('switching to the simple form shows what the JSON says', () => {
+  const { app } = openRule({ field: 'from', op: 'contains', value: 'a', case_sensitive: true });
+  app.rulesForm.advancedConditionsText = '{"field": "from", "op": "in_list", "value": ["a@x.com", "b@x.com"]}';
+  app.rulesForm.advancedActionsText = '[{"type": "add_label", "label_id": "lbl-2"}]';
+
+  app.rulesSetMode('simple');
+
+  assert.equal(app.rulesForm.mode, 'simple');
+  assert.equal(app.rulesForm.error, '');
+  assert.deepEqual({ ...app.rulesForm.simpleCondition }, { field: 'from', op: 'in_list', value: 'a@x.com, b@x.com' });
+  assert.deepEqual({ ...app.rulesForm.simpleAction }, { type: 'add_label', label_id: 'lbl-2' });
+});
+
+test('JSON that cannot be read keeps the advanced form open', () => {
+  const { app } = openRule({ type: 'any', conditions: [] });
+  app.rulesForm.advancedConditionsText = '{"type": ';
+
+  app.rulesSetMode('simple');
+
+  assert.equal(app.rulesForm.mode, 'advanced');
+  assert.equal(app.rulesForm.error, 'Invalid JSON');
+});
+
+test('the values typed for "in list" are sent as a list', async () => {
+  const { app, requests } = makeSavingApp();
+  app.rulesOpenForm();
+  app.rulesForm.simpleCondition = { field: 'from', op: 'in_list', value: ' a@x.com, b@x.com,, ' };
+
+  await app.rulesSave();
+
+  assert.deepEqual(requests[0].body.conditions, { field: 'from', op: 'in_list', value: ['a@x.com', 'b@x.com'] });
+});
+
+test('an action on a label starts with the first label, and keeps the one picked', () => {
+  const { app } = makeSavingApp();
+  app.rulesOpenForm();
+  app.rulesOnActionTypeChange();
+  assert.equal(app.rulesForm.simpleAction.label_id, undefined);
+
+  app.rulesForm.simpleAction.type = 'add_label';
+  app.rulesOnActionTypeChange();
+  assert.equal(app.rulesForm.simpleAction.label_id, 'lbl-1');
+
+  app.rulesForm.simpleAction.label_id = 'lbl-2';
+  app.rulesForm.simpleAction.type = 'remove_label';
+  app.rulesOnActionTypeChange();
+  assert.equal(app.rulesForm.simpleAction.label_id, 'lbl-2');
 });

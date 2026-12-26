@@ -1,10 +1,11 @@
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from workspace.common.tests.meanwhile import written_meanwhile
 from workspace.projects.models import Label, TaskStatus
 from workspace.projects.serializers import LabelSerializer, TaskStatusSerializer
 
-from .base import ProjectTestMixin, written_meanwhile
+from .base import ProjectTestMixin
 
 
 class LabelApiTests(ProjectTestMixin, APITestCase):

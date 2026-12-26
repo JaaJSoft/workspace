@@ -193,6 +193,21 @@ def costly_pattern(node: LeafCondition | GroupCondition) -> str | None:
     return None
 
 
+def has_blank_value(node: LeafCondition | GroupCondition) -> bool:
+    """Whether a text condition of the tree has nothing to look for.
+
+    Asked when a rule is written: every text contains the empty string, so a
+    value left out would match every message.
+    """
+    if isinstance(node, GroupCondition):
+        return any(has_blank_value(child) for child in node.conditions)
+    if node.op not in TEXT_OPS:
+        return False
+    if node.op == "in_list":
+        return not node.value or not all(entry.strip() for entry in node.value)
+    return not node.value.strip()
+
+
 def unreadable_pattern(node: LeafCondition | GroupCondition) -> str | None:
     """The first ``matches_regex`` value of the tree that is no regular
     expression, None when there is none.

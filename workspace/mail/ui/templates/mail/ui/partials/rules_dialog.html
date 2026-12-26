@@ -249,11 +249,13 @@
                 <option :value="o" x-text="rulesOpLabel(o)"></option>
               </template>
             </select>
+            {% translate "Separate values with commas" as list_placeholder %}
             <input
               x-show="rulesNeedsValue(rulesForm.simpleCondition.op)"
               type="text"
               class="input input-sm min-w-0 w-full"
               x-model="rulesForm.simpleCondition.value"
+              :placeholder="rulesForm.simpleCondition.op === 'in_list' ? '{{ list_placeholder|escapejs }}' : ''"
             />
           </div>
 
@@ -262,6 +264,7 @@
             <select
               class="select select-sm w-full sm:w-44 sm:shrink-0"
               x-model="rulesForm.simpleAction.type"
+              @change="rulesOnActionTypeChange()"
             >
               <option value="mark_read">{% translate "Mark as read" %}</option>
               <option value="mark_unread">{% translate "Mark as unread" %}</option>
@@ -315,22 +318,16 @@
               <p class="text-base-content/70 mb-2">
                 {% translate "A condition is either a single check (leaf) or a group combining multiple checks with AND/OR." %}
               </p>
-              <div
+              <pre
                 class="font-mono bg-base-100 border border-base-300 rounded-sm p-2 mb-2 whitespace-pre-wrap"
-              >
-                {"field": "from", "op": "contains", "value": "@news.com"}
-              </div>
-              <div
-                class="font-mono bg-base-100 border border-base-300 rounded-sm p-2 whitespace-pre-wrap"
-              >
-                {"type": "all", "conditions": [
-                {"field": "from", "op": "contains", "value": "@github.com"},
-                {"type": "any", "conditions": [
-                {"field": "subject", "op": "contains", "value": "[review]"},
-                {"field": "is_starred", "op": "is_true"}
-                ]}
-                ]}
-              </div>
+              >{"field": "from", "op": "contains", "value": "@news.com"}</pre>
+              <pre class="font-mono bg-base-100 border border-base-300 rounded-sm p-2 whitespace-pre-wrap">{"type": "all", "conditions": [
+  {"field": "from", "op": "contains", "value": "@github.com"},
+  {"type": "any", "conditions": [
+    {"field": "subject", "op": "contains", "value": "[review]"},
+    {"field": "is_starred", "op": "is_true"}
+  ]}
+]}</pre>
             </div>
             <div>
               <div class="font-semibold mb-1">{% translate "Available fields" %}</div>
@@ -360,15 +357,11 @@
             </div>
             <div>
               <div class="font-semibold mb-1">{% translate "Actions (flat list)" %}</div>
-              <div
-                class="font-mono bg-base-100 border border-base-300 rounded-sm p-2 whitespace-pre-wrap"
-              >
-                [
-                {"type": "add_label", "label_id": "&lt;uuid&gt;"},
-                {"type": "mark_read"},
-                {"type": "move_to_folder", "folder_id": "&lt;uuid&gt;"}
-                ]
-              </div>
+              <pre class="font-mono bg-base-100 border border-base-300 rounded-sm p-2 whitespace-pre-wrap">[
+  {"type": "add_label", "label_id": "&lt;uuid&gt;"},
+  {"type": "mark_read"},
+  {"type": "move_to_folder", "folder_id": "&lt;uuid&gt;"}
+]</pre>
               <p class="text-base-content/70 mt-2">
                 {% blocktranslate trimmed %}
                   Types: <span class="font-mono">add_label, remove_label</span>

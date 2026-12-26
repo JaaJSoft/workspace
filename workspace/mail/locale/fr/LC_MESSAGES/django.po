@@ -100,6 +100,10 @@ msgstr ""
 "restent dans les limites."
 
 #: serializers.py
+msgid "Give each text condition a value to look for."
+msgstr "Indiquez une valeur à rechercher dans chaque condition sur du texte."
+
+#: serializers.py
 #, python-format
 msgid "This is not a valid regular expression: %(pattern)s"
 msgstr "Cette expression régulière n’est pas valide : %(pattern)s"
@@ -1032,6 +1036,10 @@ msgstr "Simple"
 msgctxt "rule editor mode"
 msgid "Advanced"
 msgstr "Avancé"
+
+#: ui/templates/mail/ui/partials/rules_dialog.html
+msgid "Separate values with commas"
+msgstr "Séparez les valeurs par des virgules"
 
 #: ui/templates/mail/ui/partials/rules_dialog.html
 msgid "Rule name"

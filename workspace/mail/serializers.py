@@ -35,6 +35,7 @@ from .services.network_policy import mail_network_policy
 from .services.rules.schema import (
     SchemaError,
     costly_pattern,
+    has_blank_value,
     parse_actions,
     parse_conditions,
     unreadable_pattern,
@@ -880,6 +881,10 @@ def _validate_conditions(value):
                 "the tree depth and total leaf count are within limits."
             )
         ) from None
+    if has_blank_value(node):
+        raise serializers.ValidationError(
+            _("Give each text condition a value to look for.")
+        )
     # Before unreadable_pattern compiles: the compilation is what a costly
     # pattern turns against the process.
     pattern = costly_pattern(node)

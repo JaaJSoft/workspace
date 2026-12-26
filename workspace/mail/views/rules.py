@@ -1,6 +1,7 @@
 import logging
 
 from django.db import transaction
+from django.db.models import Max
 from django.http import Http404
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -69,8 +70,11 @@ class MailRuleListView(ListCreateAPIView):
         with transaction.atomic():
             # Creates of one account queue on its row, so each counts the last.
             list(MailAccount.objects.select_for_update().filter(pk=account.pk))
-            # After the others: rules stacked at position 0 have no order.
-            serializer.save(position=MailRule.objects.filter(account=account).count())
+            # After the others, whose positions have gaps once one is deleted.
+            last = MailRule.objects.filter(account=account).aggregate(
+                last=Max("position")
+            )["last"]
+            serializer.save(position=0 if last is None else last + 1)
 
 
 @extend_schema(tags=["Mail - Rules"])

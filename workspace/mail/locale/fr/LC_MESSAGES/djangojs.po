@@ -381,6 +381,10 @@ msgid "Invalid JSON"
 msgstr "JSON non valide"
 
 #: ui/static/mail/ui/js/mail_rules_form.js
+msgid "Simple mode cannot show this whole rule: edit it here."
+msgstr "Le mode Simple ne peut pas afficher toute cette règle : modifiez-la ici."
+
+#: ui/static/mail/ui/js/mail_rules_form.js
 msgid "Network error - please retry."
 msgstr "Erreur réseau - veuillez réessayer."
 

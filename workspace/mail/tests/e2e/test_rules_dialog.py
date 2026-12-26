@@ -103,3 +103,90 @@ class RulesEditFormPreselectTests(PlaywrightTestCase):
             }""",
             arg=str(rule.uuid),
         )
+
+
+class RulesFormShowsWhatItSavesTests(PlaywrightTestCase):
+    """What the simple form displays is what its Save stores."""
+
+    FIELD = 'select[x-model="rulesForm.simpleCondition.field"]'
+    OP = 'select[x-model="rulesForm.simpleCondition.op"]'
+    VALUE = 'input[x-model="rulesForm.simpleCondition.value"]'
+    ACTION = 'select[x-model="rulesForm.simpleAction.type"]'
+    LABEL = 'select[x-model="rulesForm.simpleAction.label_id"]'
+
+    def setUp(self):
+        super().setUp()
+        self.user = self.create_user(username="alice")
+        self.account = MailAccount.objects.create(
+            owner=self.user,
+            email="alice@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="alice@example.com",
+        )
+
+    def _open(self):
+        self.login_as(self.user)
+        self.page.goto(f"{self.live_server_url}/mail")
+        self.page.wait_for_function(
+            "() => window.Alpine && document.querySelector('[x-data=\"mailApp()\"]')"
+        )
+        self.page.evaluate(
+            """async (uuid) => {
+              const app = Alpine.$data(document.querySelector('[x-data="mailApp()"]'));
+              await app.showRules(app.accounts.find(a => a.uuid === uuid));
+            }""",
+            str(self.account.uuid),
+        )
+        return self.page.locator("#mail-rules-dialog")
+
+    def _save(self, dialog):
+        dialog.get_by_role("button", name="Save").click()
+        expect(dialog.get_by_role("button", name="Edit rule")).to_be_visible()
+        return MailRule.objects.get()
+
+    def test_the_label_shown_first_is_the_one_saved(self):
+        dialog = self._open()
+        dialog.get_by_role("button", name="New rule").click()
+        dialog.get_by_placeholder("Rule name").fill("Label it")
+        dialog.locator(self.VALUE).fill("news@example.com")
+        dialog.locator(self.ACTION).select_option("add_label")
+
+        label = self.user.mail_labels.order_by("position", "name").first()
+        expect(dialog.locator(self.LABEL)).to_have_value(str(label.uuid))
+        rule = self._save(dialog)
+
+        self.assertEqual(
+            rule.actions, [{"type": "add_label", "label_id": str(label.uuid)}]
+        )
+
+    def test_the_simple_form_opens_on_what_the_json_says(self):
+        MailRule.objects.create(
+            account=self.account,
+            name="Case",
+            conditions={
+                "field": "subject",
+                "op": "ends_with",
+                "value": "Now",
+                "case_sensitive": True,
+            },
+            actions=[{"type": "star"}],
+        )
+        dialog = self._open()
+        dialog.get_by_role("button", name="Edit rule").click()
+        simple = dialog.get_by_role("button", name="Simple", exact=True)
+        conditions = dialog.locator(
+            'textarea[x-model="rulesForm.advancedConditionsText"]'
+        )
+
+        simple.click()
+        expect(dialog.get_by_text("Simple mode cannot show")).to_be_visible()
+        expect(conditions).to_be_visible()
+
+        conditions.fill('{"field": "date", "op": "less_than", "value": "2026-01-01"}')
+        simple.click()
+
+        expect(dialog.locator(self.FIELD)).to_have_value("date")
+        expect(dialog.locator(self.OP)).to_have_value("less_than")
+        expect(dialog.locator(self.VALUE)).to_have_value("2026-01-01")
+        expect(dialog.locator(self.ACTION)).to_have_value("star")

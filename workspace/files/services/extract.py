@@ -6,7 +6,8 @@ Security guardrails:
 - Symlink entries are silently skipped.
 - Total uncompressed bytes and total entry count are capped (zip-bomb defence).
 - Each entry commits on its own, so the extraction never holds the database
-  writer while it decompresses; a failure hard-deletes what it had created.
+  writer while it decompresses, hashes or stores one; a failure or a
+  cancellation deletes for good what it had created.
 """
 
 import logging
@@ -23,7 +24,7 @@ from workspace.common.text import caseless
 from ..models import File
 from ..queries import can_create_in
 from . import tree
-from .hard_delete import hard_delete_in_batches
+from .hard_delete import announcing_deletion, hard_delete_in_batches
 from .names import sibling_nodes
 from .quota import check_write_allowed, remaining_bytes
 from .refusals import (
@@ -45,10 +46,6 @@ class ArchiveTooLargeError(ValueError):
     case to HTTP 413 (Payload Too Large) instead of 400 (Bad Request) without
     relying on fragile substring matching of the message.
     """
-
-
-class ExtractionTargetGoneError(Exception):
-    """Raised when a folder the archive extracts into is trashed meanwhile."""
 
 
 class ArchiveTooManyEntriesError(ValueError):
@@ -131,15 +128,19 @@ def _stream_entry_to_tempfile(zf, info, leaf, total_bytes, max_bytes):
     return tmp, total_bytes
 
 
-def extract_zip(file_obj, dest_folder, *, acting_user):
+def extract_zip(file_obj, dest_folder, *, acting_user, checkpoint=None):
     """Extract a .zip archive into ``dest_folder``.
 
     ``dest_folder`` may be ``None`` to extract into the user's root (no parent).
+    *checkpoint* is called before every entry with the bytes of the archive
+    already behind, and may raise to stop there: like any failure, that takes
+    back what was extracted.
 
     Returns ``{'destination_uuid': str or None, 'files_created': int}``.
     Raises ``ValueError`` on bad MIME, zip-slip, oversize archives, corruption,
-    or an entry landing in a folder the user cannot edit, and
-    ``QuarantinedSource`` when the malware policy blocks the archive.
+    or an entry landing in a folder the user cannot edit,
+    ``QuarantinedSource`` when the malware policy blocks the archive, and
+    ``ParentGone`` when a folder it extracts into is trashed meanwhile.
     """
     if file_obj.node_type != File.NodeType.FILE:
         raise ValueError("Source is not a file")
@@ -176,7 +177,12 @@ def extract_zip(file_obj, dest_folder, *, acting_user):
                 # below - a zip header can lie, the running total cannot.
                 quota_remaining = remaining_bytes(owner=acting_user, group=dest_group)
 
+                bytes_read = 0
                 for info in entries:
+                    if checkpoint is not None:
+                        checkpoint(bytes_read)
+                    bytes_read += info.compress_size
+
                     if _is_symlink(info):
                         continue
                     if _is_unsafe_path(info.filename):
@@ -236,18 +242,17 @@ def extract_zip(file_obj, dest_folder, *, acting_user):
                                 group=dest_group,
                                 additional_bytes=tmp.size,
                             )
-                        with transaction.atomic():
-                            # Entries commit one by one: the folder may have
-                            # been trashed since the previous one.
-                            _lock_live_parent(parent)
-                            new_file = tree.create_file(
-                                acting_user,
-                                leaf,
-                                parent=parent,
-                                content=tmp,
-                                acting_user=acting_user,
-                                check_quota=False,
-                            )
+                        # In no transaction of ours: create_file hashes and
+                        # stores the bytes before it opens its own.
+                        new_file = tree.create_file(
+                            acting_user,
+                            leaf,
+                            parent=parent,
+                            content=tmp,
+                            acting_user=acting_user,
+                            check_quota=False,
+                            live_parent=True,
+                        )
                         created_pks.append(new_file.pk)
                     finally:
                         tmp.close()
@@ -256,7 +261,7 @@ def extract_zip(file_obj, dest_folder, *, acting_user):
                 # Half an archive is worse than none: take back every row
                 # created so far, and their blobs with them.
                 try:
-                    _take_back(created_pks)
+                    _take_back(created_pks, acting_user)
                 except Exception:
                     logger.exception("Could not take back a failed extraction")
                 raise
@@ -269,22 +274,19 @@ def extract_zip(file_obj, dest_folder, *, acting_user):
     }
 
 
-def _lock_live_parent(parent):
-    """Hold *parent* for the insert below it, refusing one trashed since."""
-    if parent is None:
-        return
-    live = (
-        File.objects.select_for_update(of=("self",))
-        .filter(pk=parent.pk, deleted_at__isnull=True)
-        .values_list("pk", flat=True)
-        .first()
-    )
-    if live is None:
-        raise ExtractionTargetGoneError
-
-
-def _take_back(created_pks):
+def _take_back(created_pks, acting_user):
     """Delete what a failed extraction created, and nothing else.
+
+    Every node was announced as it was created, so its end is too.
+    """
+    parents = dict(
+        File.objects.filter(pk__in=created_pks).values_list("pk", "parent_id")
+    )
+    announcing_deletion(parents, lambda: _delete_created(created_pks), acting_user)
+
+
+def _delete_created(created_pks):
+    """Delete the created files, then the created folders left empty.
 
     A created folder is visible as soon as it is committed, so someone may
     have put something in it meanwhile: it is only deleted once empty, and
@@ -314,8 +316,10 @@ def _take_back(created_pks):
                 folder.delete()
 
 
-def extract_item(user, node, parent):
+def extract_item(user, node, parent, *, checkpoint=None):
     """Extract the archive *node* into *parent* (None for the user's root).
+
+    *checkpoint* is handed to :func:`extract_zip`.
 
     Returns how many files came out. The reason an archive could not be read
     stays in the log: its entry names are the archive author's text.
@@ -324,13 +328,12 @@ def extract_item(user, node, parent):
     require_destination(user, parent)
     try:
         with refusals():
-            return extract_zip(node, parent, acting_user=user)["files_created"]
+            result = extract_zip(node, parent, acting_user=user, checkpoint=checkpoint)
+            return result["files_created"]
     except ArchiveTooLargeError as error:
         raise Refused(Refusal.ARCHIVE_TOO_LARGE) from error
     except ArchiveTooManyEntriesError as error:
         raise Refused(Refusal.ARCHIVE_TOO_MANY_ENTRIES) from error
-    except ExtractionTargetGoneError as error:
-        raise Refused(Refusal.TARGET) from error
     except ValueError as error:
         logger.info("Extracting %s refused: %s", scrub(str(node.pk)), scrub(str(error)))
         raise Refused(Refusal.ARCHIVE_INVALID) from error
@@ -365,6 +368,7 @@ def _ensure_folder_chain(parts, folder_cache, acting_user, created_pks):
                 segment,
                 parent=current,
                 acting_user=acting_user,
+                live_parent=True,
             )
             created_pks.append(existing.pk)
         folder_cache[next_key] = existing

@@ -45,6 +45,10 @@ class NameTaken(ValueError):
         super().__init__(FOLDER_NAME_TAKEN if held_by_folder else FILE_NAME_TAKEN)
 
 
+class ParentGone(Exception):
+    """The folder a node was to be created in is deleted or in the trash."""
+
+
 def _taken(owner, parent, name):
     conflict = find_node_conflict(owner, parent, name)
     return NameTaken(
@@ -161,7 +165,16 @@ def _place(storage, staged, node):
         storage.move(staged.name, destination, overwrite=True)
 
 
-def _insert(node, content):
+def _hold_live(parent):
+    """Hold *parent* for the insert below it, or raise ``ParentGone``."""
+    held = File.objects.select_for_update(of=("self",)).filter(
+        pk=parent.pk, deleted_at__isnull=True
+    )
+    if held.values_list("pk", flat=True).first() is None:
+        raise ParentGone
+
+
+def _insert(node, content, *, live_parent=False):
     """INSERT *node* over the bytes :func:`_staged` wrote out for it.
 
     Where the layout mirrors the tree the row goes first because it is what
@@ -174,6 +187,8 @@ def _insert(node, content):
     """
     field = File._meta.get_field("content")
     with transaction.atomic():
+        if live_parent and node.parent is not None:
+            _hold_live(node.parent)
         if isinstance(content, _Stored):
             node.content = content.name
         elif content is not None:
@@ -194,10 +209,15 @@ def _insert(node, content):
     return node
 
 
-def insert_node(node, content=None):
-    """INSERT *node* and put *content* in place, or raise ``NameTaken``."""
+def insert_node(node, content=None, *, live_parent=False):
+    """INSERT *node* and put *content* in place, or raise ``NameTaken``.
+
+    ``live_parent=True`` checks in the same transaction that the parent is
+    still out of the trash, and raises ``ParentGone`` when it is not: for a
+    long job, which picked the folder well before it writes into it.
+    """
     with _staged(content) as staged:
-        return _insert(node, staged)
+        return _insert(node, staged, live_parent=live_parent)
 
 
 def insert_node_keeping_both(node, content=None):

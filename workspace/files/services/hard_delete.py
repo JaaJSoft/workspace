@@ -13,7 +13,9 @@ pull in. Only primary keys are held for the whole tree.
 ``delete_for_good`` and ``delete_for_good_in_batches`` are what a deletion
 someone or something decided calls: they announce it. ``hard_delete_tree`` and
 ``hard_delete_in_batches`` only delete, for taking back rows nobody was told
-of (a copy or an extraction that failed halfway).
+of (a copy that failed halfway). A caller with a way of its own to delete rows
+that were announced (an extraction taken back) wraps it in
+``announcing_deletion``.
 """
 
 import logging
@@ -48,7 +50,7 @@ def delete_for_good(node, *, acting_user=None):
         # deleted one.
         node.delete()
 
-    _announcing(parents, delete, acting_user)
+    announcing_deletion(parents, delete, acting_user)
 
 
 def delete_for_good_in_batches(queryset, *, acting_user=None):
@@ -69,11 +71,14 @@ def delete_for_good_in_batches(queryset, *, acting_user=None):
         )
         parents.update(below)
         frontier = [pk for pk, _ in below]
-    _announcing(parents, lambda: hard_delete_in_batches(queryset), acting_user)
+    announcing_deletion(parents, lambda: hard_delete_in_batches(queryset), acting_user)
 
 
-def _announcing(parents, delete, acting_user):
+def announcing_deletion(parents, delete, acting_user):
     """Run *delete* on the rows of *parents*, and announce what is gone.
+
+    *parents* maps the pk of every row about to go to its parent's. A row
+    *delete* leaves in place is not announced.
 
     Also when it fails: a batch that committed before the failure took its
     rows away, and nobody would ever be told. Inside a transaction that then

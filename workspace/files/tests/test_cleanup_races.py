@@ -108,7 +108,7 @@ class ExtractionTakeBackRaceTests(TransactionTestCase):
         thread = in_thread(member_adds_a_file)
         self.assertTrue(inserted.wait(5))
         with mock.patch.object(Collector, "related_objects", commit_between):
-            _take_back([created.pk])
+            _take_back([created.pk], user)
         thread.join()
 
         theirs = File.objects.filter(name="theirs.txt")

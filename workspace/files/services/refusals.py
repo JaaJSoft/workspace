@@ -11,7 +11,7 @@ from enum import StrEnum
 
 from ..queries import can_create_in, get_permission, trash_permission
 from .locking import LockConflict, Relocated, StaleContent, conflicting_lock
-from .names import NameTaken
+from .names import NameTaken, ParentGone
 from .quota import QuotaExceeded
 from .scanning.policy import QuarantinedSource
 from .tree import GroupRootFolder, MovedMeanwhile
@@ -67,6 +67,8 @@ def refusals():
         raise Refused(Refusal.GROUP_ROOT) from error
     except NameTaken as error:
         raise Refused(Refusal.NAME_TAKEN) from error
+    except ParentGone as error:
+        raise Refused(Refusal.TARGET) from error
 
 
 def require_action(action_id, user, node, *, in_trash=False):

@@ -829,13 +829,33 @@ def continue_after(rule_text, dtstart, instant, tz=None):
     return "\n".join(out)
 
 
+def last_before(rule_text, dtstart, instant, tz=None):
+    """The last occurrence of *rule_text* before *instant*, or None.
+
+    None too when the series takes too long to walk that far.
+    """
+    rule = parse(rule_text, dtstart, tz)
+    if rule is None:
+        return None
+    last = None
+    try:
+        for index, occurrence in enumerate(rule):
+            if occurrence >= instant:
+                break
+            if index >= MAX_ITERATIONS:
+                return None
+            last = occurrence
+    except ValueError, TypeError, LookupError, OverflowError:
+        return None
+    return last
+
+
 def truncate_before(rule_text, instant, *, all_day=False):
     """Return *rule_text* rewritten so the series stops at or before *instant*.
 
     Used by the "this and all following occurrences" split. UNTIL is inclusive
     per RFC 5545, so the caller passes the last instant to KEEP, not the first
-    to drop - see ``event_scope._truncate_series``, which subtracts a second
-    from the split point.
+    to drop.
 
     COUNT is dropped wherever it appears: RFC 5545 forbids COUNT and UNTIL in
     the same RRULE, so a counted series has to be re-expressed as a dated one
@@ -887,7 +907,7 @@ def truncate_before(rule_text, instant, *, all_day=False):
                     # deleting a date the user wrote.
                     surviving.append(value)
                     continue
-                if occurrence < instant:
+                if occurrence <= instant:
                     surviving.append(value)
             if surviving:
                 out.append(f"{name}:" + ",".join(surviving))

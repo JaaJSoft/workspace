@@ -260,3 +260,23 @@ class TruncatedSeriesBoundTests(TestCase):
                 cancel_event(event, self.user, scope="future", original_start=seventh)
 
                 self.assertEqual(self._days_left(event), [1, 2, 3, 4, 5, 6])
+                # The picker shows the reader's day of the bound, and writes
+                # the end of that day back: it must be the last day kept.
+                until = to_simple(event.recurrence_rule)["until"]
+                self.assertEqual(
+                    until.astimezone(ZoneInfo(zone)).date(), date(2027, 1, 6)
+                )
+
+    def test_the_last_date_kept_may_be_an_added_one(self):
+        event = self._daily(datetime(2027, 1, 1, 9, tzinfo=UTC))
+        apply_rule(event, "RRULE:FREQ=WEEKLY\nRDATE:20270104T090000Z")
+        event.save()
+
+        cancel_event(
+            event,
+            self.user,
+            scope="future",
+            original_start=datetime(2027, 1, 8, 9, tzinfo=UTC),
+        )
+
+        self.assertEqual(self._days_left(event), [1, 4])

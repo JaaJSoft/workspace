@@ -17,6 +17,7 @@ from ..storage_layout import mirrors_tree, new_blob_key
 from . import bucket_usage
 from .folder_dates import touch_folders
 from .storage_ops import blob_held_elsewhere, drop_blob, unique_copy_name
+from .tree_locks import lock_in_tree
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,8 @@ def _insert(node, content, *, live_parent=False):
     """
     field = File._meta.get_field("content")
     with transaction.atomic():
+        # Before the path is read off the parent, here and in ``save``.
+        lock_in_tree(node.parent_id)
         if live_parent and node.parent is not None:
             _hold_live(node.parent)
         if isinstance(content, _Stored):

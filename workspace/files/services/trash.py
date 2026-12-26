@@ -30,6 +30,7 @@ from .hard_delete import delete_for_good
 from .refusals import refusals, require_action, require_unlocked
 from .trash_paths import trash_root_of
 from .tree import GroupRootFolder, is_group_root
+from .tree_locks import lock_in_tree, refresh_place
 
 
 def trash_item(user, node):
@@ -168,6 +169,8 @@ def trash_subtree(node, deleted_at=None):
     if deleted_at is None:
         deleted_at = timezone.now()
 
+    lock_in_tree(node.pk)
+    refresh_place(node)
     source = storage_ops.current_node_path(node)
     count = File.objects.filter(
         node._descendant_filter(),
@@ -192,8 +195,13 @@ def restore_subtree(node):
     back too, which is what ``_restore_parents`` already did in the
     database.
     """
-    if node.deleted_at is None and node.node_type != File.NodeType.FOLDER:
-        return 0
+    was_trashed = node.deleted_at is not None
+    lock_in_tree(node.pk)
+    refresh_place(node)
+    if node.deleted_at is None and (
+        was_trashed or node.node_type != File.NodeType.FOLDER
+    ):
+        return 0  # live, or restored by someone else since the caller read it
 
     root = trash_root_of(node)
     if root is not None and root.pk == node.pk:

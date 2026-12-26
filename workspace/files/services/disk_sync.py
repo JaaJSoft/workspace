@@ -49,6 +49,7 @@ from . import relocations, trash, tree
 from .names import NameTaken
 from .shortcuts import rename_aside
 from .storage_ops import unique_copy_name
+from .tree_locks import lock_in_tree
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +277,8 @@ class _Level:
         move takes the bytes to their new place and commits after, and a row
         read in between still names the old one.
         """
+        # With the folders above it first, which what acts on the row locks too.
+        lock_in_tree(pk)
         row = user_files_qs(self.walk.user).select_for_update().filter(pk=pk).first()
         if row is not None and (
             (row.parent_id, row.name, row.node_type)

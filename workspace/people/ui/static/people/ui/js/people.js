@@ -15,14 +15,15 @@ window.peopleHelpers = {
   },
 
   // A /people URL carrying the filters, the order, and the open contact when
-  // there is one.
-  listUrl(base, { query = '', scope = '', listUuid = '', sort = '', person = '' } = {}) {
+  // there is one. `rows` asks for that many of them instead of a page.
+  listUrl(base, { query = '', scope = '', listUuid = '', sort = '', person = '', rows = 0 } = {}) {
     const params = new URLSearchParams();
     if (query) params.set('q', query);
     if (scope) params.set('scope', scope);
     if (listUuid) params.set('list', listUuid);
     if (sort) params.set('sort', sort);
     if (person) params.set('person', person);
+    if (rows) params.set('rows', rows);
     const qs = params.toString();
     return qs ? `${base}?${qs}` : base;
   },
@@ -111,12 +112,18 @@ window.personListSentinel = function personListSentinel(url) {
     },
 
     async load() {
-      if (this.loading) return;
+      // A refresh under way asked for the rows shown when it left: a page added
+      // since would go with them. It brings a sentinel of its own.
+      if (this.loading || this.refreshes) return;
       this.loading = true;
       try {
         await this.$ajax(url, { targets: ['person-rows', 'person-more'], focus: false });
       } catch (_) {
-        // The button stays, for a retry.
+        // An error page and a dropped connection both land here. The button
+        // stays, for a retry - unless another list took the place of this one.
+        if (this.$el.isConnected) {
+          AppAlert.show({ type: 'error', message: gettext('Could not load more contacts.') });
+        }
       }
       this.loading = false;
     },
@@ -152,8 +159,13 @@ window.peopleApp = function peopleApp(config) {
     // `picking` is the action whose links the menu lists, when it has several.
     ctxMenu: { open: false, x: 0, y: 0, type: null, data: null, actions: null, picking: null },
     _menuGeneration: 0,
+    // How many swaps of the list are under way.
+    refreshes: 0,
+    // The address of the listing on screen.
+    _listed: '',
 
     init() {
+      this._listed = this.listFragmentUrl();
       this.lists = window.peopleHelpers.readJson('people-lists-data', []);
       this.groups = window.peopleHelpers.readJson('people-groups-data', []);
       this.mineCount = window.peopleHelpers.readJson('people-mine-count-data', 0);
@@ -166,12 +178,13 @@ window.peopleApp = function peopleApp(config) {
 
     // The order rides along so the fragment never waits on the setting being
     // saved; the address bar leaves it out, the saved setting reopens it.
-    listFragmentUrl() {
+    listFragmentUrl(rows = 0) {
       return window.peopleHelpers.listUrl('/people', {
         query: this.query,
         scope: this.scope,
         listUuid: this.listUuid,
         sort: this.sort,
+        rows,
       });
     },
 
@@ -186,19 +199,29 @@ window.peopleApp = function peopleApp(config) {
       });
     },
 
-    swapList() {
-      return this.$ajax(this.listFragmentUrl(), { target: 'person-list' });
+    // The listing already on screen comes back with as many rows, scrolled
+    // where it was: an edit far down must not send its contact off the list.
+    async swapList() {
+      const url = this.listFragmentUrl();
+      const list = url === this._listed ? document.getElementById('person-list') : null;
+      const rows = list ? list.querySelectorAll('[data-person-uuid]').length : 0;
+      let scrollTop = 0;
+      // Read as late as the merge, the list can be scrolled until then.
+      if (list) list.addEventListener('ajax:merge', () => { scrollTop = list.scrollTop; });
+      this.refreshes += 1;
+      try {
+        await this.$ajax(this.listFragmentUrl(rows), { target: 'person-list' });
+      } finally {
+        this.refreshes -= 1;
+      }
+      this._listed = url;
+      if (scrollTop) document.getElementById('person-list').scrollTop = scrollTop;
     },
 
-    // A contact added elsewhere since the page above was read pushes its last
-    // rows onto the next one: leave out what the list already shows.
-    dropShownRows({ target, detail }) {
-      const shown = new Set();
-      const keyOf = (el) => el.dataset.personUuid || `section:${el.dataset.section}`;
-      for (const el of target.children) shown.add(keyOf(el));
-      for (const el of Array.from(detail.content.children)) {
-        if (shown.has(keyOf(el))) el.remove();
-      }
+    // The rows above a page can move before it is asked for. The server then
+    // sends the list from its top, in place of the rows shown.
+    mergeRows({ target, detail }) {
+      if (detail.content.hasAttribute('data-from-top')) target.replaceChildren();
     },
 
     refreshList() {

@@ -84,6 +84,40 @@ class SearchTextTests(TestCase):
         person.refresh_from_db()
         self.assertEqual(person.search_text, "robert")
 
+    def test_another_write_leaves_the_text_of_a_rename_made_meanwhile(self):
+        person = Person.objects.create(owner=self.user, display_name="Bob")
+        stale = Person.objects.get(pk=person.pk)
+        person.display_name = "Zoe"
+        person.save(update_fields=["display_name"])
+        stale.has_avatar = True
+        stale.save(update_fields=["has_avatar"])
+        person.refresh_from_db()
+        self.assertEqual(person.search_text, "zoe")
+
+    def test_every_searched_column_updates_the_text(self):
+        person = Person.objects.create(owner=self.user, display_name="Bob")
+        for name, value in (
+            ("display_name", "Robert"),
+            ("given_name", "Bobby"),
+            ("family_name", "Martin"),
+            ("organization", "ACME"),
+            ("emails", [{"value": "bob@example.com", "type": "work"}]),
+            ("phones", [{"value": "+33 6 12", "type": "cell"}]),
+        ):
+            with self.subTest(column=name):
+                setattr(person, name, value)
+                person.save(update_fields=[name])
+                stored = Person.objects.get(pk=person.pk)
+                self.assertEqual(stored.search_text, search_text_for(person))
+
+    def test_update_fields_can_be_an_iterator(self):
+        person = Person.objects.create(owner=self.user, display_name="Bob")
+        person.organization = "ACME"
+        person.save(update_fields=iter(["display_name", "organization"]))
+        person.refresh_from_db()
+        self.assertEqual(person.organization, "ACME")
+        self.assertEqual(person.search_text, "bob acme")
+
     def test_search_text_is_capped(self):
         person = Person(owner=self.user, display_name="a" * 2000)
         self.assertEqual(len(search_text_for(person)), 1024)

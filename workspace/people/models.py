@@ -53,6 +53,12 @@ def _unique_dav_name_constraints(prefix):
     ]
 
 
+# What `search_text_for` reads, in its order.
+SEARCHED_NAMES = ("display_name", "given_name", "family_name", "organization")
+SEARCHED_ENTRIES = ("emails", "phones")
+SEARCHED_FIELDS = frozenset(SEARCHED_NAMES + SEARCHED_ENTRIES)
+
+
 def search_text_for(person):
     """One folded string every search runs against, in place of a JSON scan.
 
@@ -60,12 +66,12 @@ def search_text_for(person):
     an accented or capitalized query matches nothing.
     """
     parts = [
-        person.display_name,
-        person.given_name,
-        person.family_name,
-        person.organization,
-        *(entry.get("value", "") for entry in person.emails or []),
-        *(entry.get("value", "") for entry in person.phones or []),
+        *(getattr(person, name) for name in SEARCHED_NAMES),
+        *(
+            entry.get("value", "")
+            for name in SEARCHED_ENTRIES
+            for entry in getattr(person, name) or []
+        ),
     ]
     text = fold_text(" ".join(part.strip() for part in parts if part and part.strip()))
     return text[:SEARCH_TEXT_MAX_LENGTH]
@@ -175,10 +181,14 @@ class Person(models.Model):
         self.sort_key = sort_key_for(self.display_name)
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
-            derived = {"search_text"}
-            if "display_name" in update_fields:
-                derived.add("sort_key")
-            kwargs["update_fields"] = {*update_fields, *derived}
+            # Only next to what each is made from: this instance may hold the
+            # names the row had before somebody else changed them.
+            written = set(update_fields)
+            if not SEARCHED_FIELDS.isdisjoint(written):
+                written.add("search_text")
+            if "display_name" in written:
+                written.add("sort_key")
+            kwargs["update_fields"] = written
         super().save(*args, **kwargs)
 
     @property

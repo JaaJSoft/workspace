@@ -7,6 +7,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import connection
+from django.db.models import QuerySet
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -14,6 +15,7 @@ from django.utils.html import escapejs
 
 from workspace.core.module_registry import registry
 from workspace.people.message_counts import message_count_registry
+from workspace.people.models import Person
 from workspace.people.sections import PersonSection, section_registry
 from workspace.people.services.lists import add_members, create_list
 from workspace.people.services.persons import create_person, update_person
@@ -341,6 +343,114 @@ class PersonListPagingTests(TestCase):
             [name for _, rows in pages for name in rows],
             ["Ann &amp; co", "Anne", "Annie"],
         )
+
+    def _rows(self, response):
+        return re.findall(ROW_NAME_RE, response.content.decode())
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 2)
+    def test_a_page_under_rows_that_moved_sends_the_list_from_its_top(self):
+        def added(people):
+            self._add("Abe")
+
+        def one_moves_up(people):
+            update_person(people["Eve"], display_name="Al")
+
+        def one_for_another(people):
+            # The last row shown keeps its place.
+            update_person(people["Ann"], display_name="Zed")
+            update_person(people["Dan"], display_name="Aby")
+
+        def deleted(people):
+            people["Ann"].delete()
+
+        for change, expected in (
+            (added, ["Abe", "Ann", "Bob", "Cid"]),
+            (one_moves_up, ["Al", "Ann", "Bob", "Cid"]),
+            (one_for_another, ["Aby", "Bob", "Cid", "Eve"]),
+            (deleted, ["Bob", "Cid", "Dan", "Eve"]),
+        ):
+            with self.subTest(change=change.__name__):
+                Person.objects.all().delete()
+                people = self._add("Ann", "Bob", "Cid", "Dan", "Eve")
+                first = self._get("/people")
+                self.assertEqual(self._rows(first), ["Ann", "Bob"])
+                change({person.display_name: person for person in people})
+                response = self._get(first.context["next_url"])
+                self.assertEqual(self._rows(response), expected)
+                self.assertContains(response, "data-from-top")
+                self.assertContains(response, f'data-section="{expected[0][0]}"')
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 2)
+    def test_a_change_below_the_rows_shown_leaves_them_alone(self):
+        *_, eve = self._add("Ann", "Bob", "Cid", "Dan", "Eve")
+        first = self._get("/people")
+        eve.delete()
+        response = self._get(first.context["next_url"])
+        self.assertEqual(self._rows(response), ["Cid", "Dan"])
+        self.assertNotContains(response, "data-from-top")
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 2)
+    def test_a_contact_counted_again_meanwhile_is_not_skipped(self):
+        for i, person in enumerate(self._add("P0", "P1", "P2", "P3", "P4")):
+            update_person(person, emails=[{"type": "work", "value": f"p{i}@x.com"}])
+        self.counts = {f"p{i}@x.com": 50 - i for i in range(5)}
+        first = self._get("/people", {"sort": "most_contacted"})
+        self.assertEqual(self._rows(first), ["P0", "P1"])
+        self.counts["p4@x.com"] = 90
+        second = self._get(first.context["next_url"])
+        self.assertEqual(self._rows(second), ["P4", "P0", "P1", "P2"])
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 2)
+    def test_a_count_that_changes_a_header_above_sends_the_list_from_its_top(self):
+        for i, person in enumerate(self._add("P0", "P1", "P2")):
+            update_person(person, emails=[{"type": "work", "value": f"p{i}@x.com"}])
+        self.counts = {"p0@x.com": 50, "p1@x.com": 9, "p2@x.com": 8}
+        next_url = self._get("/people", {"sort": "most_contacted"}).context["next_url"]
+
+        # Another count under the same header is no reason to send it all again.
+        self.counts["p0@x.com"] = 51
+        self.assertEqual(self._rows(self._get(next_url)), ["P2"])
+
+        self.counts.update({"p1@x.com": 12, "p2@x.com": 11})
+        response = self._get(next_url)
+        self.assertEqual(self._rows(response), ["P0", "P1", "P2"])
+        self.assertContains(response, 'data-section="10 to 99 messages"', count=1)
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 1)
+    def test_rows_lost_between_ranking_and_reading_leave_a_next_page(self):
+        ann, _ = self._add("Ann", "Bob")
+        read = QuerySet.in_bulk
+
+        def deleted_first(queryset, uuids):
+            ann.delete()
+            return read(queryset, uuids)
+
+        with patch.object(QuerySet, "in_bulk", deleted_first):
+            first = self._get("/people")
+        self.assertEqual(self._rows(first), [])
+        self.assertNotContains(first, "No contacts yet.")
+        self.assertEqual(self._rows(self._get(first.context["next_url"])), ["Bob"])
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 2)
+    def test_a_refresh_renders_as_many_rows_as_it_is_asked_for(self):
+        self._add("Ann", "Bob", "Cid", "Dan", "Eve", "Fay")
+        response = self._get("/people", {"rows": 4})
+        self.assertEqual(self._rows(response), ["Ann", "Bob", "Cid", "Dan"])
+        rest = self._get(response.context["next_url"])
+        self.assertEqual(self._rows(rest), ["Eve", "Fay"])
+        for rows in ("1", "nope", "-4"):
+            with self.subTest(rows=rows):
+                response = self._get("/people", {"rows": rows})
+                self.assertEqual(self._rows(response), ["Ann", "Bob"])
+
+    @patch("workspace.people.ui.views.PAGE_SIZE", 1)
+    def test_a_page_emptied_meanwhile_does_not_say_the_list_is_empty(self):
+        _, bob = self._add("Ann", "Bob")
+        next_url = self._get("/people").context["next_url"]
+        bob.delete()
+        response = self._get(next_url)
+        self.assertEqual(self._rows(response), [])
+        self.assertNotContains(response, "No contacts yet.")
 
     def test_an_unreadable_offset_starts_at_the_top(self):
         self._add("Ann")

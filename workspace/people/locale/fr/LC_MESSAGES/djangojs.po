@@ -85,3 +85,7 @@ msgstr "Impossible de supprimer la photo."
 #: ui/static/people/ui/js/people.js
 msgid "Could not save the sort order."
 msgstr "Impossible d’enregistrer l’ordre de tri."
+
+#: ui/static/people/ui/js/people.js
+msgid "Could not load more contacts."
+msgstr "Impossible de charger la suite des contacts."

@@ -10,7 +10,6 @@ ask the action registry and the lock before calling here.
 import logging
 import posixpath
 from contextlib import nullcontext
-from itertools import pairwise
 
 from django.db import transaction
 from django.db.models import F
@@ -29,6 +28,7 @@ from .filetype import pin_viewer_for_upload
 from .folder_dates import touch_folders
 from .quota import check_write_allowed, subtree_bytes
 from .scanning.policy import check_copy_allowed
+from .tree_locks import lock_in_tree, refresh_place
 
 logger = logging.getLogger(__name__)
 
@@ -253,8 +253,7 @@ def register_disk_file(
     folder is still where *content_path* puts it: a rename or move committed
     in between would register the row at a place the bytes have left, and the
     next sync sees the name on both sides and leaves it unreadable there.
-    Returns None then, or while another writer holds one of them - the next
-    sync reads the file where the folder is now.
+    Returns None then - the next sync reads the file where the folder is now.
     """
     name = canonical_name(name)
     detected = detection.detect_from_name(name)
@@ -286,10 +285,11 @@ def register_disk_file(
 
     if parent is not None:
         with transaction.atomic():
-            folder = _lock_folder(parent.pk)
+            lock_in_tree(parent.pk)
+            folder = File.objects.select_related("owner").filter(pk=parent.pk).first()
             if folder is None or not _folder_still_holds(folder, content_path):
                 logger.info(
-                    "Folder moved or busy, left to the next sync: %s",
+                    "Folder moved meanwhile, left to the next sync: %s",
                     scrub(content_path),
                 )
                 return None
@@ -305,60 +305,6 @@ def _folder_still_holds(folder, content_path):
     return folder.deleted_at is None and live_path(folder) == posixpath.dirname(
         content_path
     )
-
-
-def _lock_folder(parent_pk):
-    """Lock the folder *parent_pk* and every folder above it, without waiting.
-
-    Returns the locked folder's row, or None when the chain is not to be had:
-    a folder of it is gone, changed parents since the walk up, or is held by
-    another writer.
-
-    A rename, move or trashing of a folder above takes that folder's row lock
-    before it rewrites the rows below it, so a registration holding the whole
-    chain makes it wait for the insert to commit, and the rewrite - every
-    statement of which then reads a snapshot that holds the new row -
-    carries the row along. Locking the folder alone would let the rewrite
-    run against a snapshot without the row, leaving it at a path the bytes
-    have left.
-
-    Those writers take a folder and then its parent, which they date, or a
-    folder and then what is below it: no order of ours suits both, and
-    waiting for one lock while holding another could deadlock with them.
-    """
-    chain = _folder_chain(parent_pk)
-    if chain is None:
-        return None
-    locked = {
-        folder.pk: folder
-        for folder in File.objects.select_for_update(
-            of=("self",), skip_locked=True, no_key=True
-        )
-        .select_related("owner")
-        .filter(pk__in=chain)
-    }
-    # The links were read before the locks: a folder that left for another
-    # parent meanwhile has one above it that is not held.
-    for pk, above in pairwise([*chain, None]):
-        if pk not in locked or locked[pk].parent_id != above:
-            return None
-    return locked[parent_pk]
-
-
-def _folder_chain(parent_pk):
-    """The keys of the folder *parent_pk* and of those above it, nearest first.
-
-    None when one of them is gone.
-    """
-    chain = []
-    pk = parent_pk
-    while pk is not None:
-        above = File.objects.filter(pk=pk).values_list("parent_id", flat=True)[:1]
-        if not above:
-            return None
-        chain.append(pk)
-        pk = above[0]
-    return chain
 
 
 def check_move_allowed(file_obj, new_parent, *, acting_user=None):
@@ -402,11 +348,21 @@ def validate_move_target(file_obj, new_parent, user=None):
 def move(file_obj, new_parent, *, acting_user=None):
     """Move a file or folder to a new parent, handling physical storage."""
     new_parent_id = new_parent.pk if new_parent else None
-    old_parent_id = _stored_parent_id(file_obj)
+    # Both folders and the node at once, so that a move and a rename, or two
+    # moves the other way round, never wait for each other.
+    lock_in_tree(file_obj.pk, new_parent_id)
+    old_parent_id = (
+        File.objects.filter(pk=file_obj.pk).values_list("parent_id", flat=True).get()
+    )
     if old_parent_id == new_parent_id:
         return
     if old_parent_id != file_obj.parent_id:
         raise MovedMeanwhile()
+    refresh_place(file_obj, *([new_parent] if new_parent else []))
+    if new_parent:
+        # The caller has checked it, but the target may have been moved into
+        # the node since.
+        names.validate_move_target(file_obj, new_parent)
     if is_group_root(file_obj):
         raise GroupRootFolder(gettext("A group's root folder cannot be moved."))
 
@@ -496,27 +452,13 @@ def move(file_obj, new_parent, *, acting_user=None):
     )
 
 
-def _stored_parent_id(file_obj):
-    """The folder *file_obj*'s row is in now, locked until the move commits.
-
-    The lock is what keeps the row under that folder until the parent is
-    written: on PostgreSQL a concurrent move waits for this one and then
-    reads where it left the node; on SQLite every transaction begins
-    IMMEDIATE, so no other writer runs in between at all.
-    """
-    return (
-        File.objects.select_for_update()
-        .filter(pk=file_obj.pk)
-        .values_list("parent_id", flat=True)
-        .get()
-    )
-
-
 @transaction.atomic
 def rename(file_obj, new_name, *, acting_user=None):
     """Rename a file or folder, moving physical storage files as needed."""
-    old_name = file_obj.name
     new_name = canonical_name(new_name)
+    lock_in_tree(file_obj.pk)
+    refresh_place(file_obj)
+    old_name = file_obj.name
     if old_name == new_name:
         return file_obj
     if is_group_root(file_obj):

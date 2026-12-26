@@ -49,3 +49,10 @@ perm = get_permission(user, file_obj)
 if can_access(user, file_obj):
     ...
 ```
+
+## Changing the tree - `workspace.files.services.tree_locks`
+
+A node's path and blob name derive from the folders above it, which someone may be renaming. Code that adds, renames, moves, trashes or restores a node opens a transaction, calls `lock_in_tree(...)` with the pk of every node and destination folder it touches, and only then reads a path. `refresh_place(node)` brings the caller's copy up to date.
+
+- `tree`, `trash`, `transfers` and `names` do it themselves. A caller that runs several of them in one transaction, or locks or updates a file's row before calling one, calls `lock_in_tree` first with everything it will touch: on PostgreSQL, taking a file's row and then its folder is a deadlock with whoever goes the other way.
+- The race tests are in `files/tests/test_cleanup_races.py` (PostgreSQL only), those on a stale copy in `test_stale_places.py`.

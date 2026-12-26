@@ -265,6 +265,7 @@ class MyModel(models.Model):
 ### Row writes and queries - `backend/row-writes.md`, `backend/file-queries.md`, `backend/long-in-lists.md`
 
 - **`save()` on a row that exists names its `update_fields`**: the columns the code assigned and no other. The instance was loaded when the request began, and a full save reverts what another writer changed since. A write that must not land on a row somebody else moved is a conditional `.update()`.
+- What adds, renames, moves, trashes or restores a file or a folder calls `lock_in_tree` before it reads a path or locks a row (`modules/files.md`).
 - A search by substring is `__ficontains`, which folds case and accents on both databases, never `__icontains`. An identifier matched exactly keeps `__iexact`.
 - **A query on `File` starts from the user's rows** (their shares, albums, groups, tree) and reaches the files by key, never from `deleted_at__isnull=True` next to a `pk__in` or a join: SQLite then reads every live file of the instance. Its test asserts on the plan (`instance_walks`).
 - `field__in=values` takes the whole list, however long, and `bulk_update` no `batch_size`: `common` keeps both under SQLite's limits. A chain of `Q(...) | Q(...)` built in a loop is still refused past 1000 terms.

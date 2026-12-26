@@ -31,6 +31,7 @@ from .refusals import (
     require_unlocked,
 )
 from .tree import GroupRootFolder, new_owner_on_move
+from .tree_locks import lock_in_tree, refresh_place
 
 
 class OnConflict(StrEnum):
@@ -142,6 +143,8 @@ def move_onto(user, node, existing):
 
 @transaction.atomic
 def _move_onto(user, node, existing):
+    lock_in_tree(node.pk, existing.pk)
+    refresh_place(existing)
     require_action("cut", user, node)
     require_unlocked(user, node)
     _require_replaceable(user, existing, node)
@@ -166,6 +169,9 @@ def move_item(user, node, parent, on_conflict=OnConflict.ERROR, *, name=None):
 
 @transaction.atomic
 def _move(user, node, parent, on_conflict, name):
+    # Up front, for the rename and the move it may take: each locks what it
+    # touches, and the second would do so out of order.
+    lock_in_tree(node.pk, parent.pk if parent is not None else None)
     require_action("cut", user, node)
     wanted = canonical_name(name) if name is not None else node.name
     if wanted != node.name:

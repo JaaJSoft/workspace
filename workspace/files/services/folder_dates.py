@@ -5,8 +5,7 @@ of its entries changes it, writing the bytes of a file inside does not: the
 file carries its own date, and a folder holding a note that autosaves would
 otherwise always read as modified a moment ago. Only the direct parent moves,
 never its ancestors: dating the whole chain would make every upload write as
-many rows as the folder is deep, and serialize every write of a tree on its
-root row.
+many rows as the folder is deep.
 """
 
 from django.utils import timezone

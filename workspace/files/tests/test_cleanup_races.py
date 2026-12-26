@@ -22,9 +22,10 @@ from django.utils import timezone
 from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.common.tests.races import another_connection_waits_on_a_lock, in_thread
 from workspace.files.models import File
-from workspace.files.services import disk_sync, trash, tree
+from workspace.files.services import disk_sync, transfers, trash, tree, tree_locks
 from workspace.files.services.extract import _take_back
 from workspace.files.services.hard_delete import hard_delete_in_batches
+from workspace.files.services.tree_locks import lock_in_tree
 from workspace.files.tests.layouts import tree_layout_only
 
 User = get_user_model()
@@ -201,7 +202,7 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
             f"files/users/{user.username}/Archive/dropped.txt",
             ContentFile(b"draft"),
         )
-        lock_folder = tree._lock_folder
+        still_holds = tree._folder_still_holds
         threads, outcome = [], {}
 
         def rename():
@@ -211,13 +212,12 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
         # The sync holds the folder's lock while the rename waits on it: the
         # row it registers is then carried along by the rename's path and
         # content rewrite, instead of being left at the folder's old place.
-        def lock_then_hold(pk):
-            row = lock_folder(pk)
+        def hold(*args):
             threads.append(in_thread(rename))
             outcome["sync_waited"] = another_connection_waits_on_a_lock()
-            return row
+            return still_holds(*args)
 
-        with mock.patch.object(tree, "_lock_folder", lock_then_hold):
+        with mock.patch.object(tree, "_folder_still_holds", hold):
             result = disk_sync.sync_user_tree(user)
         threads[0].join()
 
@@ -242,7 +242,7 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
             f"files/users/{user.username}/Top/Inner/dropped.txt",
             ContentFile(b"draft"),
         )
-        lock_folder = tree._lock_folder
+        still_holds = tree._folder_still_holds
         threads, outcome = [], {}
 
         def rename():
@@ -252,13 +252,12 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
         # Locking the folder alone would not do: the rename of the folder
         # above would rewrite the paths below it against a snapshot without
         # the registered row. The whole chain is held, topmost first.
-        def lock_then_hold(pk):
-            row = lock_folder(pk)
+        def hold(*args):
             threads.append(in_thread(rename))
             outcome["sync_waited"] = another_connection_waits_on_a_lock()
-            return row
+            return still_holds(*args)
 
-        with mock.patch.object(tree, "_lock_folder", lock_then_hold):
+        with mock.patch.object(tree, "_folder_still_holds", hold):
             result = disk_sync.sync_user_tree(user)
         threads[0].join()
 
@@ -281,19 +280,18 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
             f"files/users/{user.username}/Top/Inner/dropped.txt",
             ContentFile(b"draft"),
         )
-        lock_folder = tree._lock_folder
+        still_holds = tree._folder_still_holds
         threads, outcome = [], {}
 
         def trash_top():
             trash.soft_delete(File.objects.get(pk=top.pk), acting_user=user)
 
-        def lock_then_hold(pk):
-            row = lock_folder(pk)
+        def hold(*args):
             threads.append(in_thread(trash_top))
             outcome["trash_waited"] = another_connection_waits_on_a_lock()
-            return row
+            return still_holds(*args)
 
-        with mock.patch.object(tree, "_lock_folder", lock_then_hold):
+        with mock.patch.object(tree, "_folder_still_holds", hold):
             result = disk_sync.sync_user_tree(user)
         threads[0].join()
 
@@ -314,15 +312,15 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
             f"files/users/{user.username}/Top/Inner/dropped.txt",
             ContentFile(b"draft"),
         )
-        renaming, synced = threading.Event(), threading.Event()
+        renaming, outcome = threading.Event(), {}
         touch_folders = tree.touch_folders
         threads = []
 
-        # The rename holds Inner and is about to date Top: a sync that held
-        # Top while it waited for Inner would deadlock with it.
-        def touch_once_synced(*folder_ids):
+        # The rename is about to date Top: a sync that held Top while it
+        # waited for Inner would deadlock with it.
+        def touch_once_waited_for(*folder_ids):
             renaming.set()
-            synced.wait(5)
+            outcome["sync_waited"] = another_connection_waits_on_a_lock()
             touch_folders(*folder_ids)
 
         def rename():
@@ -337,13 +335,13 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
             return digest
 
         with (
-            mock.patch.object(tree, "touch_folders", touch_once_synced),
+            mock.patch.object(tree, "touch_folders", touch_once_waited_for),
             mock.patch.object(tree, "hash_storage_file", hash_then_rename),
         ):
             result = disk_sync.sync_user_tree(user)
-            synced.set()
             threads[0].join()
 
+        self.assertEqual(outcome, {"sync_waited": True})
         self.assertEqual(result, disk_sync.SyncResult())
         self.assertFalse(File.objects.filter(name="dropped.txt").exists())
         self.assertEqual(
@@ -363,8 +361,9 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
             f"files/users/{user.username}/A/Inner/dropped.txt",
             ContentFile(b"draft"),
         )
-        folder_chain, lock_folder = tree._folder_chain, tree._lock_folder
-        threads = []
+        folders_above = tree_locks._with_folders_above
+        still_holds = tree._folder_still_holds
+        threads, swapped = [], []
 
         # Inner ends up at the path it had, below another folder than the one
         # the walk up found.
@@ -373,23 +372,24 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
             tree.rename(File.objects.get(pk=first.pk), "Old")
             tree.rename(File.objects.get(pk=second.pk), "A")
 
-        def chain_then_swap(pk):
-            chain = folder_chain(pk)
-            in_thread(swap).join()
-            return chain
+        def walk_then_swap(pks):
+            above = folders_above(pks)
+            if not swapped:
+                swapped.append(True)
+                in_thread(swap).join()
+            return above
 
         def rename():
             tree.rename(File.objects.get(pk=second.pk), "C")
 
-        def lock_then_hold(pk):
-            row = lock_folder(pk)
+        def hold(*args):
             threads.append(in_thread(rename))
             another_connection_waits_on_a_lock(timeout=2)
-            return row
+            return still_holds(*args)
 
         with (
-            mock.patch.object(tree, "_folder_chain", chain_then_swap),
-            mock.patch.object(tree, "_lock_folder", lock_then_hold),
+            mock.patch.object(tree_locks, "_with_folders_above", walk_then_swap),
+            mock.patch.object(tree, "_folder_still_holds", hold),
         ):
             disk_sync.sync_user_tree(user)
         threads[0].join()
@@ -399,3 +399,204 @@ class DiskSyncRaceTests(IsolatedMediaRootMixin, TransactionTestCase):
         self.assertEqual((node.path, node.parent_id), ("C/Inner/dropped.txt", inner.pk))
         with node.content.open("rb") as handle:
             self.assertEqual(handle.read(), b"draft")
+
+    def _race_a_rename(self, folder, write):
+        """Run *write* while the rename of *folder* has yet to commit, then
+        sync the disk: whatever was written has to have followed the rename."""
+        user = folder.owner
+        renamed, outcome = threading.Event(), {}
+
+        def rename_folder():
+            with transaction.atomic():
+                tree.rename(File.objects.get(pk=folder.pk), "Photos 2025")
+                renamed.set()
+                outcome["write_waited"] = another_connection_waits_on_a_lock()
+
+        thread = in_thread(rename_folder)
+        self.assertTrue(renamed.wait(5))
+        node = write()
+        thread.join()
+
+        self.assertEqual(outcome, {"write_waited": True})
+        self.assertEqual(disk_sync.sync_user_tree(user), disk_sync.SyncResult())
+        node.refresh_from_db()
+        self.assertIsNone(node.deleted_at)
+        if node.node_type == File.NodeType.FILE:
+            with node.content.open("rb") as handle:
+                self.assertEqual(handle.read(), b"new")
+        return node
+
+    def _photos(self):
+        user = User.objects.create_user(username="renamer", password="pw")
+        return user, tree.create_folder(user, "Photos")
+
+    def test_a_file_uploaded_while_its_folder_is_renamed_goes_along(self):
+        user, folder = self._photos()
+        node = self._race_a_rename(
+            folder,
+            lambda: tree.create_file(
+                user, "new.txt", folder, content=ContentFile(b"new")
+            ),
+        )
+        self.assertEqual(node.path, "Photos 2025/new.txt")
+
+    def test_a_file_uploaded_while_a_folder_higher_up_is_renamed_goes_along(self):
+        user, folder = self._photos()
+        inner = tree.create_folder(user, "Inner", folder)
+        node = self._race_a_rename(
+            folder,
+            lambda: tree.create_file(
+                user, "new.txt", inner, content=ContentFile(b"new")
+            ),
+        )
+        self.assertEqual(node.path, "Photos 2025/Inner/new.txt")
+
+    def test_a_folder_created_while_its_folder_is_renamed_goes_along(self):
+        user, folder = self._photos()
+        node = self._race_a_rename(
+            folder, lambda: tree.create_folder(user, "Inner", folder)
+        )
+        self.assertEqual(node.path, "Photos 2025/Inner")
+
+    def test_a_file_copied_while_its_folder_is_renamed_goes_along(self):
+        user, folder = self._photos()
+        source = tree.create_file(user, "new.txt", content=ContentFile(b"new"))
+        node = self._race_a_rename(folder, lambda: tree.copy(source, folder, user))
+        self.assertEqual(node.path, "Photos 2025/new.txt")
+
+    def test_a_file_moved_while_its_folder_is_renamed_goes_along(self):
+        user, folder = self._photos()
+        source = tree.create_file(user, "new.txt", content=ContentFile(b"new"))
+
+        def move():
+            tree.move(source, folder)
+            return source
+
+        node = self._race_a_rename(folder, move)
+        self.assertEqual(node.path, "Photos 2025/new.txt")
+
+    def test_a_file_renamed_while_its_folder_is_renamed_goes_along(self):
+        user, folder = self._photos()
+        source = tree.create_file(user, "old.txt", folder, content=ContentFile(b"new"))
+        node = self._race_a_rename(folder, lambda: tree.rename(source, "new.txt"))
+        self.assertEqual(node.path, "Photos 2025/new.txt")
+
+    def test_a_file_restored_while_its_folder_is_renamed_goes_along(self):
+        user, folder = self._photos()
+        source = tree.create_file(user, "new.txt", folder, content=ContentFile(b"new"))
+        trash.soft_delete(source)
+
+        def restore():
+            trash.restore(source)
+            return source
+
+        node = self._race_a_rename(folder, restore)
+        self.assertEqual(node.path, "Photos 2025/new.txt")
+
+
+@ON_POSTGRES
+class TreeLockTests(IsolatedMediaRootMixin, TransactionTestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user(username="locker", password="pw")
+
+    def _race(self, first, second):
+        """Run *second* once *first* is done but not committed."""
+        done, outcome = threading.Event(), {}
+
+        def run_first():
+            with transaction.atomic():
+                first()
+                done.set()
+                outcome["second_waited"] = another_connection_waits_on_a_lock()
+
+        thread = in_thread(run_first)
+        self.assertTrue(done.wait(5))
+        try:
+            second()
+        finally:
+            thread.join()
+        self.assertEqual(outcome, {"second_waited": True})
+
+    def test_two_folders_are_not_moved_into_each_other(self):
+        left = tree.create_folder(self.user, "Left")
+        right = tree.create_folder(self.user, "Right")
+
+        def move_right():
+            with self.assertRaises(ValueError):
+                tree.move(right, left)
+
+        self._race(
+            lambda: tree.move(
+                File.objects.get(pk=left.pk), File.objects.get(pk=right.pk)
+            ),
+            move_right,
+        )
+        right.refresh_from_db()
+        self.assertIsNone(right.parent_id)
+
+    def test_a_lock_follows_a_folder_moved_while_it_waited(self):
+        above = tree.create_folder(self.user, "Above")
+        folder = tree.create_folder(self.user, "Folder")
+        node = tree.create_file(self.user, "a.txt", folder)
+        renaming = {}
+
+        def lock():
+            with transaction.atomic():
+                lock_in_tree(node.pk)
+                # The folder above is one the walk did not know of.
+                thread = in_thread(lambda: tree.rename(above, "Renamed"))
+                renaming["waits"] = another_connection_waits_on_a_lock()
+            thread.join()
+
+        self._race(lambda: tree.move(File.objects.get(pk=folder.pk), above), lock)
+        self.assertEqual(renaming, {"waits": True})
+        node.refresh_from_db()
+        self.assertEqual(node.path, "Renamed/Folder/a.txt")
+
+    def _against_a_rename_holding_the_folder(self, act, *, trashed=False):
+        """Run *act* on a file while a rename of it holds its folder and has
+        yet to lock the file: taking the file first would be a deadlock."""
+        folder = tree.create_folder(self.user, "Folder")
+        node = tree.create_file(self.user, "a.txt", folder, content=ContentFile(b"a"))
+        if trashed:
+            trash.soft_delete(node)
+        held, outcome = threading.Event(), {}
+
+        def rename():
+            with transaction.atomic():
+                lock_in_tree(folder.pk)
+                held.set()
+                outcome["act_waited"] = another_connection_waits_on_a_lock()
+                tree.rename(File.objects.get(pk=node.pk), "b.txt")
+
+        thread = in_thread(rename)
+        self.assertTrue(held.wait(5))
+        try:
+            act(node)
+        finally:
+            thread.join()
+        self.assertEqual(outcome, {"act_waited": True})
+
+    def test_a_trashed_file_takes_its_folder_first(self):
+        self._against_a_rename_holding_the_folder(trash.soft_delete)
+
+    def test_a_restored_file_takes_its_folder_first(self):
+        self._against_a_rename_holding_the_folder(trash.restore, trashed=True)
+
+    def test_a_moved_file_takes_its_folder_first(self):
+        self._against_a_rename_holding_the_folder(lambda node: tree.move(node, None))
+
+    def test_a_file_moved_onto_another_takes_its_folder_first(self):
+        target = tree.create_file(self.user, "t.txt", content=ContentFile(b"t"))
+        self._against_a_rename_holding_the_folder(
+            lambda node: transfers.move_onto(self.user, node, target)
+        )
+
+    @tree_layout_only
+    def test_a_file_the_sync_trashes_takes_its_folder_first(self):
+        def sync(node):
+            default_storage.delete(node.content.name)
+            disk_sync.sync_user_tree(self.user)
+
+        self._against_a_rename_holding_the_folder(sync)

@@ -49,6 +49,7 @@ from . import relocations, trash, tree
 from .names import NameTaken
 from .shortcuts import rename_aside
 from .storage_ops import unique_copy_name
+from .tree_locks import lock_in_tree
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +279,8 @@ class _Level:
         move takes the bytes to their new place and commits after, and a row
         read in between still names the old one.
         """
+        # With the folders above it first, which what acts on the row locks too.
+        lock_in_tree(pk)
         row = user_files_qs(self.walk.user).select_for_update().filter(pk=pk).first()
         if row is not None:
             row.owner = self.walk.user  # known, and live_path would query it
@@ -596,7 +599,7 @@ def _adopt(level, entry_name, name, node_type, shortcut, holder):
         acting_user=user,
     )
     if created is None:
-        return  # the folder moved or is busy: the next sync reads the file
+        return  # the folder moved: the next sync reads the file where it is
     walk.index.add(level.parent_pk, created.name, node_type, created.pk)
     result.files_created += 1
     log.info("Created file: %s (%s bytes)", scrub(name), size)

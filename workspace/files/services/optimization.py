@@ -30,6 +30,7 @@ from .quota import check_write_allowed
 from .refusals import Refusal, Refused, refusals, require_action, require_unlocked
 from .transfers import Outcome
 from .trash import soft_delete
+from .tree_locks import lock_in_tree
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,7 @@ def _replace(user, node, conversion, content, converted_size):
     """Put *content* in place of *node*'s bytes, its original in the trash."""
     expected_hash = node.content_hash
     with refusals(), transaction.atomic():
+        lock_in_tree(node.pk)  # before the claim, which locks the row alone
         # Before anything moves: a write that landed during the conversion
         # must refuse this one while the blob is still where its row says.
         claim_content(node, user, expected_hash)
@@ -153,6 +155,7 @@ def _take_back(user, node, copy, original_name, expected_hash):
     """
     try:
         with transaction.atomic():
+            lock_in_tree(node.pk)
             # Decided on the row as it is, and held until done.
             claim_content(node, user, expected_hash)
             node.refresh_from_db()

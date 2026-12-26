@@ -19,6 +19,7 @@ from workspace.files.models import File
 from workspace.files.services import tree
 from workspace.files.services.refusals import Refused
 from workspace.files.services.transfers import OnConflict, move_item
+from workspace.files.services.tree_locks import lock_in_tree
 from workspace.users.services.settings import get_user_timezone
 
 from ..models import MediaItem
@@ -102,7 +103,8 @@ def _taken_at(file_obj):
 def _move_to_month(user, file_obj, year, month):
     # Locked so that two reports filing into the same new month create one
     # folder, not two with the same name.
-    root = File.objects.select_for_update().get(pk=file_obj.parent_id)
+    lock_in_tree(file_obj.pk)
+    root = File.objects.get(pk=file_obj.parent_id)
     year_folder = _child_folder(user, root, f"{year:04d}")
     month_folder = _child_folder(user, year_folder, f"{month:02d}")
     # Cameras reuse names (IMG_0001.JPG): keep both, as the import did.

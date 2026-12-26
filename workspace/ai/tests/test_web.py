@@ -2,15 +2,17 @@ import json
 from typing import get_args
 from unittest.mock import MagicMock, patch
 
+import httpx2
 from django.test import TestCase, override_settings
 
+from workspace.ai.services.fetch_errors import FetchError
 from workspace.ai.services.reading import Extraction, Finding
 from workspace.ai.services.web import (
+    _HEADERS,
     MAX_LINKS,
     MAX_RESPONSE_BYTES,
     SEARCH_CATEGORIES,
     SEARCH_TIME_RANGES,
-    FetchError,
     _is_url_safe,
     _site_domain,
     fetch_and_extract,
@@ -105,18 +107,43 @@ class SearchTests(TestCase):
         self.assertEqual(results, [])
 
     @patch("workspace.ai.services.web.httpx2.Client")
-    def test_search_handles_error(self, mock_client_cls):
-        import httpx2
-
+    def test_a_failed_search_is_not_an_empty_one(self, mock_client_cls):
         mock_client = MagicMock()
         mock_client.__enter__ = MagicMock(return_value=mock_client)
         mock_client.__exit__ = MagicMock(return_value=False)
         mock_client.get.side_effect = httpx2.ConnectError("Connection refused")
         mock_client_cls.return_value = mock_client
 
-        results = search("failing query")
+        with self.assertRaises(FetchError) as caught:
+            search("failing query")
+        self.assertTrue(caught.exception.transient)
 
-        self.assertEqual(results, [])
+    def _search_answered_with(self, response):
+        with (
+            patch("workspace.ai.services.web.httpx2.Client.get", return_value=response),
+            self.assertLogs("workspace.ai.services.web", level="ERROR"),
+            self.assertRaises(FetchError) as caught,
+        ):
+            search("failing query")
+        return caught.exception
+
+    def test_a_refused_search_is_retried_only_when_that_may_help(self):
+        request = httpx2.Request("GET", "http://searxng:8080/search")
+        for status, transient in ((503, True), (429, True), (403, False)):
+            with self.subTest(status=status):
+                failure = self._search_answered_with(
+                    httpx2.Response(status, request=request)
+                )
+
+                self.assertEqual(failure.transient, transient)
+                # The model has no use for the address of the instance.
+                self.assertNotIn("searxng:8080", str(failure))
+
+    def test_an_answer_that_is_not_json_is_a_failure(self):
+        request = httpx2.Request("GET", "http://searxng:8080/search")
+        self._search_answered_with(
+            httpx2.Response(200, text="<html>Sign in</html>", request=request)
+        )
 
     def _capture_params(self, mock_client_cls, results=()):
         """Wire a client stub returning *results* and hand back its GET params."""
@@ -183,6 +210,11 @@ class SearchTests(TestCase):
         self.assertEqual(len(search("test", max_results=3)), 3)
 
 
+class UserAgentTests(TestCase):
+    def test_a_site_owner_is_sent_to_the_repository_of_the_project(self):
+        self.assertIn("+https://github.com/JaaJSoft/workspace)", _HEADERS["User-Agent"])
+
+
 class SiteDomainTests(TestCase):
     def test_bare_domain_kept(self):
         self.assertEqual(_site_domain("example.com"), "example.com")
@@ -236,6 +268,41 @@ class SearchManyTests(TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["query"], "alpha")
 
+    def _search_many_where(self, answers):
+        def search_one(query, **kwargs):
+            answer = answers[query]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with patch("workspace.ai.services.web.search", side_effect=search_one):
+            return search_many(list(answers))
+
+    def test_a_failed_query_does_not_cost_the_results_of_the_others(self):
+        results = self._search_many_where(
+            {
+                "alpha": FetchError("down", transient=True),
+                "beta": [{"title": "B", "url": "https://b.com", "snippet": ""}],
+            }
+        )
+
+        self.assertEqual([r["query"] for r in results], ["beta"])
+
+    def test_nothing_found_while_a_query_failed_is_a_failure(self):
+        final = FetchError("refused", transient=False)
+        transient = FetchError("down", transient=True)
+        for answers, expected in (
+            ({"alpha": final, "beta": transient}, transient),
+            ({"alpha": final, "beta": []}, final),
+        ):
+            with (
+                self.subTest(answers=answers),
+                self.assertRaises(FetchError) as caught,
+            ):
+                self._search_many_where(answers)
+
+            self.assertIs(caught.exception, expected)
+
     def test_every_query_gets_the_same_filters(self):
         with patch("workspace.ai.services.web.search", return_value=[]) as mock_search:
             search_many(["alpha", "beta"], time_range="day", site="a.com")
@@ -257,6 +324,7 @@ def _fake_response(*, text="", url="https://example.com/", content_type="text/ht
     # Read when the body is streamed, so a test may still swap ``content``.
     resp.iter_bytes.side_effect = lambda: iter([resp.content])
     resp.encoding = "utf-8"
+    resp.charset_encoding = None
     resp.url = url
     resp.headers = {"content-type": content_type}
     return resp
@@ -426,8 +494,6 @@ class FetchAndExtractTests(TestCase):
         return ctx.exception
 
     def _status_error(self, status_code):
-        import httpx2
-
         request = httpx2.Request("GET", "https://example.com/page")
         return httpx2.HTTPStatusError(
             f"{status_code}",
@@ -442,8 +508,6 @@ class FetchAndExtractTests(TestCase):
         self.assertTrue(failure.transient)
 
     def test_a_timeout_may_succeed_on_a_later_fetch(self):
-        import httpx2
-
         failure = self._fetch_failing_with(httpx2.ReadTimeout("timed out"))
 
         self.assertTrue(failure.transient)
@@ -503,6 +567,21 @@ class WebSearchToolTests(TestCase):
         self.assertEqual(
             mock_search.call_args.kwargs["max_results"], WEB_SEARCH_MAX_RESULTS
         )
+
+    def test_a_failed_search_is_reported_as_a_failure(self):
+        for transient in (True, False):
+            with (
+                self.subTest(transient=transient),
+                patch(
+                    "workspace.ai.services.web.search_many",
+                    side_effect=FetchError("search failed", transient=transient),
+                ),
+                self.assertRaises(ToolError) as caught,
+            ):
+                self._run(queries=["q"])
+
+            self.assertEqual(caught.exception.reason, "search failed")
+            self.assertEqual(caught.exception.retryable, transient)
 
     def test_empty_unfiltered_search_reports_nothing_found(self):
         with patch("workspace.ai.services.web.search_many", return_value=[]):
@@ -1209,10 +1288,15 @@ class ReadWebpageToolTests(TestCase):
             self.assertEqual(caught.exception.retryable, transient)
 
     def test_a_page_with_no_text_is_a_failure(self):
+        shell = (
+            '<html><head><title>App</title></head><body><div id="root"></div>'
+            '<script src="/app.js"></script></body></html>'
+        )
         with (
-            patch("workspace.ai.services.web.fetch_and_extract", return_value=""),
+            patch("workspace.ai.services.web.httpx2.Client") as mock_client_cls,
             self.assertRaises(ToolError) as caught,
         ):
+            mock_client_cls.return_value = _client_returning(_fake_response(text=shell))
             self._run(url="https://example.com/blank")
 
         self.assertIn("no text content", caught.exception.reason)
@@ -1272,3 +1356,76 @@ class FetchUrlGuardTests(TestCase):
             text = fetch_and_extract("https://example.com/page")
         self.assertIn("Hello there", text)
         self.assertEqual(net.dialed, [(self.PUBLIC, 443)])
+
+
+class ServedDocumentTests(TestCase):
+    """Whole documents through the real HTTP client: what the headers say of
+    them, or leave out, decides how they are read."""
+
+    def _fetch(self, body, content_type, **kwargs):
+        with FakeNetwork(
+            {"example.com": [["93.184.216.34"]]},
+            response=http_response(200, body, content_type),
+        ):
+            return fetch_and_extract("https://example.com/page", **kwargs)
+
+    def test_a_page_is_read_in_the_charset_it_declares(self):
+        for charset, text in (
+            ("iso-8859-1", "Un été à la plage"),
+            ("windows-1251", "Привет мир"),
+            ("shift_jis", "日本語のページ"),
+        ):
+            with self.subTest(charset=charset):
+                page = (
+                    f'<html><head><meta charset="{charset}"><title>{text}</title>'
+                    f"</head><body><p>{text}</p></body></html>"
+                )
+
+                result = self._fetch(page.encode(charset), "text/html")
+
+                self.assertIn(f"# {text}", result)
+                self.assertTrue(result.endswith(f"\n\n{text}"))
+
+    def test_a_plain_text_file_comes_back_as_written(self):
+        source = "#include <stdio.h>\n\nArray<T> x;  // --token <TOKEN> &amp; co\n"
+        for content_type in ("text/plain", "text/plain; charset=utf-8", "text/x-c"):
+            with self.subTest(content_type=content_type):
+                self.assertEqual(
+                    self._fetch(source.encode(), content_type),
+                    f"Source: https://example.com/page\n\n{source}",
+                )
+
+    def test_a_long_plain_text_file_is_paged(self):
+        source = "".join(f"<{i:06d}>" for i in range(300))
+
+        first = self._fetch(source.encode(), "text/plain", max_chars=1500)
+        second = self._fetch(source.encode(), "text/plain", max_chars=1500, part=2)
+
+        self.assertIn("read this URL again with part=2", first)
+        self.assertIn("<000299>", second)
+
+    def test_an_empty_plain_text_file_is_a_failure(self):
+        with self.assertRaisesMessage(ValueError, "no text content"):
+            self._fetch(b" \n", "text/plain")
+
+    def test_scripts_styles_and_templates_are_not_the_text_of_a_page(self):
+        head = "<html><head><title>App</title><style>b{color:red}</style></head>"
+        code = "<script>var secret = '<p>code</p>';</script><template><p>row</p></template>"
+
+        with self.assertRaisesMessage(ValueError, "no text content"):
+            self._fetch(
+                f'{head}<body><div id="root"></div>{code}</body></html>'.encode(),
+                "text/html",
+            )
+        with patch("workspace.ai.services.web.trafilatura.extract", return_value=None):
+            text = self._fetch(
+                f"{head}<body>{code}<p>Shown</p></body></html>".encode(), "text/html"
+            )
+        self.assertEqual(text, "# App\nSource: https://example.com/page\n\nShown")
+
+    def test_an_xml_document_keeps_the_titles_it_holds(self):
+        document = (
+            b"<book><title>Guide</title><chapter><title>Setup</title></chapter></book>"
+        )
+        with patch("workspace.ai.services.web.trafilatura.extract", return_value=None):
+            self.assertIn("Setup", self._fetch(document, "application/xml"))

@@ -10,6 +10,7 @@ import trafilatura
 from django.conf import settings
 
 from workspace.common.documents.extraction import ExtractedDocument
+from workspace.common.html_decoding import decode_html
 from workspace.common.logging import scrub
 from workspace.common.markdown import links as markdown_links
 from workspace.common.markdown import syntax_tree
@@ -22,6 +23,7 @@ from workspace.common.url_guard import (
 )
 
 from .feeds import Feed, looks_like_feed, parse_feed
+from .fetch_errors import FetchError, is_transient
 from .paging import check_part, part_count
 from .pdf import MAX_CHARS, extract_pdf
 from .reading import read_for_query
@@ -30,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 _HEADERS = {
     "User-Agent": (
-        "Mozilla/5.0 (compatible; WorkspaceBot/1.0; +https://github.com/JaaJ-Workspace)"
+        "Mozilla/5.0 (compatible; WorkspaceBot/1.0; +https://github.com/JaaJSoft/workspace)"
     ),
     "Accept": (
         "text/html,application/xhtml+xml,application/pdf,"
@@ -97,7 +99,9 @@ def search(
     something SearXNG knows, so an unsupported filter widens the search rather
     than breaking it. *site* restricts the results to one domain.
 
-    Returns an empty list when SearXNG is not configured or unreachable.
+    Returns an empty list when SearXNG is not configured, and raises
+    :class:`FetchError` when it did not answer: a search that failed says
+    nothing about what the web holds.
     """
     base_url = getattr(settings, "SEARXNG_URL", "")
     if not base_url:
@@ -127,9 +131,15 @@ def search(
                 },
             )
             resp.raise_for_status()
-    except httpx2.HTTPError:
+            found = resp.json().get("results", [])
+    except (httpx2.HTTPError, ValueError) as exc:
         logger.exception("SearXNG search failed for query: %.80s", scrub(query))
-        return []
+        # Without the error's own text, which names the instance's address.
+        raise FetchError(
+            "The search engine could not be reached or failed, so this says "
+            "nothing about what the web holds.",
+            transient=is_transient(exc),
+        ) from exc
 
     results = [
         {
@@ -137,7 +147,7 @@ def search(
             "url": r.get("url", ""),
             "snippet": r.get("content", ""),
         }
-        for r in resp.json().get("results", [])
+        for r in found
         if _is_url_safe(r.get("url", ""))
     ][:max_results]
     return results
@@ -151,6 +161,9 @@ def search_many(queries: list[str], **kwargs) -> list[dict]:
     latency. A URL several queries return is listed once, under the first of
     them, and every result carries the ``query`` that found it. A lone query
     returns the plain :func:`search` shape.
+
+    A query that failed is left out as long as another one found something.
+    Raises its :class:`FetchError` when none did.
     """
     if not queries:
         return []
@@ -158,16 +171,24 @@ def search_many(queries: list[str], **kwargs) -> list[dict]:
         return search(queries[0], **kwargs)
 
     with ThreadPoolExecutor(max_workers=len(queries)) as pool:
-        batches = pool.map(lambda q: search(q, **kwargs), queries)
+        searches = [pool.submit(search, query, **kwargs) for query in queries]
 
     seen: set[str] = set()
     merged = []
-    for query, batch in zip(queries, batches, strict=True):
-        for result in batch:
+    failures: list[FetchError] = []
+    for query, batch in zip(queries, searches, strict=True):
+        try:
+            results = batch.result()
+        except FetchError as exc:
+            failures.append(exc)
+            continue
+        for result in results:
             if result["url"] in seen:
                 continue
             seen.add(result["url"])
             merged.append({**result, "query": query})
+    if failures and not merged:
+        raise next((exc for exc in failures if exc.transient), failures[0])
     return merged
 
 
@@ -433,10 +454,16 @@ def _page_metadata(html: str, final_url: str) -> tuple[str, str, str]:
     )
 
 
+# Elements whose text a browser never shows.
+_UNSHOWN_TAGS = ("script", "style", "template")
+
+
 def _strip_tags(html: str) -> str:
     """Last-resort extraction: the page's text, tags removed.
 
-    Only the head of the document is parsed: past that point every remaining
+    What a browser does not show in the page is left out: scripts, styles,
+    templates, and the page's title, which the result's header carries. Only
+    the head of the document is parsed: past that point every remaining
     character competes for a budget the visible text has already used up.
     """
     from html.parser import HTMLParser
@@ -445,13 +472,49 @@ def _strip_tags(html: str) -> str:
         def __init__(self):
             super().__init__()
             self.parts: list[str] = []
+            self.hidden: list[str] = []
+            self.titled = False
+
+        def handle_starttag(self, tag, attrs):
+            # Only the first title is the page's: the others are those of a
+            # drawing, or of the chapters of an XML document.
+            page_title = tag == "title" and not self.titled
+            if page_title:
+                self.titled = True
+            if page_title or tag in _UNSHOWN_TAGS:
+                self.hidden.append(tag)
+
+        def handle_endtag(self, tag):
+            if self.hidden and self.hidden[-1] == tag:
+                self.hidden.pop()
 
         def handle_data(self, data):
-            self.parts.append(data)
+            if not self.hidden:
+                self.parts.append(data)
 
     parser = _TextExtractor()
     parser.feed(html[:FALLBACK_PARSE_CHARS])
     return " ".join(parser.parts).strip()
+
+
+NO_TEXT = "no text content could be extracted from this page"
+
+
+def _is_plain_text(content_type: str) -> bool:
+    """Whether *content_type* is a text whose angle brackets are its own."""
+    media_type = content_type.partition(";")[0].strip()
+    return media_type.startswith("text/") and not media_type.endswith(("html", "xml"))
+
+
+def _render_text(
+    text: str, final_url: str, max_chars: int, query: str = "", part: int = 1
+) -> str:
+    """Render a source file, a README or a log as it was written."""
+    if not text.strip():
+        raise ValueError(NO_TEXT)
+    header = _header("", final_url)
+    budget, _ = _body_budget(header, "", max_chars)
+    return _compose(header, _one_part(text, query, budget, part), "", max_chars)
 
 
 def _render_html(
@@ -471,6 +534,8 @@ def _render_html(
     )
     if not text:
         text = _strip_tags(page)
+    if not text:
+        raise ValueError(NO_TEXT)
     # The link list is gathered before the query narrows the body: it is the
     # page's map, and a reader scoped to one section still navigates the rest.
     links = _render_links(*_collect_links(text, final_url))
@@ -486,37 +551,17 @@ def _render_html(
     return _compose(header, _one_part(text, query, budget, part), links, max_chars)
 
 
-class FetchError(ValueError):
-    """A URL that could not be fetched.
-
-    *transient* when the same fetch may succeed later: the server timed out,
-    was unreachable, rate-limited the request or failed on its side. Any
-    other status is the server's final answer for that URL.
-    """
-
-    def __init__(self, message, *, transient):
-        super().__init__(message)
-        self.transient = transient
-
-
-def _is_transient(exc: httpx2.HTTPError) -> bool:
-    if isinstance(exc, httpx2.HTTPStatusError):
-        status = exc.response.status_code
-        return status == 429 or status >= 500
-    return isinstance(exc, httpx2.TransportError)
-
-
 def fetch_and_extract(
     url: str, *, max_chars: int = 12000, query: str = "", part: int = 1
 ) -> str:
     """Fetch a URL and extract its content as link-preserving markdown.
 
-    Four kinds of document are read: HTML through *trafilatura* (editorial
+    Five kinds of document are read: HTML through *trafilatura* (editorial
     content, navigation and ads stripped, hyperlinks kept so a follow-up fetch
     can navigate), PDF through *Tika*, RSS/Atom feeds as a dated entry list,
-    and JSON as compact JSON. Everything but JSON opens with a header naming
-    the page's title, date and final URL, and HTML closes with its links
-    gathered into a list.
+    JSON as compact JSON, and any other text as it was written. Everything but
+    JSON opens with a header naming the final URL, along with the title and
+    date a document has, and HTML closes with its links gathered into a list.
 
     A *query* narrows what comes back: a page too long for the budget is
     reduced to the passages of it that answer the query, plus the outline of
@@ -528,9 +573,9 @@ def fetch_and_extract(
     budget is then per call rather than per page, and no stretch of a document
     is out of reach.
 
-    Raises ``ValueError`` for unsafe URLs, fetch failures, and a *part* the
-    document does not have; a fetch failure is a :class:`FetchError`, which
-    says whether fetching again may succeed.
+    Raises ``ValueError`` for unsafe URLs, fetch failures, a page that holds no
+    text, and a *part* the document does not have; a fetch failure is a
+    :class:`FetchError`, which says whether fetching again may succeed.
     """
     if not _is_url_safe(url):
         raise ValueError("URL points to a private or internal address")
@@ -556,10 +601,11 @@ def fetch_and_extract(
             except ResponseTooLarge:
                 raise ValueError(_too_large(content_type)) from None
             encoding = resp.encoding or "utf-8"
+            header_charset = resp.charset_encoding
             final_url = str(resp.url)
     except httpx2.HTTPError as exc:
         raise FetchError(
-            f"Failed to fetch URL: {exc}", transient=_is_transient(exc)
+            f"Failed to fetch URL: {exc}", transient=is_transient(exc)
         ) from exc
 
     if _is_pdf(content_type, content):
@@ -579,8 +625,12 @@ def fetch_and_extract(
         if feed is not None:
             return _render_feed(feed, final_url, max_chars, query, part)
 
-    text = content.decode(encoding, errors="replace")
-    return _render_html(text, final_url, max_chars, query, part)
+    if _is_plain_text(content_type):
+        text = content.decode(encoding, errors="replace")
+        return _render_text(text, final_url, max_chars, query, part)
+
+    page = decode_html(content, header_charset)
+    return _render_html(page, final_url, max_chars, query, part)
 
 
 def _too_large(content_type: str) -> str:

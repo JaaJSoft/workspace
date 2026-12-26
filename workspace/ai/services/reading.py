@@ -191,11 +191,11 @@ def _render(
 ) -> str:
     """Lay out the extract — lead, outline, findings, gap note — within budget."""
     asked = _fit(" ".join(query.split()), QUERY_ECHO_MAX_CHARS)
+    rest = ", or with one naming a section of the outline," if outline_text else ""
     lead = (
         f'Read for "{asked}". Below is what the page says on that, condensed '
         "from it and grouped by the section it comes from — not the page "
-        "itself. Read it again without a query, or with one naming a section "
-        "of the outline, to see the rest."
+        f"itself. Read it again without a query{rest} to see the rest."
     )
     note = f"Not on this page: {_fit(missing, MISSING_MAX_CHARS)}" if missing else ""
 
@@ -256,6 +256,7 @@ def read_for_query(markdown: str, query: str, *, max_chars: int, part: int = 1) 
     covered = "\n\n".join(chunks)
 
     unread = ""
+    following = ""
     if total > 1:
         logger.info(
             "Page too long to read whole for a query: %d chunks, reading part "
@@ -277,13 +278,13 @@ def read_for_query(markdown: str, query: str, *, max_chars: int, part: int = 1) 
         unread = (
             f"Part {part} of {total}: this page is longer than one read, and "
             f"what follows was read from {len(covered)} of its {len(markdown)} "
-            f"characters. The outline below covers all of it.{following}"
+            "characters."
         )
 
     model = settings.AI_READING_MODEL or settings.AI_SMALL_MODEL or settings.AI_MODEL
     if not model:
         logger.warning("Reading a page for a query needs a model; none configured")
-        return f"{unread}\n\n{covered}" if unread else covered
+        return f"{unread}{following}\n\n{covered}" if unread else covered
 
     with ThreadPoolExecutor(max_workers=min(len(chunks), MAX_PARALLEL_READS)) as pool:
         results = list(pool.map(lambda c: _extract(c, query, model), chunks))
@@ -297,7 +298,7 @@ def read_for_query(markdown: str, query: str, *, max_chars: int, part: int = 1) 
         # Falling back to the part itself, which the caller cuts at the top:
         # without the notice the reader would take that head for the whole
         # page, having asked a question of a stretch it was never shown.
-        return f"{unread}\n\n{covered}" if unread else covered
+        return f"{unread}{following}\n\n{covered}" if unread else covered
 
     # Each chunk saw one slice of the page, so a gap one of them reports is
     # only the page's gap when every other chunk agrees. A chunk that failed
@@ -305,11 +306,16 @@ def read_for_query(markdown: str, query: str, *, max_chars: int, part: int = 1) 
     gaps = [r.missing.strip() if r else "" for r in results]
     missing = gaps[0] if all(gaps) else ""
 
+    outline_text = _render_outline(
+        _outline(markdown), int(max_chars * OUTLINE_BUDGET_RATIO)
+    )
+    if unread and outline_text:
+        unread += " The outline below covers all of it."
     return _render(
         findings,
-        _render_outline(_outline(markdown), int(max_chars * OUTLINE_BUDGET_RATIO)),
+        outline_text,
         missing,
         query,
         max_chars,
-        unread,
+        f"{unread}{following}",
     )

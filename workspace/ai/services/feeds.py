@@ -111,12 +111,21 @@ def _normalize_date(raw: str) -> str:
         return ""
     try:
         return parsedate_to_datetime(raw).date().isoformat()
-    except ValueError, TypeError:
+    except ValueError, TypeError, OverflowError:
+        # OverflowError: a year or an offset too large, on the first 3.14 releases.
         pass
     try:
         return datetime.fromisoformat(raw.replace("Z", "+00:00")).date().isoformat()
-    except ValueError:
+    except ValueError, OverflowError:
         return raw[:40]
+
+
+def _resolve(base_url: str, link: str) -> str:
+    """The absolute address of *link*, empty when it is not a valid one."""
+    try:
+        return urljoin(base_url, link.strip())
+    except ValueError:
+        return ""
 
 
 def _entry_url(entry, base_url: str) -> str:
@@ -124,14 +133,16 @@ def _entry_url(entry, base_url: str) -> str:
     for link in _children(entry, "link"):
         href = (link.get("href") or link.text or "").strip()
         if href and link.get("rel", "alternate") == "alternate":
-            return urljoin(base_url, href)
+            if url := _resolve(base_url, href):
+                return url
     about = entry.get(_RDF_ABOUT)
-    if about:
-        return urljoin(base_url, about.strip())
+    if about and (url := _resolve(base_url, about)):
+        return url
     for guid in _children(entry, "guid", "id"):
         value = (guid.text or "").strip()
         if value.startswith(("http://", "https://")):
-            return value
+            if url := _resolve(base_url, value):
+                return url
     return ""
 
 

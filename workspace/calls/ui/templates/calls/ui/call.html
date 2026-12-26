@@ -3,8 +3,8 @@
 
 {% block title %}{{ call.source_name }} - {% translate "Call" %} - Workspace{% endblock %}
 
-{# The hue of the chat, whose conversations open it: a call has no module tile. #}
-{% block body_class %}module-sky bg-base-200 h-dvh overflow-hidden{% endblock %}
+{# Set here: base.html takes the hue from the module registry, where calls have no entry. #}
+{% block body_class %}module-fuchsia bg-base-200 h-dvh overflow-hidden{% endblock %}
 
 {% block body %}
   <main

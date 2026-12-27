@@ -83,6 +83,17 @@ class MailAttachmentSaveToFilesTests(APITestCase):
         self.assertIsNone(saved.parent_id)
         self.assertEqual(saved.owner, self.user)
 
+    def test_a_name_that_is_a_path_is_saved_under_its_last_part(self):
+        self.client.force_authenticate(self.user)
+        for filename, name in (("../x.pdf", "x.pdf"), ("report/", "upload")):
+            with self.subTest(filename):
+                MailAttachment.objects.filter(pk=self.attachment.pk).update(
+                    filename=filename
+                )
+                resp = self.client.post(self.url, data={}, format="json")
+                self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+                self.assertEqual(resp.data["name"], name)
+
     def test_a_null_folder_is_the_root(self):
         self.client.force_authenticate(self.user)
         resp = self.client.post(self.url, data={"folder": None}, format="json")

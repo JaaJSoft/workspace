@@ -104,6 +104,7 @@ class MailAttachmentSaveToFilesView(_AttachmentView):
         from workspace.files.queries import annotate_for_serializer
         from workspace.files.serializers import FileSerializer
         from workspace.files.services import tree
+        from workspace.files.services.public_links import sanitize_upload_name
 
         attachment = self.get_object()
         body = SaveAttachmentToFilesSerializer(
@@ -128,14 +129,16 @@ class MailAttachmentSaveToFilesView(_AttachmentView):
                 scrub(attachment.content.name or attachment.filename),
             )
             raise
+        # The sender chose the name, which may be a path.
+        name = sanitize_upload_name(attachment.filename)
         # Wrapped in a plain File so the copy gets a storage path of its own:
         # a FieldFile assigned as it is would leave both rows on one blob.
         with source as stream:
             file_obj = tree.create_file(
                 owner=request.user,
-                name=attachment.filename,
+                name=name,
                 parent=body.validated_data["folder"],
-                content=DjangoFile(stream, name=attachment.filename),
+                content=DjangoFile(stream, name=name),
                 mime_type=attachment.content_type,
                 acting_user=request.user,
                 # Saved twice, or over a file of that name: both are kept.

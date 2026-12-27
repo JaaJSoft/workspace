@@ -297,7 +297,6 @@ def _parse_message(raw_email, account, folder, uid, flags, known_uids=None):
             filename=data["filename"][:255],
             content_type=data["content_type"][:255],
             size=len(data["data"]),
-            content=ContentFile(data["data"], name=data["filename"]),
             content_id=data.get("content_id", "")[:255],
             is_inline=data.get("is_inline", False),
         )
@@ -360,11 +359,34 @@ def _parse_message(raw_email, account, folder, uid, flags, known_uids=None):
         has_calendar_event=bool(invitations),
     )
 
-    # Opened last: reading what a stranger wrote is no time to hold a lock.
-    with transaction.atomic():
-        mail_msg.save(force_insert=True)
-        for attachment in attachments:
-            attachment.message = mail_msg
-            attachment.save()
+    stored = []
+    try:
+        # Opened last: reading what a stranger wrote is no time to hold a lock.
+        with transaction.atomic():
+            mail_msg.save(force_insert=True)
+            for attachment, data in zip(attachments, attachments_data, strict=True):
+                attachment.message = mail_msg
+                attachment.content.save(
+                    data["filename"], ContentFile(data["data"]), save=False
+                )
+                stored.append(attachment.content)
+                attachment.save(force_insert=True)
+    except Exception:
+        # The rows are rolled back, the blobs are not.
+        _drop_blobs(stored)
+        raise
 
     return mail_msg
+
+
+def _drop_blobs(contents):
+    """Delete the blobs of rows that were never committed.
+
+    One that cannot be deleted is logged and left: the caller is on its way
+    out with the error that matters.
+    """
+    for content in contents:
+        try:
+            content.storage.delete(content.name)
+        except Exception:
+            logger.exception("Could not delete the blob %s", scrub(content.name))

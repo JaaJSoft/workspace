@@ -9,11 +9,14 @@ const { loadScript } = require('../../../common/tests/js/loader');
 // the rules dialog: applying a rule to a folder, and ordering the rules.
 // `fetchImpl` lets each test decide what the endpoints return.
 function makeApp(fetchImpl) {
+  const alerts = [];
+  const dialog = { open: true, showModal() { this.open = true; } };
   const ctx = loadScript('workspace/mail/ui/static/mail/ui/js/mail_rules.js', {
     fetch: fetchImpl,
     getCSRFToken: () => 'csrf',
     AppDialog: { confirm: async () => true },
-    document: { getElementById: () => ({ showModal() {} }) },
+    AppAlert: { show: (alert) => alerts.push({ ...alert }) },
+    document: { getElementById: () => dialog },
   });
   const app = ctx.mailRulesMixin();
   Object.assign(app, {
@@ -22,6 +25,9 @@ function makeApp(fetchImpl) {
     rulesApplyResult: null,
     rulesApplyBusy: false,
     rulesApplyView: 0,
+    rulesApplyRunning: false,
+    alerts,
+    dialog,
     rulesAccount: { uuid: 'acc-1' },
     loadFolders: async () => {},
     loadMessages: async () => {},
@@ -274,6 +280,86 @@ test('a real apply that ends after its view was left still refreshes its account
 
   assert.equal(app.rulesApplyResult, null);
   assert.deepEqual(refreshed, ['folders acc-1', 'messages']);
+});
+
+test('a real apply whose view was left reports in a toast that stays', async () => {
+  const { answers, fetchImpl } = pendingApplies();
+  const app = Object.assign(makeApp(fetchImpl), accountTwo);
+
+  const run = app.rulesRunApply();
+  await new Promise(setImmediate);
+  await app.showRules({ uuid: 'acc-2' });
+  answers[0]({ applied: 7, imap_failed: 2 });
+  await run;
+
+  assert.equal(app.alerts.length, 1);
+  const [alert] = app.alerts;
+  assert.equal(alert.title, 'My rule');
+  assert.equal(alert.type, 'warning');
+  assert.equal(alert.duration, 0);
+  assert.match(alert.message, /Applied to 7 messages/);
+  assert.match(alert.message, /2 actions failed/);
+  assert.match(alert.message, /only the 500 most recent/);
+});
+
+test('a real apply that ends with the dialog closed reports in a toast too', async () => {
+  const { answers, fetchImpl } = pendingApplies();
+  const app = makeApp(fetchImpl);
+
+  const run = app.rulesRunApply();
+  await new Promise(setImmediate);
+  app.dialog.open = false;
+  answers[0]({ applied: 1, is_capped: false });
+  await run;
+
+  assert.equal(app.alerts.length, 1);
+  assert.equal(app.alerts[0].type, 'success');
+  assert.equal(app.alerts[0].message, 'Applied to 1 message.');
+});
+
+test('a result its view shows, or a preview left behind, raises no toast', async () => {
+  const { answers, fetchImpl } = pendingApplies();
+  const app = Object.assign(makeApp(fetchImpl), accountTwo);
+
+  const run = app.rulesRunApply();
+  await new Promise(setImmediate);
+  answers[0]({ applied: 7 });
+  await run;
+  assert.equal(app.rulesApplyResult.applied, 7);
+
+  const preview = app.rulesPreviewApply();
+  await app.showRules({ uuid: 'acc-2' });
+  answers[1]();
+  await preview;
+  assert.deepEqual(app.alerts, []);
+});
+
+test('no second real apply starts while one runs, whatever the view', async () => {
+  const { answers, fetchImpl } = pendingApplies();
+  const app = Object.assign(makeApp(fetchImpl), accountTwo);
+
+  const run = app.rulesRunApply();
+  await new Promise(setImmediate);
+  await app.showRules({ uuid: 'acc-2' });
+  app.rulesOpenApply({ uuid: 'rule-2', name: 'Other rule' });
+  // Not awaited: on its own request it would wait for an answer.
+  app.rulesRunApply();
+  await new Promise(setImmediate);
+  assert.equal(answers.length, 1);
+  assert.equal(app.rulesApplyRunning, true);
+
+  answers[0]();
+  await run;
+  assert.equal(app.rulesApplyRunning, false);
+});
+
+test('a real apply the server refuses lets the next one start', async () => {
+  const app = makeApp(async () => ({ ok: false }));
+
+  await app.rulesRunApply();
+
+  assert.equal(app.rulesApplyRunning, false);
+  assert.deepEqual(app.alerts, []);
 });
 
 test('a rule that moves to trash is listed and found under that name', () => {

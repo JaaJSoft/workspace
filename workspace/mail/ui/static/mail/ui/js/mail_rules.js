@@ -155,8 +155,8 @@ window.mailRulesMixin = function mailRulesMixin() {
       this.rulesApplyFolderId = folders.length ? folders[0].uuid : '';
     },
 
-    rulesApplyText(kind) {
-      const r = this.rulesApplyResult || {};
+    rulesApplyText(kind, result = this.rulesApplyResult) {
+      const r = result || {};
       if (kind === 'matched') {
         return interpolate(ngettext(
           '%(matched)s of %(scanned)s scanned message matches this rule.',
@@ -192,31 +192,47 @@ window.mailRulesMixin = function mailRulesMixin() {
 
     // The dialog can be closed and another rule opened while the request
     // runs: its answer is shown only in the view, and for the folder, that
-    // asked for it.
+    // asked for it. That of a real apply is told in a toast otherwise.
     async _rulesApplyRequest(dryRun) {
       if (!this.rulesApplying || !this.rulesApplyFolderId) return null;
+      const rule = this.rulesApplying;
       const view = this.rulesApplyView;
       const folder = this.rulesApplyFolderId;
-      // Track *which* action is running so each button renders its own
-      // spinner: 'preview' for the dry run, 'run' for the real apply.
+      // Track *which* action is running so the preview button knows its
+      // spinner from the real apply's, which follows rulesApplyRunning.
       // Truthy in both cases, so the shared :disabled bindings still work;
       // reset to false (falsy) when done.
       this.rulesApplyBusy = dryRun ? 'preview' : 'run';
       try {
-        const resp = await fetch(`/api/v1/mail/rules/${this.rulesApplying.uuid}/apply`, {
+        const resp = await fetch(`/api/v1/mail/rules/${rule.uuid}/apply`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           body: JSON.stringify({ folder, is_dry_run: dryRun }),
         });
         if (!resp.ok) return null;
         const result = await resp.json();
-        if (view === this.rulesApplyView && folder === this.rulesApplyFolderId) {
-          this.rulesApplyResult = { ...result, applied_run: !dryRun };
-        }
+        const isOnScreen = document.getElementById('mail-rules-dialog').open
+          && view === this.rulesApplyView
+          && folder === this.rulesApplyFolderId;
+        if (isOnScreen) this.rulesApplyResult = { ...result, applied_run: !dryRun };
+        else if (!dryRun) this._rulesTellApplied(rule, result);
         return result;
       } finally {
         if (view === this.rulesApplyView) this.rulesApplyBusy = false;
       }
+    },
+
+    _rulesTellApplied(rule, result) {
+      const lines = [this.rulesApplyText('applied', result)];
+      if (result.imap_failed > 0) lines.push(this.rulesApplyText('failed', result));
+      if (result.is_capped) lines.push(this.rulesApplyText('capped', result));
+      AppAlert.show({
+        type: result.imap_failed > 0 ? 'warning' : 'success',
+        title: rule.name,
+        message: lines.join(' '),
+        // The dialog, when open, covers the toasts: it waits to be read.
+        duration: 0,
+      });
     },
 
     async rulesPreviewApply() {
@@ -224,6 +240,9 @@ window.mailRulesMixin = function mailRulesMixin() {
     },
 
     async rulesRunApply() {
+      // Each run picks the messages of the folder afresh, so a second one
+      // would act on others than the first.
+      if (this.rulesApplyRunning) return;
       const ok = await AppDialog.confirm({
         title: gettext('Apply rule'),
         message: interpolate(
@@ -242,7 +261,13 @@ window.mailRulesMixin = function mailRulesMixin() {
       // apply runs (and in case the apply itself returns null).
       this.rulesApplyResult = null;
       const accountId = this.rulesAccount && this.rulesAccount.uuid;
-      const result = await this._rulesApplyRequest(false);
+      this.rulesApplyRunning = true;
+      let result;
+      try {
+        result = await this._rulesApplyRequest(false);
+      } finally {
+        this.rulesApplyRunning = false;
+      }
       if (!result) return;
       // A real apply can move/delete/relabel messages, so the sidebar folder
       // counts and the open message list are now stale. Refresh both when

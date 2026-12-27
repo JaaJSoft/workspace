@@ -175,13 +175,10 @@
             type="button"
             class="btn btn-warning btn-sm"
             @click="rulesRunApply()"
-            :disabled="!rulesApplyFolderId || rulesApplyBusy"
+            :disabled="!rulesApplyFolderId || rulesApplyBusy || rulesApplyRunning"
           >
-            <span x-show="rulesApplyBusy !== 'run'">{% translate "Apply now" %}</span>
-            <span
-              x-show="rulesApplyBusy === 'run'"
-              class="loading loading-spinner loading-xs"
-            ></span>
+            <span x-show="!rulesApplyRunning">{% translate "Apply now" %}</span>
+            <span x-show="rulesApplyRunning" class="loading loading-spinner loading-xs"></span>
           </button>
         </div>
       </div>

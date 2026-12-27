@@ -20,7 +20,7 @@ from __future__ import annotations
 from playwright.sync_api import expect
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
-from workspace.mail.models import MailAccount, MailRule
+from workspace.mail.models import MailAccount, MailFolder, MailRule
 
 
 class RulesEditFormPreselectTests(PlaywrightTestCase):
@@ -190,3 +190,70 @@ class RulesFormShowsWhatItSavesTests(PlaywrightTestCase):
         expect(dialog.locator(self.OP)).to_have_value("less_than")
         expect(dialog.locator(self.VALUE)).to_have_value("2026-01-01")
         expect(dialog.locator(self.ACTION)).to_have_value("star")
+
+
+class RulesApplyLeftRunningTests(PlaywrightTestCase):
+    """The dialog closed and opened again while a rule runs on a folder."""
+
+    def test_the_run_stays_the_only_one_and_its_outcome_is_told(self):
+        user = self.create_user(username="alice")
+        account = MailAccount.objects.create(
+            owner=user,
+            email="alice@example.com",
+            imap_host="imap.example.com",
+            smtp_host="smtp.example.com",
+            username="alice@example.com",
+        )
+        MailFolder.objects.create(account=account, name="INBOX", folder_type="inbox")
+        MailRule.objects.create(
+            account=account,
+            name="Newsletters",
+            conditions={"field": "from", "op": "contains", "value": "news"},
+            actions=[{"type": "mark_read"}],
+        )
+        held = []
+        self.page.route("**/api/v1/mail/rules/*/apply", held.append)
+
+        self.login_as(user)
+        self.page.goto(f"{self.live_server_url}/mail")
+        self.page.wait_for_function(
+            "() => window.Alpine && document.querySelector('[x-data=\"mailApp()\"]')"
+        )
+        dialog = self.page.locator("#mail-rules-dialog")
+        run = dialog.locator("button.btn-warning")
+
+        self._open_apply(account)
+        run.click()
+        with self.page.expect_request("**/api/v1/mail/rules/*/apply"):
+            self.page.get_by_role("button", name="Apply", exact=True).click()
+        self.page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+
+        self._open_apply(account)
+        expect(run).to_be_visible()
+        expect(run).to_be_disabled()
+
+        held[0].fulfill(
+            json={
+                "scanned": 9,
+                "matched": 7,
+                "applied": 7,
+                "imap_failed": 0,
+                "total": 9,
+                "is_capped": False,
+            }
+        )
+        expect(run).to_be_enabled()
+        toast = self.page.locator("#app-alerts-container")
+        expect(toast).to_contain_text("Newsletters")
+        expect(toast).to_contain_text("Applied to 7 messages.")
+
+    def _open_apply(self, account):
+        self.page.evaluate(
+            """async (uuid) => {
+              const app = Alpine.$data(document.querySelector('[x-data="mailApp()"]'));
+              await app.showRules(app.accounts.find(a => a.uuid === uuid));
+              app.rulesOpenApply(app.rulesList[0]);
+            }""",
+            str(account.uuid),
+        )

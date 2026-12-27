@@ -138,6 +138,7 @@ function mailApp() {
     rulesApplyResult: null,
     rulesApplyBusy: false,
     rulesApplyView: 0,  // counts the views opened and left, see _rulesApplyRequest
+    rulesApplyRunning: false,  // a real apply is in flight, whatever the view
 
     // Move-messages-to-a-folder dialog (right-click / bulk toolbar)
     moveTargets: [],

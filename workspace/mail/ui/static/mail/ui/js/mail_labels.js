@@ -98,23 +98,27 @@ window.mailLabelsMixin = function mailLabelsMixin() {
         iconClass: 'bg-error/10 text-error',
       });
       if (!confirmed) return;
+      m.error = '';
+      let resp;
       try {
         const csrfToken = getCSRFToken();
-        const resp = await fetch(`/api/v1/mail/labels/${m.uuid}`, {
+        resp = await fetch(`/api/v1/mail/labels/${m.uuid}`, {
           method: 'DELETE',
           credentials: 'same-origin',
           headers: { 'X-CSRFToken': csrfToken },
         });
-        if (resp.ok || resp.status === 204) {
-          if (this.selectedLabel?.uuid === m.uuid) {
-            this.selectedLabel = null;
-          }
-          await this.fetchLabels();
-          this.closeLabelModal();
-        }
       } catch (e) {
-        console.warn('Delete label failed:', e);
+        m.error = gettext('Network error.');
+        return;
       }
+      // A label another tab deleted is gone, as asked.
+      if (!resp.ok && resp.status !== 404) {
+        m.error = await window.apiErrorFrom(resp, gettext('Failed to delete label.'));
+        return;
+      }
+      this.closeLabelModal();
+      await this.fetchLabels();
+      if (this.selectedLabel?.uuid === m.uuid) await this._leaveScope();
     },
 
     openLabelContextMenu(event, label) {

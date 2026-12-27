@@ -72,7 +72,7 @@ test('an account whose folders did not load warns of a permanent delete', () => 
 
 // "Confirm before delete" turned off skips the dialog for a move to Trash,
 // which can be undone, never for a delete that cannot.
-function makeDeletingApp(folders, prefs) {
+function makeDeletingApp(folders, prefs, confirmed = true) {
   const confirms = [];
   const ctx = loadScripts(
     [
@@ -96,7 +96,7 @@ function makeDeletingApp(folders, prefs) {
       sidebarPreference: sidebarPreferenceStub(),
       _mailPrefsCache: prefs,
       gettext: (text) => text,
-      AppDialog: { confirm: async (options) => { confirms.push(options); return true; } },
+      AppDialog: { confirm: async (options) => { confirms.push(options); return confirmed; } },
     },
   );
   const app = ctx.mailApp();
@@ -143,4 +143,53 @@ test('a delete on an account whose folders did not load still asks when confirmi
   await app.deleteMessage(IN_INBOX);
   assert.equal(confirms.length, 1);
   assert.equal(confirms[0].okLabel, 'Delete permanently');
+});
+
+// ----- The batch bar -----
+
+async function batchDelete(folders, prefs, folderUuids, confirmed = true) {
+  const { app, confirms } = makeDeletingApp(folders, prefs, confirmed);
+  app.messages = folderUuids.map((folder, i) => ({ ...msgIn(folder), uuid: `m${i}`, is_read: true, labels: [] }));
+  app.selectedMessages = app.messages.map((m) => m.uuid);
+  const batches = [];
+  app._fetch = async (url, opts) => {
+    batches.push(Array.from(opts.body.uuids));
+    return { ok: true, status: 200, json: async () => opts.body.uuids.map((uuid) => ({ uuid })) };
+  };
+  await app.batchAction('delete');
+  return { app, confirms, batches };
+}
+
+const WITH_TRASH = { acc1: [INBOX, TRASH] };
+
+test('a batch delete from Trash asks, even when confirming is turned off', async () => {
+  const { confirms, batches } = await batchDelete(
+    WITH_TRASH, { confirmBeforeDelete: false }, ['trash-uuid', 'trash-uuid'],
+  );
+  assert.equal(confirms.length, 1);
+  assert.equal(confirms[0].message, 'Permanently delete 2 messages? They cannot be recovered.');
+  assert.deepEqual(batches, [['m0', 'm1']]);
+});
+
+test('a batch delete turned down deletes nothing and keeps the selection', async () => {
+  const { app, batches } = await batchDelete(WITH_TRASH, {}, ['trash-uuid', 'trash-uuid'], false);
+  assert.deepEqual(batches, []);
+  assert.equal(app.messages.length, 2);
+  assert.equal(app.selectedMessages.length, 2);
+  assert.equal(app.batchInProgress, false);
+});
+
+test('a batch move to Trash follows the preference', async () => {
+  const asked = await batchDelete(WITH_TRASH, {}, ['inbox-uuid', 'inbox-uuid']);
+  assert.equal(asked.confirms[0].message, 'Move 2 messages to trash?');
+  const silent = await batchDelete(WITH_TRASH, { confirmBeforeDelete: false }, ['inbox-uuid', 'inbox-uuid']);
+  assert.equal(silent.confirms.length, 0);
+  assert.equal(silent.batches.length, 1);
+});
+
+test('a batch that deletes only some for good says so', async () => {
+  const { confirms } = await batchDelete(
+    WITH_TRASH, { confirmBeforeDelete: false }, ['inbox-uuid', 'trash-uuid'],
+  );
+  assert.match(confirms[0].message, /^Some of these messages will be deleted permanently/);
 });

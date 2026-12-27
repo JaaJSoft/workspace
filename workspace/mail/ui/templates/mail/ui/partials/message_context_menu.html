@@ -29,7 +29,7 @@ Rows of the message context menu. The panel around them is
   {% include "ui/partials/context_menu_item.html" with icon="folder-input" label=_("Move to...") click="msgCtxAction('move')" only %}
   {% include "ui/partials/context_menu_item.html" with show="msgCtx.msg && msgCtx.msg.from_address && msgCtx.msg.from_address.email" icon="filter" label=_("Create filter") aria_label=_("Create filter from sender") click="msgCtxAction('create_rule_from_sender')" only %}
 
-  <hr class="my-1 border-base-300" />
+  <hr class="my-1 border-base-300" x-show="_getMsgCtxLabels().length" />
   {% comment %}Label toggles: a leading icon in the label's own color and a
   trailing check for the ones already applied, so not a plain action row.{% endcomment %}
   <template x-for="label in _getMsgCtxLabels()" :key="label.uuid">

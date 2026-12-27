@@ -279,13 +279,44 @@ msgid "Delete label \"%(name)s\"? Messages won't be deleted."
 msgstr ""
 "Supprimer l’étiquette « %(name)s » ? Les messages ne seront pas supprimés."
 
-#: ui/static/mail/ui/js/mail_messages.js
-msgid "Permanently delete this message? It cannot be recovered."
-msgstr "Supprimer définitivement ce message ? Il ne pourra pas être récupéré."
+#: ui/static/mail/ui/js/mail_labels.js
+msgid "Failed to delete label."
+msgstr "Échec de la suppression de l’étiquette."
 
 #: ui/static/mail/ui/js/mail_messages.js
 msgid "Move this message to trash?"
-msgstr "Placer ce message dans la corbeille ?"
+msgid_plural "Move %(count)s messages to trash?"
+msgstr[0] "Placer ce message dans la corbeille ?"
+msgstr[1] "Placer %(count)s messages dans la corbeille ?"
+msgstr[2] "Placer %(count)s messages dans la corbeille ?"
+
+#: ui/static/mail/ui/js/mail_messages.js
+msgid "Permanently delete this message? It cannot be recovered."
+msgid_plural "Permanently delete %(count)s messages? They cannot be recovered."
+msgstr[0] ""
+"Supprimer définitivement ce message ? Il ne pourra pas être récupéré."
+msgstr[1] ""
+"Supprimer définitivement %(count)s messages ? Ils ne pourront pas être "
+"récupérés."
+msgstr[2] ""
+"Supprimer définitivement %(count)s messages ? Ils ne pourront pas être "
+"récupérés."
+
+#: ui/static/mail/ui/js/mail_messages.js
+msgid ""
+"Some of these messages will be deleted permanently and cannot be recovered. "
+"The others will be moved to trash."
+msgstr ""
+"Certains de ces messages seront supprimés définitivement et ne pourront pas "
+"être récupérés. Les autres seront placés dans la corbeille."
+
+#: ui/static/mail/ui/js/mail_messages.js
+msgid "Delete messages"
+msgstr "Supprimer les messages"
+
+#: ui/static/mail/ui/js/mail_messages.js
+msgid "This message could not be opened."
+msgstr "Ce message n’a pas pu être ouvert."
 
 #: ui/static/mail/ui/js/mail_rules.js
 msgid "From %(sender)s"

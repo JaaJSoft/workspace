@@ -44,6 +44,7 @@ function makeApp({ answer } = {}) {
       navHistory: { push() {}, replace() {}, returnTo() { return false; } },
       document: { getElementById: () => null },
       sidebarPreference: sidebarPreferenceStub(),
+      AppDialog: { confirm: async () => true },
       AppAlert: {
         error: (message) => calls.errors.push(message),
         // The page keeps the alert to know whether it is still on screen.

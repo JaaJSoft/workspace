@@ -169,6 +169,15 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       return this._switchScope(null, null);
     },
 
+    // What the list showed is gone: deleted, or hidden. Its rows go first:
+    // they would stay under All Inboxes if that one failed to load.
+    _leaveScope() {
+      this.messages = [];
+      this.totalMessages = 0;
+      this.hasMoreMessages = false;
+      return this.selectUnifiedInbox();
+    },
+
     selectFolder(folder) {
       return this._switchScope(folder, null);
     },
@@ -212,7 +221,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       if (this._listSpansAccounts()) {
         // Sync them all in parallel. One that fails does not keep the
         // others' mail from showing.
-        const synced = await Promise.allSettled(this.accounts.map(acc => this.syncAccount(acc.uuid)));
+        const synced = await Promise.allSettled(this.accounts.map(
+          acc => this.syncAccount(acc.uuid, { reload: false }),
+        ));
         if (synced.some(result => result.status === 'rejected')) {
           window.AppAlert.error(gettext('Some accounts could not be synced.'));
         }
@@ -434,14 +445,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         if (flds) {
           this.folders[folder.account.uuid] = flds.filter(f => f.uuid !== folder.uuid);
         }
-        if (this.selectedFolder?.uuid === folder.uuid) {
-          this.selectedFolder = null;
-          this.messages = [];
-          this.selectedMessage = null;
-          this.messageDetail = null;
-          window.navHistory.replace(this._mailUrl());
-        }
-
+        if (this.selectedFolder?.uuid === folder.uuid) await this._leaveScope();
       } else {
         await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to delete folder')) });
       }
@@ -543,14 +547,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         if (flds) {
           this.folders[folder.account.uuid] = flds.filter(f => f.uuid !== folder.uuid);
         }
-        if (this.selectedFolder?.uuid === folder.uuid) {
-          this.selectedFolder = null;
-          this.messages = [];
-          this.selectedMessage = null;
-          this.messageDetail = null;
-          window.navHistory.replace(this._mailUrl());
-        }
-
+        if (this.selectedFolder?.uuid === folder.uuid) await this._leaveScope();
       } else {
         await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to hide folder')) });
       }

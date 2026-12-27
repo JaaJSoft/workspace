@@ -47,9 +47,9 @@ function makeApp(server) {
   app.unifiedInbox = true;
   app.requested = [];
   app._fetch = async (url) => {
-    const page = pageOf(url);
-    app.requested.push(page);
-    return server(page, new URL(url, 'http://x').searchParams.get('count') === 'true');
+    const params = new URL(url, 'http://x').searchParams;
+    app.requested.push(pageOf(url));
+    return server(pageOf(url), params.get('count') === 'true', params);
   };
   return app;
 }
@@ -58,21 +58,27 @@ function makeApp(server) {
 function pageOf(url) {
   const params = new URL(url, 'http://x').searchParams;
   assert.equal(params.get('limit'), String(PAGE_SIZE));
-  return Number(params.get('offset')) / PAGE_SIZE + 1;
+  return Math.floor(Number(params.get('offset')) / PAGE_SIZE) + 1;
 }
 
 // Answers like GET /api/v1/mail/messages over `rows()`, read at request time:
 // the total only to a request that asked for it.
 function listing(rows, { failing = [] } = {}) {
-  return async (page, counted) => {
+  return async (page, counted, params) => {
     if (failing.includes(page)) return { ok: false, json: async () => ({}) };
-    const all = rows();
-    const headers = { 'x-has-more': String(page * PAGE_SIZE < all.length) };
+    let all = rows();
+    if (params.get('read') === 'false') all = all.filter((m) => !m.is_read);
+    if (params.get('starred') === 'true') all = all.filter((m) => m.is_starred);
+    if (params.get('q') === 'is:unread') all = all.filter((m) => !m.is_read);
+    if (params.has('label')) all = all.filter((m) => m.labels.some((l) => l.uuid === params.get('label')));
+    const offset = Number(params.get('offset'));
+    const headers = { 'x-has-more': String(offset + PAGE_SIZE < all.length) };
     if (counted) headers['x-total-count'] = String(all.length);
     return {
       ok: true,
       headers: { get: (name) => headers[name.toLowerCase()] ?? null },
-      json: async () => all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+      // Copies, as an answer is: a row changed on the page leaves the server's.
+      json: async () => all.slice(offset, offset + PAGE_SIZE).map((m) => ({ ...m })),
     };
   };
 }
@@ -119,8 +125,8 @@ test('a message arriving between two pages is not listed twice', async () => {
   let rows = mails(120, 1);
   let armed = false;
   const base = listing(() => rows);
-  const app = await scrolledToPageTwo(async (page) => {
-    const res = await base(page);
+  const app = await scrolledToPageTwo(async (page, counted, params) => {
+    const res = await base(page, counted, params);
     // Lands once page 1 is answered: page 2 starts one row earlier.
     if (armed && page === 1) rows = mails(121, 1);
     return res;
@@ -222,4 +228,126 @@ test('a load superseded by another selection applies nothing', async () => {
   await app.loadMessages();
 
   assert.equal(app.messages, before);
+});
+
+// ----- Loading more after the list or the mailbox changed -----
+
+const everyUuid = (from, to) => mails(from, to).map((m) => m.uuid);
+
+test('loading more after some messages left the list skips none', async () => {
+  let rows = mails(120, 1);
+  const app = makeApp(listing(() => rows));
+  await app.loadMessages();
+  const gone = everyUuid(115, 106);
+  app._optimisticRemoveMessages(gone);
+  rows = rows.filter((m) => !gone.includes(m.uuid));
+
+  await app.loadMoreMessages();
+  await app.loadMoreMessages();
+
+  assert.deepEqual(uuids(app), rows.map((m) => m.uuid));
+  assert.equal(app.hasMoreMessages, false);
+});
+
+test('loading more after a message arrived adds the older ones, each once', async () => {
+  let rows = mails(120, 1);
+  const app = makeApp(listing(() => rows));
+  await app.loadMessages();
+  rows = mails(121, 1);
+
+  await app.loadMoreMessages();
+  assert.deepEqual(uuids(app), everyUuid(120, 22));
+
+  await app.loadMoreMessages();
+  assert.deepEqual(uuids(app), everyUuid(120, 1));
+});
+
+test('loading more after a whole page arrived still adds older messages', async () => {
+  let rows = mails(120, 1);
+  const app = makeApp(listing(() => rows));
+  await app.loadMessages();
+  rows = mails(170, 1);
+
+  await app.loadMoreMessages();
+
+  assert.deepEqual(uuids(app), everyUuid(120, 21));
+  assert.equal(app.hasMoreMessages, true);
+});
+
+// A row that stops matching stays on screen, and is no longer in the listing.
+const LABEL = 'label-1';
+const leaving = [
+  ['Unread', (app) => { app.filters.unread = true; }, (m) => { m.is_read = true; }],
+  ['Starred', (app) => { app.filters.starred = true; }, (m) => { m.is_starred = false; }],
+  ['is:unread', (app) => { app.filters.search = 'is:unread'; }, (m) => { m.is_read = true; }],
+  ['label', (app) => { app.unifiedInbox = false; app.selectedLabel = { uuid: LABEL }; }, (m) => { m.labels = []; }],
+];
+
+for (const [name, enter, change] of leaving) {
+  test(`loading more skips no message once some on screen left the ${name} listing`, async () => {
+    const rows = mails(120, 1).map((m) => ({
+      ...m, is_read: false, is_starred: true, labels: [{ uuid: LABEL }],
+    }));
+    const app = makeApp(listing(() => rows));
+    enter(app);
+    await app.loadMessages();
+    for (const shown of app.messages.slice(0, 10)) {
+      change(shown);
+      change(rows.find((m) => m.uuid === shown.uuid));
+    }
+
+    await app.loadMoreMessages();
+    await app.loadMoreMessages();
+
+    assert.deepEqual(uuids(app), everyUuid(120, 1));
+  });
+}
+
+test('reading the messages of a label leaves the next page one request away', async () => {
+  const rows = mails(220, 1).map((m) => ({ ...m, is_read: false, labels: [{ uuid: LABEL }] }));
+  const app = makeApp(listing(() => rows));
+  app.unifiedInbox = false;
+  app.selectedLabel = { uuid: LABEL };
+  await app.loadMessages();
+  await app.loadMoreMessages();
+  for (const shown of app.messages) shown.is_read = true;
+  app.requested = [];
+
+  await app.loadMoreMessages();
+
+  assert.deepEqual(Array.from(app.requested), [3]);
+  assert.deepEqual(uuids(app), everyUuid(220, 71));
+});
+
+test('a list loaded over a page being added leaves Load more usable', async () => {
+  const app = makeApp(listing(() => mails(120, 1)));
+  await app.loadMessages();
+  const server = app._fetch;
+  let release;
+  app._fetch = async (url) => {
+    await new Promise((resolve) => { release = resolve; });
+    return server(url);
+  };
+  const adding = app.loadMoreMessages();
+  assert.equal(app.loadingMoreMessages, true);
+  app._fetch = server;
+
+  await app.loadMessages();
+  release();
+  await adding;
+
+  assert.equal(app.loadingMoreMessages, false);
+  assert.equal(app.messages.length, 50);
+});
+
+test('a reload drops from the selection what the list no longer holds', async () => {
+  let rows = mails(120, 1);
+  const app = makeApp(listing(() => rows));
+  await app.loadMessages();
+  app.selectedMessages = ['mail-120', 'mail-071'];
+  rows = mails(121, 1);
+
+  await app.loadMessages();
+
+  assert.deepEqual(Array.from(app.selectedMessages), ['mail-120']);
 });

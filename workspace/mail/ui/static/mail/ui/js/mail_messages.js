@@ -20,8 +20,16 @@ const MAIL_BATCH_REQUESTS = {
 
 let mailRefusedAlert = null;
 
+// What a search can list a message for, and the page can change.
+function _mailListedState(msg) {
+  return [!!msg.is_read, !!msg.is_starred, ...(msg.labels || []).map(l => l.uuid)].join();
+}
+
 window.mailMessagesMixin = function mailMessagesMixin() {
   return {
+    // The message being opened, so a late answer is told from the current one.
+    _messageOpenings: window.latestOnly(),
+
     // A flag the server refused stays applied here, and the next sync puts
     // its value back. One warning at a time: opening messages on an
     // unreachable server would stack them.
@@ -57,16 +65,21 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       if (changed.length < uuids.length) this._warnServerRefused();
     },
 
-    // The message as the server holds it now, with its body, or null. Not
-    // the row of the list: a summary or an event card dismissed since the
-    // list was read is still on it.
+    // The message as the server holds it now, with its body, or null when it
+    // cannot be read, for want of a connection included. Not the row of the
+    // list: a summary or an event card dismissed since the list was read is
+    // still on it.
     async _fetchMessage(uuid) {
-      const [res, bodyRes] = await Promise.all([
-        this._fetch(`/api/v1/mail/messages/${uuid}`),
-        this._fetch(`/api/v1/mail/messages/${uuid}/body`),
-      ]);
-      if (!res.ok || !bodyRes.ok) return null;
-      return { ...(await res.json()), body: await bodyRes.json() };
+      try {
+        const [res, bodyRes] = await Promise.all([
+          this._fetch(`/api/v1/mail/messages/${uuid}`),
+          this._fetch(`/api/v1/mail/messages/${uuid}/body`),
+        ]);
+        if (!res.ok || !bodyRes.ok) return null;
+        return { ...(await res.json()), body: await bodyRes.json() };
+      } catch (e) {
+        return null;
+      }
     },
 
     // ----- Messages -----
@@ -75,11 +88,9 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       return acc ? (acc.display_name || acc.email) : '';
     },
 
-    _buildMessagesUrl(page) {
-      // Caller-supplied page lets loadMoreMessages keep this.currentPage
-      // unchanged until the response commits, avoiding "skipped page" bugs
-      // when a fetch fails or is superseded mid-flight.
-      const p = page !== undefined ? page : this.currentPage;
+    // The rows from `offset` on. Counting costs a COUNT over the whole
+    // listing: only the first page of a load asks for it.
+    _buildMessagesUrl(offset, { counted = false } = {}) {
       const params = new URLSearchParams();
       if (this.filters.everywhere) {
         // No place named: every folder but Spam, Trash and the hidden ones.
@@ -96,21 +107,37 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       if (this.filters.starred) params.set('starred', 'true');
       if (this.filters.attachments) params.set('has_attachments', 'true');
       params.set('limit', MAIL_PAGE_SIZE);
-      params.set('offset', (p - 1) * MAIL_PAGE_SIZE);
-      // Counting costs a COUNT over the whole listing: the first page's is
-      // the one the list shows.
-      if (p === 1) params.set('count', 'true');
+      params.set('offset', offset);
+      if (counted) params.set('count', 'true');
       return `/api/v1/mail/messages?${params}`;
     },
 
     // A page of the list: its rows, how many the list holds (first page
     // only), whether one follows.
     async _readMessagePage(res) {
+      const rows = await res.json();
+      for (const msg of rows) msg._listedAs = _mailListedState(msg);
       return {
-        rows: await res.json(),
+        rows,
         total: Number(res.headers.get('X-Total-Count')) || 0,
         hasMore: res.headers.get('X-Has-More') === 'true',
       };
+    },
+
+    // How many of the rows on screen the server still lists, which is where
+    // the next page starts. A message read under the Unread filter stays on
+    // screen and leaves the listing. Only the server reads a search, so any
+    // row changed since is taken for gone there: counting too few only asks
+    // again for rows the list holds, counting too many would skip messages.
+    _rowsStillListed() {
+      const f = this.filters;
+      const label = f.everywhere ? null : this.selectedLabel;
+      return this.messages.filter(m => (
+        !(f.unread && m.is_read)
+        && !(f.starred && !m.is_starred)
+        && !(label && !(m.labels || []).some(l => l.uuid === label.uuid))
+        && !(f.search && m._listedAs !== _mailListedState(m))
+      )).length;
     },
 
     async loadMessages() {
@@ -124,6 +151,8 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       // Refetches every page scrolled through, applied only once all answered.
       const pagesLoaded = Math.max(1, this.currentPage);
       this.loadingMessages = true;
+      // A page being added is superseded, and leaves its spinner to this load.
+      this.loadingMoreMessages = false;
       try {
         const rows = [];
         const seen = new Set();
@@ -133,7 +162,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         for (let page = 1; page <= pagesLoaded; page++) {
           let res;
           try {
-            res = await this._fetch(this._buildMessagesUrl(page));
+            res = await this._fetch(this._buildMessagesUrl((page - 1) * MAIL_PAGE_SIZE, { counted: page === 1 }));
           } catch (e) {
             if (!kept) throw e;
             break;
@@ -173,6 +202,9 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         if (!kept || !isCurrent()) return;
         this.searchError = '';
         this.messages = rows;
+        // What acts on the selection reads its rows: one the list no longer
+        // holds cannot be moved or filed.
+        this.selectedMessages = this.selectedMessages.filter(uuid => seen.has(uuid));
         this.currentPage = kept;
         this.totalMessages = total;
         this.hasMoreMessages = last.hasMore;
@@ -190,21 +222,26 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       // concatenated to messages from a different selection.
       const token = ++this._messagesRequestId;
       const isCurrent = () => token === this._messagesRequestId;
-      // Don't mutate this.currentPage until the response commits: an early
-      // return (superseded, network throw, !res.ok) used to leave currentPage
-      // incremented with no data appended, so the next loadMore would skip
-      // a whole page of messages.
-      const nextPage = this.currentPage + 1;
+      let offset = this._rowsStillListed();
       this.loadingMoreMessages = true;
       try {
-        const res = await this._fetch(this._buildMessagesUrl(nextPage));
-        if (!isCurrent()) return;
-        if (res.ok) {
+        // Mail that arrived since pushes rows the list holds into the page.
+        // One that brings nothing else is followed by the next.
+        while (true) {
+          const res = await this._fetch(this._buildMessagesUrl(offset));
+          if (!isCurrent() || !res.ok) return;
           const data = await this._readMessagePage(res);
           if (!isCurrent()) return;
-          this.messages = [...this.messages, ...data.rows];
-          this.currentPage = nextPage;
+          const held = new Set(this.messages.map(m => m.uuid));
+          const older = data.rows.filter(m => !held.has(m.uuid));
+          if (!older.length && data.rows.length && data.hasMore) {
+            offset += data.rows.length;
+            continue;
+          }
+          this.messages = [...this.messages, ...older];
+          this.currentPage = Math.max(1, Math.ceil(this.messages.length / MAIL_PAGE_SIZE));
           this.hasMoreMessages = data.hasMore;
+          return;
         }
       } finally {
         if (isCurrent()) this.loadingMoreMessages = false;
@@ -249,7 +286,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // to another one while a message is open only rewrites it.
     async selectMessage(msg) {
       const wasOpen = !!this.selectedMessage;
-      this._openingMessageUuid = null;
+      const opening = this._messageOpenings.start();
       this._resetAi();
       this.selectedMessage = msg;
       this.loadingDetail = true;
@@ -257,22 +294,26 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       if (wasOpen) window.navHistory.replace(url);
       else window.navHistory.push(url);
       const data = await this._fetchMessage(msg.uuid);
-      // Bail if the user has selected another message in the meantime: a late
-      // answer must not overwrite messageDetail/aiSummary for a different
-      // selection, nor mark the wrong message read via toggleRead.
-      if (this.selectedMessage?.uuid !== msg.uuid) return;
-      if (data) {
-        this.messageDetail = data;
-        if (data.ai_summary_html) this.aiSummary = data.ai_summary_html;
-        // Auto-mark as read
-        if (!msg.is_read) {
-          this.toggleRead(this.messageDetail, true);
-          msg.is_read = true;
-        }
+      // Bail if another message, or this one again, was opened in the
+      // meantime: a late answer must not overwrite messageDetail/aiSummary for
+      // a different selection, mark the wrong message read via toggleRead, nor
+      // close what the later request opened.
+      if (!opening.isCurrent()) return;
+      if (!data) {
+        // The pane still shows the message open before, and its buttons
+        // would act on that one.
+        this.closeMessage();
+        window.AppAlert.error(gettext('This message could not be opened.'));
+        return;
       }
-      if (this.selectedMessage?.uuid === msg.uuid) {
-        this.loadingDetail = false;
+      this.messageDetail = data;
+      if (data.ai_summary_html) this.aiSummary = data.ai_summary_html;
+      // Auto-mark as read
+      if (!msg.is_read) {
+        this.toggleRead(this.messageDetail, true);
+        msg.is_read = true;
       }
+      this.loadingDetail = false;
     },
 
     // Shows a message known only by its uuid (a link, back or forward).
@@ -280,12 +321,10 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     async _openMessageById(uuid, { adoptFolder = false } = {}) {
       this._clearMessage();
       this._resetAi();
-      const opening = isValidUuid(uuid) ? uuid : null;
-      this._openingMessageUuid = opening;
-      const data = opening ? await this._fetchMessage(uuid) : null;
+      const opening = this._messageOpenings.start();
+      const data = isValidUuid(uuid) ? await this._fetchMessage(uuid) : null;
       // A later open, close or restore took over while this one was in flight.
-      if (this._openingMessageUuid !== opening) return;
-      this._openingMessageUuid = null;
+      if (!opening.isCurrent()) return;
       if (data) {
         this.messageDetail = data;
         this.selectedMessage = data;
@@ -312,7 +351,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     },
 
     _clearMessage() {
-      this._openingMessageUuid = null;
+      this._messageOpenings.cancel();
       this.selectedMessage = null;
       this.messageDetail = null;
       this.loadingDetail = false;
@@ -426,22 +465,38 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       return !folders.some(f => f.type === 'trash');
     },
 
-    async deleteMessage(msg) {
-      const permanent = this._deleteIsPermanent(msg);
-      // A delete that cannot be undone asks whatever the preference says.
-      if (permanent || this.mailPrefs.confirmBeforeDelete !== false) {
-        const ok = await AppDialog.confirm({
-          title: gettext('Delete message'),
-          message: permanent
-            ? gettext('Permanently delete this message? It cannot be recovered.')
-            : gettext('Move this message to trash?'),
-          okLabel: permanent ? gettext('Delete permanently') : gettext('Move to trash'),
-          okClass: 'btn-error',
-          icon: 'trash-2',
-          iconClass: 'bg-error/10 text-error',
-        });
-        if (!ok) return;
+    // Whether the user goes on with deleting `msgs`. A delete that cannot be
+    // undone asks whatever the preference says.
+    async _confirmDelete(msgs) {
+      const permanentCount = msgs.filter(m => this._deleteIsPermanent(m)).length;
+      if (!permanentCount && this.mailPrefs.confirmBeforeDelete === false) return true;
+      const count = msgs.length;
+      let message;
+      if (!permanentCount) {
+        message = ngettext('Move this message to trash?', 'Move %(count)s messages to trash?', count);
+      } else if (permanentCount === count) {
+        message = ngettext(
+          'Permanently delete this message? It cannot be recovered.',
+          'Permanently delete %(count)s messages? They cannot be recovered.',
+          count,
+        );
+      } else {
+        message = gettext(
+          'Some of these messages will be deleted permanently and cannot be recovered. The others will be moved to trash.',
+        );
       }
+      return AppDialog.confirm({
+        title: count === 1 ? gettext('Delete message') : gettext('Delete messages'),
+        message: interpolate(message, { count }, true),
+        okLabel: permanentCount ? gettext('Delete permanently') : gettext('Move to trash'),
+        okClass: 'btn-error',
+        icon: 'trash-2',
+        iconClass: 'bg-error/10 text-error',
+      });
+    },
+
+    async deleteMessage(msg) {
+      if (!await this._confirmDelete([msg])) return;
 
       this.actionsInFlight += 1;
       // Optimistic UI update
@@ -487,9 +542,10 @@ window.mailMessagesMixin = function mailMessagesMixin() {
 
     async batchAction(action, targetFolderId) {
       if (this.selectedMessages.length === 0) return;
-      this.batchInProgress = true;
       const msgUuids = [...this.selectedMessages];
       const affectedMsgs = this.messages.filter(m => msgUuids.includes(m.uuid));
+      if (action === 'delete' && !await this._confirmDelete(affectedMsgs)) return;
+      this.batchInProgress = true;
 
       // Optimistic UI update
       if (action === 'delete' || action === 'move') {

@@ -89,7 +89,8 @@ window.mailAccountsMixin = function mailAccountsMixin() {
       }
     },
 
-    async syncAccount(uuid) {
+    // `reload` false leaves the list to a caller that syncs several accounts.
+    async syncAccount(uuid, { reload = true } = {}) {
       this.syncingAccounts[uuid] = true;
       try {
         // Read before queueing: the sync is over once the account has moved
@@ -108,7 +109,7 @@ window.mailAccountsMixin = function mailAccountsMixin() {
         }
         if (queuedAt) await this._waitForAccountSync(uuid, queuedAt);
         await this.loadFolders(uuid);
-        if (this.selectedFolder?.account.uuid === uuid) {
+        if (reload && (this._listSpansAccounts() || this.selectedFolder?.account.uuid === uuid)) {
           await this.loadMessages();
         }
       } finally {
@@ -225,11 +226,13 @@ window.mailAccountsMixin = function mailAccountsMixin() {
       // The labels outlive the account, counted again without its messages.
       this.fetchLabels();
       if (this.selectedFolder?.account.uuid === uuid) {
-        this.selectedFolder = null;
-        this.messages = [];
-        this.selectedMessage = null;
-        this.messageDetail = null;
-        window.navHistory.replace(this._mailUrl());
+        this._leaveScope();
+      } else if (this._listSpansAccounts()) {
+        this._optimisticRemoveMessages(
+          this.messages.filter(m => m.account?.uuid === uuid).map(m => m.uuid),
+        );
+        if (this.selectedMessage?.account?.uuid === uuid) this.closeMessage();
+        this.loadMessages();
       }
     },
 

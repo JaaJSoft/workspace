@@ -43,6 +43,7 @@ const noContent = () => ({
 function makeApp({ dialog = {}, answer = () => json({}) } = {}) {
   const calls = {
     requests: [], dialogs: [], folderLoads: [], labelLoads: [], reloads: 0, closed: [], replaced: [], warnings: [],
+    cleared: 0,
   };
   const ask = (kind) => async (options) => {
     calls.dialogs.push({ kind, options });
@@ -66,6 +67,10 @@ function makeApp({ dialog = {}, answer = () => json({}) } = {}) {
     expandedFolders: {},
     messages: [],
     messageDetail: null,
+    _clearMessage() { calls.cleared += 1; },
+    _resetFilters() {},
+    _closeDrawerOnMobile() {},
+    selectedMessages: [],
     selectedFolder: null,
     hiddenFolders: [],
     hiddenFoldersSearch: '',
@@ -402,16 +407,28 @@ test('turning auto-labeling off and on writes is_ai_classified', async () => {
   assert.equal(app.selectedFolder.is_ai_classified, true);
 });
 
-test('hiding the folder on screen takes it out of its account and leaves it', async () => {
-  const { app, calls } = makeApp({ dialog: { confirm: true } });
-  app.selectedFolder = app.folders[ACCOUNT][3];
+const leavings = [
+  ['hiding', '_hideFolder', { method: 'PATCH', body: { is_hidden: true } }, () => json({})],
+  ['deleting', '_deleteFolder', { method: 'DELETE' }, noContent],
+];
 
-  await app._hideFolder(app.selectedFolder);
+for (const [name, leave, request, answer] of leavings) {
+  test(`${name} the folder on screen takes it out of its account and lists every inbox`, async () => {
+    const { app, calls } = makeApp({ dialog: { confirm: true }, answer });
+    app.selectedFolder = app.folders[ACCOUNT][3];
+    app.messages = [{ uuid: 'm1' }];
+    app.selectedMessages = ['m1'];
 
-  assert.deepEqual(calls.requests, [
-    { url: '/api/v1/mail/folders/old-uuid', method: 'PATCH', body: { is_hidden: true } },
-  ]);
-  assert.deepEqual(Array.from(app.folders[ACCOUNT], (f) => f.uuid), ['inbox-uuid', 'work-uuid', 'projects-uuid']);
-  assert.equal(app.selectedFolder, null);
-  assert.deepEqual(calls.replaced, ['/mail']);
-});
+    await app[leave](app.selectedFolder);
+
+    assert.deepEqual(calls.requests, [{ url: '/api/v1/mail/folders/old-uuid', ...request }]);
+    assert.deepEqual(Array.from(app.folders[ACCOUNT], (f) => f.uuid), ['inbox-uuid', 'work-uuid', 'projects-uuid']);
+    assert.equal(app.selectedFolder, null);
+    assert.equal(app.unifiedInbox, true);
+    assert.equal(app.messages.length, 0);
+    assert.equal(app.selectedMessages.length, 0, 'the batch bar would act on messages nobody sees');
+    assert.equal(calls.cleared, 1);
+    assert.equal(calls.reloads, 1);
+    assert.deepEqual(calls.replaced, ['/mail']);
+  });
+}

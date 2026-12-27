@@ -20,6 +20,7 @@ const MSG_B = '66666666-6666-4666-8666-666666666666';
 const BODY = { text: 'Hi', html: '<p>Hi</p>', has_remote_images: false, embedded_attachments: [] };
 
 function makeApp() {
+  const errors = [];
   const ctx = loadScripts(
     [
       'workspace/common/static/ui/js/uuid.js',
@@ -44,10 +45,12 @@ function makeApp() {
       navHistory: { push() {}, replace() {}, returnTo() { return false; } },
       document: { getElementById: () => null },
       sidebarPreference: sidebarPreferenceStub(),
+      AppAlert: { error: (message) => errors.push(message) },
     },
   );
   const app = ctx.mailApp();
   app.accounts = [];
+  app.errors = errors;
   return app;
 }
 
@@ -84,6 +87,13 @@ function listingApp(answer = () => page([], { 'X-Total-Count': '0', 'X-Has-More'
 const pathOf = (url) => new URL(url, 'http://x').pathname;
 const queryOf = (url) => Object.fromEntries(new URL(url, 'http://x').searchParams);
 const FIRST_PAGE = { limit: '50', offset: '0', count: 'true' };
+
+// Fifty rows from the offset asked for, of a listing that goes on.
+const pagesOfFifty = (url) => {
+  const offset = Number(queryOf(url).offset);
+  const rows = Array.from({ length: 50 }, (_, i) => ({ uuid: `mail-${offset + i}` }));
+  return page(rows, { 'X-Total-Count': '200', 'X-Has-More': 'true' });
+};
 
 const scopes = [
   ['the unified inbox', (app) => { app.unifiedInbox = true; }, { folder_type: 'inbox' }],
@@ -141,8 +151,7 @@ test('every filter set at once narrows the same request', async () => {
 });
 
 test('scrolling asks for the rows after the ones held', async () => {
-  const rows = (n) => Array.from({ length: n }, (_, i) => ({ uuid: `mail-${i}` }));
-  const app = listingApp(() => page(rows(50), { 'X-Total-Count': '120', 'X-Has-More': 'true' }));
+  const app = listingApp(pagesOfFifty);
   app.unifiedInbox = true;
 
   await app.loadMessages();
@@ -153,8 +162,7 @@ test('scrolling asks for the rows after the ones held', async () => {
 
 test('only the first page asks for the total', async () => {
   // Counting runs a COUNT over the whole listing: once per listing is enough.
-  const rows = (n) => Array.from({ length: n }, (_, i) => ({ uuid: `mail-${i}` }));
-  const app = listingApp(() => page(rows(50), { 'X-Total-Count': '120', 'X-Has-More': 'true' }));
+  const app = listingApp(pagesOfFifty);
   app.unifiedInbox = true;
 
   await app.loadMessages();
@@ -162,7 +170,7 @@ test('only the first page asks for the total', async () => {
   await app.loadMoreMessages();
 
   assert.deepEqual(app.requests.map((url) => queryOf(url).count), ['true', undefined, undefined]);
-  assert.equal(app.totalMessages, 120);
+  assert.equal(app.totalMessages, 200);
 });
 
 test('the total and whether a page follows are read from the headers', async () => {
@@ -301,13 +309,61 @@ test('opening an unread row marks it read, on the row and on the open message', 
   assert.equal(app.messageDetail.is_read, true);
 });
 
-test('a message that cannot be loaded opens nothing', async () => {
-  const app = listingApp(() => json({ detail: 'Not found.' }, 404));
+const unreadable = [
+  ['the server no longer has', () => json({ detail: 'Not found.' }, 404)],
+  ['the connection is down for', () => { throw new TypeError('Failed to fetch'); }],
+];
 
+for (const [name, answer] of unreadable) {
+  test(`a message ${name} closes the one open before and says so`, async () => {
+    let down = false;
+    const app = listingApp((url) => (down ? answer() : opened(row(MSG_A))(url)));
+    await app.selectMessage(row(MSG_A));
+    assert.equal(app.messageDetail.uuid, MSG_A);
+    down = true;
+
+    await app.selectMessage(row(MSG_B));
+
+    assert.equal(app.selectedMessage, null);
+    assert.equal(app.messageDetail, null);
+    assert.equal(app.loadingDetail, false);
+    assert.deepEqual(app.errors, ['This message could not be opened.']);
+  });
+}
+
+test('a message opened twice stays open when the first request fails last', async () => {
+  const app = makeApp();
+  const answer = opened(row(MSG_A));
+  const failFirst = [];
+  let first = true;
+  app._fetch = (url) => (first
+    ? new Promise((resolve, reject) => { failFirst.push(() => reject(new TypeError('Failed to fetch'))); })
+    : answer(url));
+  const opening = app.selectMessage(row(MSG_A));
+  first = false;
   await app.selectMessage(row(MSG_A));
 
-  assert.equal(app.messageDetail, null);
-  assert.equal(app.loadingDetail, false);
+  for (const fail of failFirst) fail();
+  await opening;
+
+  assert.equal(app.messageDetail.uuid, MSG_A);
+  assert.deepEqual(app.errors, []);
+});
+
+test('a message that fails to load after another was opened leaves that one', async () => {
+  const app = makeApp();
+  let failFirst;
+  app._fetch = (url) => (url.includes(MSG_A)
+    ? new Promise((resolve, reject) => { failFirst = () => reject(new TypeError('Failed to fetch')); })
+    : Promise.resolve(opened(row(MSG_B))(url)));
+
+  const first = app.selectMessage(row(MSG_A));
+  await app.selectMessage(row(MSG_B));
+  failFirst();
+  await first;
+
+  assert.equal(app.messageDetail.uuid, MSG_B);
+  assert.deepEqual(app.errors, []);
 });
 
 test('a message arriving after another row was opened is dropped', async () => {

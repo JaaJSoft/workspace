@@ -45,6 +45,7 @@ function makeApp(accountSnapshots, {
     accounts: [{ uuid: 'acc-1', updated_at: STALE_AT, expanded: true }],
     syncingAccounts: {},
     selectedFolder: { account: { uuid: 'acc-1' } },
+    _listSpansAccounts: () => false,
     async _syncPollDelay() {},
     async _fetch(url, opts = {}) {
       calls.requests.push(`${opts.method || 'GET'} ${url}`);
@@ -177,4 +178,32 @@ test('a refusal that carries no sentence falls back to the generic one', async (
 
   assert.equal(calls.dialogs[0].message, 'Failed to sync account');
   assert.equal(calls.folders, 0);
+});
+
+test('a sync reloads a list that spans every account', async () => {
+  const { app, calls } = makeApp([{ uuid: 'acc-1', updated_at: DONE_AT }]);
+  app.selectedFolder = null;
+  app._listSpansAccounts = () => true;
+
+  await app.syncAccount('acc-1');
+
+  assert.equal(calls.messages, 1);
+});
+
+test('a sync leaves alone the folder of another account', async () => {
+  const { app, calls } = makeApp([{ uuid: 'acc-1', updated_at: DONE_AT }]);
+  app.selectedFolder = { account: { uuid: 'acc-2' } };
+
+  await app.syncAccount('acc-1');
+
+  assert.equal(calls.messages, 0);
+});
+
+test('a caller that reloads the list itself is left to it', async () => {
+  const { app, calls } = makeApp([{ uuid: 'acc-1', updated_at: DONE_AT }]);
+
+  await app.syncAccount('acc-1', { reload: false });
+
+  assert.equal(calls.folders, 1);
+  assert.equal(calls.messages, 0);
 });

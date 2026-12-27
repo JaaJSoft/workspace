@@ -1,9 +1,11 @@
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -16,9 +18,12 @@ from workspace.files.services.shortcuts import create_shortcut
 from workspace.files.services.transfers import (
     OnConflict,
     Outcome,
+    copy_in_place_of,
     copy_item,
+    move_in_place_of,
     move_item,
 )
+from workspace.files.tests.plans import instance_walks
 
 User = get_user_model()
 
@@ -600,3 +605,36 @@ class GroupMoveTests(TransferFixture):
         self.assertEqual(result.node.pk, self.theirs.pk)
         self.assertEqual(_bytes(self.theirs), b"mine")
         self.assertFalse(File.objects.filter(pk=mine.pk).exists())
+
+
+class InPlaceOfTests(IsolatedMediaRootMixin, TransferFixture):
+    """What a WebDAV request does with these is in ``test_webdav_outcomes``."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = _file(self.alice, "old.txt", self.dst, b"old")
+
+    @skipUnless(connection.vendor == "sqlite", "reads SQLite's query program")
+    def test_neither_reads_every_file_of_the_instance(self):
+        def in_place():
+            copy_in_place_of(self.alice, self.src, self.dst)
+            move_in_place_of(self.alice, self.src, self.dst)
+
+        self.assertEqual(instance_walks(in_place), [])
+
+    def test_what_moved_meanwhile_is_not_replaced(self):
+        """The copy takes a while: the target can be renamed under it."""
+        copy = tree.copy
+
+        def rename_the_target(*args, **kwargs):
+            tree.rename(File.objects.get(pk=self.dst.pk), "Elsewhere")
+            return copy(*args, **kwargs)
+
+        with patch("workspace.files.services.tree.copy", side_effect=rename_the_target):
+            self.assertRefused(
+                Refusal.STALE, copy_in_place_of, self.alice, self.src, self.dst
+            )
+
+        self.assertEqual(_names(self.dst), ["old.txt"])
+        self.old.refresh_from_db()
+        self.assertIsNone(self.old.deleted_at)

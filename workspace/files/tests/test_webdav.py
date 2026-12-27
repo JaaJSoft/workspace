@@ -20,6 +20,7 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from knox.models import AuthToken
+from redis import SSLConnection
 from wsgidav.dav_error import (
     HTTP_CONFLICT,
     HTTP_FORBIDDEN,
@@ -27,6 +28,7 @@ from wsgidav.dav_error import (
     HTTP_PRECONDITION_FAILED,
     DAVError,
 )
+from wsgidav.lock_man.lock_storage_redis import LockStorageRedis
 
 from workspace.common.dav.auth import clear_auth_cache
 from workspace.common.password_attempts import FROM_ONE_NETWORK, WINDOW
@@ -76,6 +78,8 @@ _LOCK_BODY = (
 
 def _make_environ(user=None, **extra):
     """Build a minimal WSGI environ dict for resource/provider tests."""
+    provider = WorkspaceDAVProvider()
+    provider.set_share_path("/")
     env = {
         "REQUEST_METHOD": "GET",
         "SCRIPT_NAME": "",
@@ -84,7 +88,7 @@ def _make_environ(user=None, **extra):
         "SERVER_PORT": "80",
         "HTTP_HOST": "testserver",
         "wsgi.input": io.BytesIO(b""),
-        "wsgidav.provider": None,
+        "wsgidav.provider": provider,
     }
     if user is not None:
         env["workspace.user"] = user
@@ -435,31 +439,27 @@ class FolderResourceTests(TestCase):
         self.folder.refresh_from_db()
         self.assertIsNotNone(self.folder.deleted_at)
 
-    def test_support_recursive_move(self):
-        self.assertTrue(self.res.support_recursive_move(f"{HOME}/somewhere"))
-
     def test_support_recursive_delete(self):
         self.assertTrue(self.res.support_recursive_delete())
 
-    def test_move_recursive(self):
+    def test_handle_move(self):
         target = tree.create_folder(self.user, "Target")
-        self.res.move_recursive(f"{HOME}/Target/Renamed")
+        self.res.handle_move(f"{HOME}/Target/Renamed/")
         self.folder.refresh_from_db()
         self.assertEqual(self.folder.name, "Renamed")
         self.assertEqual(self.folder.parent, target)
 
-    def test_move_recursive_rename_in_place(self):
-        """move_recursive with same parent only renames (no parent change)."""
+    def test_handle_move_rename_in_place(self):
+        """A move within the same parent only renames."""
         original_parent = self.folder.parent
-        self.res.move_recursive(f"{HOME}/Renamed")
+        self.res.handle_move(f"{HOME}/Renamed/")
         self.folder.refresh_from_db()
         self.assertEqual(self.folder.name, "Renamed")
         self.assertEqual(self.folder.parent, original_parent)
 
-    def test_copy_move_single_copies(self):
-        """copy_move_single always copies (used by WsgiDAV's copy flow)."""
+    def test_handle_copy(self):
         target = tree.create_folder(self.user, "Dest")
-        self.res.copy_move_single(f"{HOME}/Dest/DocsCopy", is_move=False)
+        self.res.handle_copy(f"{HOME}/Dest/DocsCopy/", depth_infinity=True)
         self.assertTrue(
             File.objects.filter(
                 owner=self.user,
@@ -473,46 +473,20 @@ class FolderResourceTests(TestCase):
         self.folder.refresh_from_db()
         self.assertIsNone(self.folder.deleted_at)
 
-    def test_copy_move_single_copies_the_whole_tree_once(self):
-        """WsgiDAV's copy loop visits every descendant after the folder: the
-        folder hook copies the tree in one go, and the visits that follow
-        find it done instead of copying each child a second time."""
-        child = tree.create_file(
-            self.user, "child.txt", parent=self.folder, mime_type="text/plain"
-        )
-        target = tree.create_folder(self.user, "Dest")
-
-        self.res.copy_move_single(f"{HOME}/Dest/DocsCopy", is_move=False)
-        child_res = FileResource(f"{self.res.path}/child.txt", self.res.environ, child)
-        child_res.copy_move_single(f"{HOME}/Dest/DocsCopy/child.txt", is_move=False)
-
-        copy = File.objects.get(
-            owner=self.user,
-            name="DocsCopy",
-            parent=target,
-            node_type=File.NodeType.FOLDER,
-            deleted_at__isnull=True,
-        )
-        self.assertEqual(
-            list(File.objects.filter(parent=copy).values_list("name", flat=True)),
-            ["child.txt"],
-        )
-
     def test_a_depth_0_copy_creates_the_collection_without_its_members(self):
         tree.create_file(
             self.user, "child.txt", parent=self.folder, mime_type="text/plain"
         )
         target = tree.create_folder(self.user, "Dest")
-        self.res.environ["HTTP_DEPTH"] = "0"
 
-        self.res.copy_move_single(f"{HOME}/Dest/DocsCopy", is_move=False)
+        self.res.handle_copy(f"{HOME}/Dest/DocsCopy/", depth_infinity=False)
 
         copy = File.objects.get(name="DocsCopy", parent=target)
         self.assertFalse(File.objects.filter(parent=copy).exists())
 
 
 class FolderResourceMoveStorageTests(TestCase):
-    """Tests for FolderResource.move_recursive against real FileSystemStorage.
+    """Tests for FolderResource.handle_move against real FileSystemStorage.
 
     Verifies that descendant content storage paths follow the move (which
     requires going through tree.move() rather than touching .parent
@@ -528,7 +502,7 @@ class FolderResourceMoveStorageTests(TestCase):
         self.environ = _make_environ(user=self.user)
 
     @tree_layout_only
-    def test_move_recursive_migrates_descendant_content(self):
+    def test_handle_move_migrates_descendant_content(self):
         """Moving a folder via WebDAV must update descendant content paths."""
         src = tree.create_folder(self.user, "Src")
         tree.create_folder(self.user, "Dest")
@@ -543,7 +517,7 @@ class FolderResourceMoveStorageTests(TestCase):
 
         res = FolderResource(f"{HOME}/Src", self.environ, src)
         with self.captureOnCommitCallbacks(execute=True):
-            res.move_recursive(f"{HOME}/Dest/Src")
+            res.handle_move(f"{HOME}/Dest/Src")
 
         note.refresh_from_db()
         new_content_name = note.content.name.replace("\\", "/")
@@ -555,7 +529,7 @@ class FolderResourceMoveStorageTests(TestCase):
         self.assertFalse(default_storage.is_file(old_name))
 
     @tree_layout_only
-    def test_move_recursive_rename_collision_with_old_sibling(self):
+    def test_handle_move_rename_collision_with_old_sibling(self):
         """MOVE /A/Sub -> /B/Target while /A/Target exists: renaming before
         moving collides with the sibling's directory on storage (os.rename
         refuses) while descendant content paths get rewritten anyway,
@@ -573,7 +547,7 @@ class FolderResourceMoveStorageTests(TestCase):
 
         res = FolderResource(f"{HOME}/A/Sub", self.environ, sub)
         with self.captureOnCommitCallbacks(execute=True):
-            res.move_recursive(f"{HOME}/B/Target")
+            res.handle_move(f"{HOME}/B/Target")
 
         sub.refresh_from_db()
         self.assertEqual(sub.name, "Target")
@@ -606,7 +580,7 @@ class FolderResourceMoveStorageTests(TestCase):
 
         res = FileResource(f"{HOME}/A/x.txt", self.environ, x)
         with self.captureOnCommitCallbacks(execute=True):
-            res.copy_move_single(f"{HOME}/B/y.txt", is_move=True)
+            res.handle_move(f"{HOME}/B/y.txt")
 
         x.refresh_from_db()
         self.assertEqual(x.name, "y.txt")
@@ -776,12 +750,12 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
 
     def test_end_write_with_errors_on_new_file(self):
         new = tree.create_file(self.user, "fail.txt", mime_type="text/plain")
-        res = FileResource(f"{HOME}/fail.txt", self.environ, new)
+        res = FileResource(f"{HOME}/fail.txt", self.environ, new, created=True)
         buf = res.begin_write()
         buf.write(b"data")
         buf.close()
         res.end_write(with_errors=True)
-        # New file (size=None) should be hard-deleted
+        # The empty file the PUT created goes with it.
         self.assertFalse(File.objects.filter(pk=new.pk).exists())
 
     def test_end_write_with_errors_on_existing_file(self):
@@ -798,26 +772,14 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         new = tree.create_file(self.user, "partial.txt", mime_type="text/plain")
         # Simulate Content-Length = 1000 but only 100 bytes received
         env = _make_environ(user=self.user, CONTENT_LENGTH="1000")
-        res = FileResource(f"{HOME}/partial.txt", env, new)
+        res = FileResource(f"{HOME}/partial.txt", env, new, created=True)
         buf = res.begin_write()
         buf.write(b"x" * 100)
         buf.close()
         with self.assertRaises(DAVError):
             res.end_write(with_errors=False)
-        # New file (size=None) should be hard-deleted
+        # The empty file the PUT created goes with it.
         self.assertFalse(File.objects.filter(pk=new.pk).exists())
-
-    def test_copy_move_single_resolves_parent_despite_double_slash(self):
-        """WsgiDAV normalizes collection destinations with a trailing slash,
-        so child destinations arrive as '/Dest//name' during folder copies.
-        The empty segment must not break parent resolution (the copy would
-        silently land at the root)."""
-        target = tree.create_folder(self.user, "Dest")
-        self.res.copy_move_single(f"{HOME}/Dest//copy.txt", is_move=False)
-        copy = File.objects.get(
-            owner=self.user, name="copy.txt", deleted_at__isnull=True
-        )
-        self.assertEqual(copy.parent, target)
 
     def test_begin_write_preserves_current_blob(self):
         """An in-progress overwrite must not touch the current blob: a
@@ -972,25 +934,17 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         self.file.refresh_from_db()
         self.assertIsNotNone(self.file.deleted_at)
 
-    def test_delete_noop_after_move(self):
-        """After copy_move_single(is_move=True), delete() is a no-op."""
-        tree.create_folder(self.user, "Dest")
-        self.res.copy_move_single(f"{HOME}/Dest/test.txt", is_move=True)
-        self.res.delete()  # should be a no-op
-        self.file.refresh_from_db()
-        self.assertIsNone(self.file.deleted_at)
-
-    def test_copy_move_single_move(self):
+    def test_handle_move(self):
         folder = tree.create_folder(self.user, "Target")
-        self.res.copy_move_single(f"{HOME}/Target/moved.txt", is_move=True)
+        self.res.handle_move(f"{HOME}/Target/moved.txt")
         self.file.refresh_from_db()
         self.assertEqual(self.file.name, "moved.txt")
         self.assertEqual(self.file.parent, folder)
 
-    def test_copy_move_single_move_rename_in_place(self):
-        """copy_move_single(is_move=True) with same parent only renames."""
+    def test_handle_move_rename_in_place(self):
+        """A move within the same parent only renames."""
         original_parent = self.file.parent
-        self.res.copy_move_single(f"{HOME}/renamed.txt", is_move=True)
+        self.res.handle_move(f"{HOME}/renamed.txt")
         self.file.refresh_from_db()
         self.assertEqual(self.file.name, "renamed.txt")
         self.assertEqual(self.file.parent, original_parent)
@@ -998,7 +952,7 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         self.assertTrue(default_storage.is_file(self.file.content.name))
 
     @tree_layout_only
-    def test_copy_move_single_move_migrates_content_storage(self):
+    def test_handle_move_migrates_content_storage(self):
         """A WebDAV MOVE on a file must migrate its bytes on disk.
 
         Regression: bypassing tree.move() left the bytes at the old
@@ -1010,7 +964,7 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         self.assertTrue(default_storage.is_file(old_name))
 
         with self.captureOnCommitCallbacks(execute=True):
-            self.res.copy_move_single(f"{HOME}/Target/moved.txt", is_move=True)
+            self.res.handle_move(f"{HOME}/Target/moved.txt")
         self.file.refresh_from_db()
 
         # New content.name must reflect the new parent.
@@ -1020,9 +974,9 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
         self.assertTrue(default_storage.is_file(self.file.content.name))
         self.assertFalse(default_storage.is_file(old_name))
 
-    def test_copy_move_single_copy(self):
+    def test_handle_copy(self):
         folder = tree.create_folder(self.user, "CopyDest")
-        self.res.copy_move_single(f"{HOME}/CopyDest/copy.txt", is_move=False)
+        self.res.handle_copy(f"{HOME}/CopyDest/copy.txt", depth_infinity=False)
         copy = File.objects.get(
             owner=self.user,
             name="copy.txt",
@@ -1040,9 +994,6 @@ class FileResourceTests(IsolatedMediaRootMixin, TestCase):
     def test_get_etag(self):
         etag = self.res.get_etag()
         self.assertIn(str(self.file.uuid), etag)
-
-    def test_support_recursive_move_false(self):
-        self.assertFalse(self.res.support_recursive_move(f"{HOME}/x"))
 
     def test_support_content_length(self):
         self.assertTrue(self.res.support_content_length())
@@ -1214,9 +1165,8 @@ class StreamingWriteBufferTests(TestCase):
 class LockStorageBuilderTests(TestCase):
     """Tests for ``_build_lock_storage`` backend selection.
 
-    Instantiation only: ``LockStorageRedis`` stores its connection params
-    and opens the connection lazily via ``.open()``, so these tests don't
-    need an actual Redis instance.
+    redis-py connects at the first command, so an open storage needs no
+    Redis to say what it would connect to.
     """
 
     def _build(self):
@@ -1231,37 +1181,37 @@ class LockStorageBuilderTests(TestCase):
         storage = self._build()
         self.assertIsInstance(storage, LockStorageDict)
 
-    @override_settings(WEBDAV_LOCK_STORAGE_URL="redis://localhost:6379/3")
-    def test_redis_basic_url(self):
-        from wsgidav.lock_man.lock_storage_redis import LockStorageRedis
-
-        storage = self._build()
+    def _connection(self, url):
+        """The connection the storage opens for *url*."""
+        with override_settings(WEBDAV_LOCK_STORAGE_URL=url):
+            storage = self._build()
         self.assertIsInstance(storage, LockStorageRedis)
-        self.assertEqual(storage._redis_host, "localhost")
-        self.assertEqual(storage._redis_port, 6379)
-        self.assertEqual(storage._redis_db, 3)
-        self.assertIsNone(storage._redis_password)
+        storage.open()
+        self.addCleanup(storage.close)
+        return storage._redis.connection_pool.make_connection()
 
-    @override_settings(WEBDAV_LOCK_STORAGE_URL="redis://:s3cret@redis.internal:6380/3")
-    def test_redis_with_password_and_custom_port(self):
-        from wsgidav.lock_man.lock_storage_redis import LockStorageRedis
+    def test_redis_connects_with_what_the_url_says(self):
+        for url, expected in (
+            (
+                "redis://localhost:6379/3",
+                {"host": "localhost", "port": 6379, "db": 3, "password": None},
+            ),
+            ("redis://example.com/0", {"host": "example.com", "port": 6379, "db": 0}),
+            (
+                "redis://:s3cret@redis.internal:6380/3",
+                {"host": "redis.internal", "port": 6380, "password": "s3cret"},
+            ),
+            ("redis://:p%40ss@redis:6379/3", {"password": "p@ss"}),
+            ("redis://dav:pw@redis/3", {"username": "dav", "password": "pw"}),
+        ):
+            with self.subTest(url=url):
+                connection = self._connection(url)
+                self.assertEqual(
+                    {name: getattr(connection, name) for name in expected}, expected
+                )
 
-        storage = self._build()
-        self.assertIsInstance(storage, LockStorageRedis)
-        self.assertEqual(storage._redis_host, "redis.internal")
-        self.assertEqual(storage._redis_port, 6380)
-        self.assertEqual(storage._redis_db, 3)
-        self.assertEqual(storage._redis_password, "s3cret")
-
-    @override_settings(WEBDAV_LOCK_STORAGE_URL="redis://example.com/0")
-    def test_redis_defaults_when_port_omitted(self):
-        from wsgidav.lock_man.lock_storage_redis import LockStorageRedis
-
-        storage = self._build()
-        self.assertIsInstance(storage, LockStorageRedis)
-        self.assertEqual(storage._redis_host, "example.com")
-        self.assertEqual(storage._redis_port, 6379)
-        self.assertEqual(storage._redis_db, 0)
+    def test_a_rediss_url_connects_over_tls(self):
+        self.assertIsInstance(self._connection("rediss://redis:6379/3"), SSLConnection)
 
 
 class CreateWebdavAppTests(TestCase):
@@ -1987,9 +1937,7 @@ class WebDAVIntegrationTests(TestCase):
 
     def test_copy_folder_does_not_duplicate_children_at_root(self):
         """COPY of a folder must reproduce the tree at the destination and
-        nowhere else. WsgiDAV calls copy_move_single on the collection AND
-        on each descendant (with a '/dst//child' destination), which used
-        to leave stray copies of every child at the root."""
+        nowhere else."""
         self._request("MKCOL", f"{HOME}/src")
         self._request("PUT", f"{HOME}/src/a.txt", body=b"alpha")
         self._request("PUT", f"{HOME}/src/b.txt", body=b"beta")

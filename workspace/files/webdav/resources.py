@@ -13,6 +13,7 @@ from django.db import transaction
 from wsgidav.dav_error import (
     HTTP_BAD_REQUEST,
     HTTP_CONFLICT,
+    HTTP_CREATED,
     HTTP_FORBIDDEN,
     HTTP_INSUFFICIENT_STORAGE,
     HTTP_LOCKED,
@@ -31,18 +32,21 @@ from workspace.files.queries import FilePermission, can_create_in, get_permissio
 from workspace.files.services import detection, quota, tree
 from workspace.files.services.content_hash import new_hasher
 from workspace.files.services.content_writes import replace_content_storage
+from workspace.files.services.hard_delete import delete_for_good
 from workspace.files.services.locking import (
     LockConflict,
     Relocated,
     StaleContent,
     conflicting_lock,
 )
-from workspace.files.services.refusals import Refusal, Refused
+from workspace.files.services.names import check_name_available
+from workspace.files.services.refusals import Refusal, Refused, refusals
 from workspace.files.services.transfers import (
     OnConflict,
+    copy_in_place_of,
     copy_item,
+    move_in_place_of,
     move_item,
-    move_onto,
 )
 from workspace.files.services.trash import trash_item
 from workspace.files.storage_layout import live_path, write_key
@@ -220,7 +224,109 @@ class _LockKeyed:
     not under an address it shares with every other user's resource."""
 
     def get_ref_url(self):
-        return quote(namespace.lock_key(self._user, self.get_preferred_path()))
+        return self._lock_url(self.get_preferred_path())
+
+    def _lock_url(self, path):
+        return quote(namespace.lock_key(self._user, path))
+
+    @property
+    def _lock_manager(self):
+        return getattr(self.provider, "lock_manager", None)
+
+    def _drop_locks(self, path):
+        """Remove the locks on *path* and below it: what they were on left."""
+        if self._lock_manager is not None:
+            self._lock_manager.remove_all_locks_from_url(
+                self._lock_url(path), recursive=True
+            )
+
+
+class _TreeNode(_LockKeyed):
+    """What deleting, moving and copying a node of a tree does.
+
+    wsgidav's own MOVE and COPY delete what is at the destination before
+    anything is known to be allowed there, then transfer one resource at a
+    time, each of which can fail. So neither gets to run: ``handle_move`` and
+    ``handle_copy`` answer every request, and the services behind them put a
+    whole tree in place or refuse with nothing changed.
+    """
+
+    def delete(self):
+        with _dav_refusals("DELETE"):
+            trash_item(self._user, self._file)
+        self._drop_locks(self.path)
+
+    @_refuse_overlong_names
+    def handle_move(self, dest_path):
+        target = self._node_at(dest_path)
+        with _dav_refusals("MOVE"):
+            if target is None or target.pk == self._file.pk:
+                # The name in its other Unicode form names the same node:
+                # composed already, it stays as it is.
+                parent, name = _destination(self._user, dest_path, "MOVE")
+                move_item(self._user, self._file, parent, OnConflict.ERROR, name=name)
+            else:
+                result = move_in_place_of(self._user, self._file, target)
+                self._drop_locks_of_replaced(dest_path, target, result)
+        if target is None or target.pk != self._file.pk:
+            self._drop_locks(self.path)
+        return self._answer(created=target is None)
+
+    @_refuse_overlong_names
+    def handle_copy(self, dest_path, *, depth_infinity):
+        # A file has no members to leave out, whatever the depth says.
+        with_members = depth_infinity or self._file.is_file()
+        target = self._node_at(dest_path)
+        left_out = ()
+        with _dav_refusals("COPY"), refusals():
+            if target is not None:
+                result = copy_in_place_of(
+                    self._user, self._file, target, with_members=with_members
+                )
+                self._drop_locks_of_replaced(dest_path, target, result)
+                left_out = result.left_out
+            else:
+                parent, name = _destination(self._user, dest_path, "COPY")
+                # Held in another case, or it would have been the target.
+                check_name_available(self._user, parent, name, self._file.node_type)
+                if with_members:
+                    left_out = copy_item(
+                        self._user, self._file, parent, OnConflict.ERROR, name=name
+                    ).left_out
+                else:
+                    _require_permission(self._user, parent, FilePermission.EDIT, "COPY")
+                    tree.create_folder(
+                        self._user, name, parent=parent, acting_user=self._user
+                    )
+        return self._answer(created=target is None, left_out=left_out)
+
+    def _node_at(self, dest_path):
+        return namespace.node_at(self._user, _dest_parts(dest_path))
+
+    def _drop_locks_of_replaced(self, dest_path, target, result):
+        """A node that only changed content keeps its lock; one that went to
+        the trash leaves its address, and the lock with it."""
+        if result.node.pk != target.pk:
+            self._drop_locks(dest_path)
+
+    def _answer(self, *, created, left_out=()):
+        """What wsgidav reports: True is its 204, and one entry on the
+        resource itself is the status of the whole request."""
+        if left_out:
+            refused = DAVError(HTTP_FORBIDDEN, "File is quarantined")
+            return [(self._href_of(node), refused) for node in left_out]
+        if created:
+            return [(self.get_href(), DAVError(HTTP_CREATED))]
+        return True
+
+    def _href_of(self, node):
+        """The href of a *node* somewhere below this one."""
+        names = []
+        while node is not None and node.pk != self._file.pk:
+            names.append(node.name)
+            node = node.parent
+        path = "/".join([self.path.rstrip("/"), *reversed(names)])
+        return FileResource(path, self.environ, node).get_href()
 
 
 class _Collection(_LockKeyed, DAVCollection):
@@ -289,31 +395,35 @@ class _TreeFolder:
         file_obj = namespace.named(namespace.members(self._user, self._file), name)
         if file_obj is None or not file_obj.is_file():
             _require_permission(self._user, self._file, FilePermission.EDIT, "PUT")
-            self._refuse_new_member_under_a_lock()
+            self._refuse_new_member_under_a_lock(name)
             file_obj = tree.create_file(
                 self._user,
                 name,
                 parent=self._file,
                 acting_user=self._user,
             )
+            return FileResource(
+                self._child_path(name), self.environ, file_obj, created=True
+            )
         return FileResource(self._child_path(name), self.environ, file_obj)
 
-    def _refuse_new_member_under_a_lock(self):
-        """Raise 423 when a lock on this folder, or above it, covers a new member.
+    def _refuse_new_member_under_a_lock(self, name):
+        """Raise 423 when a lock covers the new member *name*: one on this
+        folder, above it, or left on the name by a file that is gone.
 
-        wsgidav asks before a PUT. A LOCK on a name nothing holds creates the
-        file first and asks for the lock after: refused, the file would stay
-        in the folder the refusal was protecting.
+        wsgidav creates the file first and asks after, for a LOCK on a name
+        nothing holds and for the name itself on a PUT: refused, the file
+        would stay in the folder the refusal was protecting.
         """
-        lock_manager = getattr(self.provider, "lock_manager", None)
-        if lock_manager is None:
+        if self._lock_manager is None:
             return
-        lock_manager.check_write_permission(
-            url=self.get_ref_url(),
-            depth="0",
-            token_list=self.environ.get("wsgidav.ifLockTokenList", []),
-            principal=self.environ.get("wsgidav.user_name"),
-        )
+        for url in (self.get_ref_url(), self._lock_url(self._child_path(name))):
+            self._lock_manager.check_write_permission(
+                url=url,
+                depth="0",
+                token_list=self.environ.get("wsgidav.ifLockTokenList", []),
+                principal=self.environ.get("wsgidav.user_name"),
+            )
 
     @_refuse_overlong_names
     def create_collection(self, name):
@@ -369,7 +479,6 @@ class _LayoutCollection(_Collection):
         self._refuse("DELETE")
 
     def delete(self):
-        # A MOVE or COPY that names this folder as the destination to replace.
         self._refuse("DELETE")
 
     def handle_move(self, dest_path):
@@ -443,7 +552,7 @@ def top_level_collection(name, path, environ):
     return collection(path, environ) if collection is not None else None
 
 
-class FolderResource(_TreeFolder, _Collection):
+class FolderResource(_TreeFolder, _TreeNode, _Collection):
     """Wraps a ``File(node_type=FOLDER)`` instance."""
 
     def __init__(self, path, environ, file_obj):
@@ -456,53 +565,21 @@ class FolderResource(_TreeFolder, _Collection):
     def get_last_modified(self):
         return self._file.updated_at.timestamp()
 
-    def delete(self):
-        with _dav_refusals("DELETE"):
-            trash_item(self._user, self._file)
-
-    @_refuse_overlong_names
-    def copy_move_single(self, dest_path, *, is_move):
-        # A move is always recursive here (support_recursive_move), so this
-        # is a copy.
-        if _inside_copied_tree(self.environ, dest_path):
-            return
-        dest_parts = _dest_parts(dest_path)
-        dest_parent = _dest_parent(self._user, dest_parts[:-1], "COPY")
-        if self.environ.get("HTTP_DEPTH") == "0":
-            # The collection without its members: an empty folder.
-            _require_permission(self._user, dest_parent, FilePermission.EDIT, "COPY")
-            tree.create_folder(
-                self._user, dest_parts[-1], parent=dest_parent, acting_user=self._user
-            )
-            return
-        # WsgiDAV visits every descendant after this one: the whole tree is
-        # copied here, in one go, and the visits that follow find it done.
-        result = _copy_to(self._file, self._user, dest_path)
-        self.environ.setdefault("workspace.copied_trees", []).append(
-            "/".join(dest_parts)
-        )
-        self.environ.setdefault("workspace.left_out", set()).update(
-            node.pk for node in result.left_out
-        )
-
-    def support_recursive_move(self, dest_path):
-        return True
-
-    @_refuse_overlong_names
-    def move_recursive(self, dest_path):
-        _move_to(self._file, self._user, dest_path)
-
     def support_recursive_delete(self):
         return True
 
 
-class FileResource(_LockKeyed, DAVNonCollection):
-    """Wraps a ``File(node_type=FILE)`` instance."""
+class FileResource(_TreeNode, DAVNonCollection):
+    """Wraps a ``File(node_type=FILE)`` instance.
 
-    def __init__(self, path, environ, file_obj):
+    ``created`` is for the empty file this very request made to write into.
+    """
+
+    def __init__(self, path, environ, file_obj, *, created=False):
         super().__init__(path, environ)
         self._file = file_obj
         self._user = environ["workspace.user"]
+        self._created = created
 
     def get_content_length(self):
         return self._file.size or 0
@@ -605,17 +682,21 @@ class FileResource(_LockKeyed, DAVNonCollection):
         return self._write_buf
 
     def _discard_placeholder(self):
-        """Drop the row ``create_empty_resource`` left behind, if still empty.
+        """Take back the empty file this request created, if still empty.
 
-        Only a record that never had content (``size is None``) goes; refresh
-        first so a concurrent PUT that already populated it survives.
+        One that was there before it stays, never written or not: a refused
+        write changes nothing. Refreshed first, so a concurrent PUT that has
+        populated it since survives.
         """
+        if not self._created:
+            return
         try:
             self._file.refresh_from_db()
-            if self._file.size is None:
-                self._file.delete()
         except File.DoesNotExist:
-            pass  # already gone
+            return  # already gone
+        if self._file.size is None:
+            # Its creation was announced: so is this.
+            delete_for_good(self._file, acting_user=self._user)
 
     def end_write(self, *, with_errors):
         # No buffer means begin_write refused the upload before opening one.
@@ -657,17 +738,39 @@ class FileResource(_LockKeyed, DAVNonCollection):
             self._discard_placeholder()
             raise DAVError(HTTP_BAD_REQUEST, "Incomplete upload")
 
-        # The row goes first and the bytes follow: the blob still sits in its
-        # temp file, so a refused write leaves the previous content exactly
-        # where it was instead of having already replaced it.
-        # The record may have been hard-deleted by a concurrent retry's
-        # end_write(with_errors=True) during our (slow) upload.  If so,
-        # recreate it so the file on disk is not orphaned.
-        refusal = None
+        try:
+            self._publish(buf, username)
+        except Exception as exc:
+            # The empty row do_PUT created for a new file stays behind a
+            # failed upload unless it goes now, outside the transaction it
+            # would have been rolled back with.
+            self._discard_placeholder()
+            if isinstance(exc, (LockConflict, StaleContent, Relocated)):
+                self._refusal_error(exc, username)
+            raise
+
+        logger.info(
+            "PUT completed for %s by %s (%d bytes, %.2fs)",
+            scrub(self.path),
+            username,
+            buf.size,
+            time.monotonic() - self._write_started_at,
+        )
+
+    def _publish(self, buf, username):
+        """Point the row at the bytes received, and put them in place.
+
+        The row goes first and the bytes follow: the blob still sits in its
+        temp file, so a refused write leaves the previous content exactly
+        where it was instead of having already replaced it.
+        """
         # Read only where it decides something: a Magika pass per PUT costs.
         text = buf.reads_as_text() if detection.text_decides(self._file.name) else None
         with transaction.atomic():
             try:
+                # The record may have been hard-deleted by a concurrent retry's
+                # end_write(with_errors=True) during our (slow) upload.  If so,
+                # recreate it so the file on disk is not orphaned.
                 try:
                     self._file.refresh_from_db()
                 except File.DoesNotExist:
@@ -701,31 +804,13 @@ class FileResource(_LockKeyed, DAVNonCollection):
                     expected_hash=getattr(self, "_expected_hash", None),
                     text=text,
                 )
-            except (LockConflict, StaleContent, Relocated) as exc:
-                buf.abort()
-                refusal = exc
             except BaseException:
                 buf.abort()
                 raise
-            else:
-                # Flush the remaining buffer and move the blob into place.
-                # Inside the transaction: a storage failure here has to take
-                # the row that already points at it down with it.
-                buf.finalize()
-        if refusal is not None:
-            # The empty row do_PUT created for a new file stays behind a
-            # refused upload unless it goes now, outside the block it would
-            # have been rolled back with.
-            self._discard_placeholder()
-            self._refusal_error(refusal, username)
-
-        logger.info(
-            "PUT completed for %s by %s (%d bytes, %.2fs)",
-            scrub(self.path),
-            username,
-            buf.size,
-            time.monotonic() - self._write_started_at,
-        )
+            # Flush the remaining buffer and move the blob into place.
+            # Inside the transaction: a storage failure here has to take
+            # the row that already points at it down with it.
+            buf.finalize()
 
     def _folder_to_recreate_in(self):
         """The folder the vanished row sat in, None for the user's own root.
@@ -762,51 +847,8 @@ class FileResource(_LockKeyed, DAVNonCollection):
             HTTP_PRECONDITION_FAILED, "The file changed since it was loaded."
         ) from exc
 
-    def delete(self):
-        if getattr(self, "_moved", False):
-            return  # Already moved in copy_move_single; nothing to delete.
-        # A MOVE that handle_move hands back to wsgidav deletes an existing
-        # destination first, so this is also where that overwrite meets the
-        # lock.
-        with _dav_refusals("DELETE"):
-            trash_item(self._user, self._file)
-
-    def handle_move(self, dest_path):
-        """Save-by-rename: a MOVE over an existing file replaces its content.
-
-        Editors save by writing a temp file and moving it over the document.
-        wsgidav's default trashes the destination first, which charges the
-        bucket a full copy per save and strands the document's shares, tags
-        and comments on the trashed row. Returning ``False`` hands every other
-        MOVE back to wsgidav.
-        """
-        target = self.provider.get_resource_inst(dest_path, self.environ)
-        if not isinstance(target, FileResource) or target._file.pk == self._file.pk:
-            return False
-        # Nothing to hand over: wsgidav's own MOVE trashes the target instead.
-        if not self._file.content:
-            return False
-        with _dav_refusals("MOVE"):
-            move_onto(self._user, self._file, target._file)
-        return True
-
-    @_refuse_overlong_names
-    def copy_move_single(self, dest_path, *, is_move):
-        if is_move:
-            _move_to(self._file, self._user, dest_path)
-            self._moved = True
-        elif self._file.pk in self.environ.get("workspace.left_out", ()):
-            # Left behind by the copy of a folder above: the visit reports it,
-            # so the answer is a 207 naming each file in quarantine.
-            raise DAVError(HTTP_FORBIDDEN, "File is quarantined")
-        elif not _inside_copied_tree(self.environ, dest_path):
-            _copy_to(self._file, self._user, dest_path)
-
     def support_content_length(self):
         return True
-
-    def support_recursive_move(self, dest_path):
-        return False
 
     def prevent_locking(self):
         """Refuse a DAV LOCK while another user holds the app lock.
@@ -835,11 +877,8 @@ class FileResource(_LockKeyed, DAVNonCollection):
 def _dest_parts(dest_path):
     """Split a WsgiDAV destination path into non-empty segments.
 
-    WsgiDAV normalizes collection destinations with a trailing slash and
-    builds descendant destinations by concatenation, so paths like
-    ``/dst//child`` reach the resource hooks during folder copies.  Without
-    filtering, parent resolution would chase a ``dst/`` path that doesn't
-    exist and silently re-root the copy.
+    WsgiDAV ends a collection's destination with a slash: unfiltered, its
+    last segment would be empty and the name be taken for its parent.
     """
     return [part for part in dest_path.split("/") if part]
 
@@ -888,35 +927,10 @@ def _advertised_space(environ, user, group_id):
     return cache[key]
 
 
-def _move_to(file_obj, user, dest_path):
-    """Move and/or rename *file_obj* to *dest_path* (MOVE handlers).
-
-    wsgidav has already trashed an existing destination when the client
-    asked to overwrite it, so a name still taken is refused.
-    """
-    dest_parts = _dest_parts(dest_path)
-    dest_parent = _dest_parent(user, dest_parts[:-1], "MOVE")
-    with _dav_refusals("MOVE"):
-        move_item(user, file_obj, dest_parent, OnConflict.ERROR, name=dest_parts[-1])
-
-
-def _copy_to(file_obj, user, dest_path):
-    """Copy *file_obj*, with what it holds, to *dest_path* (COPY handlers)."""
-    dest_parts = _dest_parts(dest_path)
-    dest_parent = _dest_parent(user, dest_parts[:-1], "COPY")
-    with _dav_refusals("COPY"):
-        return copy_item(
-            user, file_obj, dest_parent, OnConflict.ERROR, name=dest_parts[-1]
-        )
-
-
-def _inside_copied_tree(environ, dest_path):
-    """Whether *dest_path* lies in a folder this COPY already copied whole."""
-    dest = "/".join(_dest_parts(dest_path))
-    return any(
-        dest.startswith(f"{copied}/")
-        for copied in environ.get("workspace.copied_trees", ())
-    )
+def _destination(user, dest_path, verb):
+    """The folder *dest_path* sits in, and the name it has there."""
+    *parent_parts, name = _dest_parts(dest_path) or [""]
+    return _dest_parent(user, parent_parts, verb), name
 
 
 def _dest_parent(user, parent_parts, verb):

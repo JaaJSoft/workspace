@@ -3,6 +3,7 @@
 import logging
 from urllib.parse import urlparse
 
+import redis
 from django.conf import settings as django_settings
 from django.core.signals import request_finished, request_started
 from wsgidav.dav_error import (
@@ -12,7 +13,9 @@ from wsgidav.dav_error import (
 )
 from wsgidav.default_conf import DEFAULT_CONFIG
 from wsgidav.http_authenticator import HTTPAuthenticator
+from wsgidav.lock_man.lock_manager import LockManager
 from wsgidav.lock_man.lock_storage import LockStorageDict
+from wsgidav.lock_man.lock_storage_redis import LockStorageRedis
 from wsgidav.mw.base_mw import BaseMiddleware
 from wsgidav.wsgidav_app import WsgiDAVApp
 
@@ -29,13 +32,32 @@ logger = logging.getLogger(__name__)
 # Windows Mini-Redirector can hold locks for a very long time on slow
 # uploads, then retry - and the old lock blocks the new attempt (423).
 # Capping the lock lifetime prevents stale locks from piling up.
-# The wsgidav storage classes reference these as ClassName.LOCK_TIME_OUT_*
-# so we patch the class attributes directly.
+# The wsgidav classes reference these as ClassName.LOCK_TIME_OUT_* so we patch
+# the class attributes directly. The manager is the one that picks the default,
+# for a LOCK without a Timeout header; the storages cap what they are handed.
 _LOCK_TIMEOUT_DEFAULT = 180  # 3 minutes
 _LOCK_TIMEOUT_MAX = 300  # 5 minutes
 
-LockStorageDict.LOCK_TIME_OUT_DEFAULT = _LOCK_TIMEOUT_DEFAULT
-LockStorageDict.LOCK_TIME_OUT_MAX = _LOCK_TIMEOUT_MAX
+LockManager.LOCK_TIME_OUT_DEFAULT = _LOCK_TIMEOUT_DEFAULT
+for _storage in (LockStorageDict, LockStorageRedis):
+    _storage.LOCK_TIME_OUT_DEFAULT = _LOCK_TIMEOUT_DEFAULT
+    _storage.LOCK_TIME_OUT_MAX = _LOCK_TIMEOUT_MAX
+
+
+class _RedisUrlLockStorage(LockStorageRedis):
+    """The Redis lock storage, connected from a URL.
+
+    wsgidav's takes a host, a port and a password, which leaves out what else
+    a URL says: TLS (``rediss://``), a user name, its query. redis-py reads it
+    as it does for the cache and the sessions.
+    """
+
+    def __init__(self, url):
+        super().__init__()
+        self._url = url
+
+    def open(self):
+        self._redis = redis.Redis.from_url(self._url)
 
 
 def _build_lock_storage():
@@ -56,25 +78,8 @@ def _build_lock_storage():
         logger.info("Using in-memory lock storage (dev mode)")
         return LockStorageDict()
 
-    from wsgidav.lock_man.lock_storage_redis import LockStorageRedis
-
-    LockStorageRedis.LOCK_TIME_OUT_DEFAULT = _LOCK_TIMEOUT_DEFAULT
-    LockStorageRedis.LOCK_TIME_OUT_MAX = _LOCK_TIMEOUT_MAX
-
-    parsed = urlparse(redis_url)
-    db = int(parsed.path.lstrip("/")) if parsed.path and parsed.path != "/" else 0
-    logger.info(
-        "Using Redis lock storage (host=%s port=%s db=%s)",
-        parsed.hostname or "127.0.0.1",
-        parsed.port or 6379,
-        db,
-    )
-    return LockStorageRedis(
-        host=parsed.hostname or "127.0.0.1",
-        port=parsed.port or 6379,
-        db=db,
-        password=parsed.password,
-    )
+    logger.info("Using Redis lock storage (host=%s)", urlparse(redis_url).hostname)
+    return _RedisUrlLockStorage(redis_url)
 
 
 class _RequestSignals:

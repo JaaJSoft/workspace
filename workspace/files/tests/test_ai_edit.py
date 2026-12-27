@@ -440,6 +440,15 @@ class AIEditPromptEndpointTests(AIEditCase):
 class AIEditSweepTests(IsolatedMediaRootMixin, AIEditCase):
     """The sweep walks the whole folder: it gets one of its own."""
 
+    def setUp(self):
+        super().setUp()
+        patcher = patch(
+            "workspace.ai.services.edit_prompts.refine_edit_prompt",
+            return_value="Remove the man in red.",
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_the_purge_removes_the_pictures_no_task_holds(self):
         kept = self._done(self._post("ai-edit-prompt", prompt="x"))
         held = image_edit_blobs.result_name(kept["uuid"])

@@ -657,7 +657,7 @@ class WebDavMoveCopyQuotaTests(TestCase):
         res = self._make_resource(file_obj)
 
         with self.assertRaises(DAVError) as caught:
-            res.copy_move_single(f"/{GROUPS}/Design/b.bin", is_move=True)
+            res.handle_move(f"/{GROUPS}/Design/b.bin")
         self.assertEqual(caught.exception.value, 507)
 
         file_obj.refresh_from_db()
@@ -675,7 +675,7 @@ class WebDavMoveCopyQuotaTests(TestCase):
         res = self._make_resource(file_obj)
 
         with self.assertRaises(DAVError) as caught:
-            res.copy_move_single(f"/{GROUPS}/Design/copy.bin", is_move=False)
+            res.handle_copy(f"/{GROUPS}/Design/copy.bin", depth_infinity=False)
         self.assertEqual(caught.exception.value, 507)
 
 

@@ -7,6 +7,7 @@ planned for.
 """
 
 from collections import namedtuple
+from contextlib import contextmanager
 from enum import StrEnum
 
 from django.db import transaction
@@ -16,12 +17,14 @@ from ..queries import FilePermission, get_permission
 from . import tree
 from .announcements import announce_replaced
 from .content_writes import move_content_from, replace_content_from
+from .hard_delete import delete_for_good_in_batches
 from .names import (
     NameTaken,
     available_file_name,
     find_name_conflict,
     find_node_conflict,
 )
+from .quota import check_write_allowed, subtree_bytes
 from .refusals import (
     Refusal,
     Refused,
@@ -30,6 +33,8 @@ from .refusals import (
     require_destination,
     require_unlocked,
 )
+from .scanning.policy import QuarantinedSource
+from .trash import trash_item
 from .tree import GroupRootFolder, new_owner_on_move
 from .tree_locks import lock_in_tree, refresh_place
 
@@ -103,11 +108,7 @@ def copy_item(
                 return TransferResult(Outcome.SKIPPED, None)
             if on_conflict == OnConflict.ERROR:
                 raise Refused(Refusal.NAME_TAKEN)
-            _require_replaceable(user, existing, node)
-            with refusals():
-                replace_content_from(existing, node, acting_user=user)
-            announce_replaced(existing, user)
-            return TransferResult(Outcome.REPLACED, existing)
+            return _copy_onto(user, node, existing)
 
     left_out = []
     with refusals():
@@ -126,6 +127,196 @@ def copy_item(
     renamed = copied.name != wanted and not same_folder
     outcome = Outcome.RENAMED if renamed else Outcome.DONE
     return TransferResult(outcome, copied, tuple(left_out))
+
+
+def _copy_onto(user, node, existing):
+    _require_replaceable(user, existing, node)
+    with refusals():
+        replace_content_from(existing, node, acting_user=user)
+    announce_replaced(existing, user)
+    return TransferResult(Outcome.REPLACED, existing)
+
+
+def _hands_over_content(node, existing):
+    """Whether *node* replaces *existing* by giving it its bytes.
+
+    A file that was never written has none to give: it takes the place of the
+    other instead.
+    """
+    return node.is_file() and existing.is_file() and bool(node.content)
+
+
+def _require_apart(node, existing):
+    """Refuse to put *node* in the place of itself or of a folder it is in."""
+    if existing.pk == node.pk or (
+        File.objects.filter(
+            existing._descendant_filter(include_self=False), pk=node.pk
+        ).exists()
+    ):
+        raise Refused(Refusal.INTO_ITSELF)
+
+
+def _require_trashable(user, *nodes):
+    for node in nodes:
+        require_action("delete", user, node)
+        require_unlocked(user, node)
+
+
+def _live_members(folder):
+    return File.objects.filter(parent=folder, deleted_at__isnull=True)
+
+
+def copy_in_place_of(user, node, existing, *, with_members=True):
+    """Copy *node* where *existing* is, whatever kind each of them is.
+
+    A file takes the content of the file copied over it. A folder keeps its
+    row and holds a copy of the other's members instead of its own, which go
+    to the trash. Otherwise *existing* goes to the trash and the copy has its
+    place. ``with_members=False`` copies a folder empty.
+
+    Refused or failed, it leaves *existing* and what it holds as they were.
+    """
+    require_action("copy", user, node)
+    _require_apart(node, existing)
+    if _hands_over_content(node, existing):
+        return _copy_onto(user, node, existing)
+    if node.is_folder() and existing.is_folder():
+        return _refill(user, node, existing, with_members)
+
+    parent = existing.parent
+    _require_trashable(user, existing)
+    _require_target(user, node, parent)
+    if node.is_folder() and not with_members:
+        return _empty_folder_in_place_of(user, existing)
+    _require_room(user, node, parent)
+    left_out = []
+    with _taking_back(user) as copies, refusals():
+        copied = tree.copy(node, parent, user, acting_user=user, left_out=left_out)
+        copies.append((copied, existing.name))
+        _put_in_place(user, existing, copies)
+    return TransferResult(Outcome.REPLACED, copied, tuple(left_out))
+
+
+def _refill(user, node, folder, with_members):
+    """Have *folder* hold a copy of what *node* holds, and nothing else."""
+    _require_target(user, node, folder)
+    # Asked now as well as when they go: what is about to be refused is not
+    # worth copying a whole folder for.
+    _require_trashable(user, *_live_members(folder))
+    members = []
+    if with_members:
+        _require_room(user, node, folder)
+        members = list(_live_members(node))
+    left_out = []
+    with _taking_back(user) as copies, refusals():
+        for member in members:
+            try:
+                copied = tree.copy(
+                    member, folder, user, acting_user=user, left_out=left_out
+                )
+            except QuarantinedSource:
+                left_out.append(member)
+            else:
+                copies.append((copied, member.name))
+        _put_in_place(user, folder, copies, members_only=True)
+    return TransferResult(Outcome.REPLACED, folder, tuple(left_out))
+
+
+@transaction.atomic
+def _empty_folder_in_place_of(user, existing):
+    _clear_place(user, existing)
+    with refusals():
+        folder = tree.create_folder(
+            user, existing.name, parent=existing.parent, acting_user=user
+        )
+    return TransferResult(Outcome.REPLACED, folder)
+
+
+def _require_room(user, node, parent):
+    with refusals():
+        check_write_allowed(
+            owner=user,
+            group=parent.group if parent is not None else None,
+            additional_bytes=subtree_bytes(node, include_trashed=False),
+        )
+
+
+@contextmanager
+def _taking_back(user):
+    """Delete the copies listed in the block, as ``(node, name)``, if it fails.
+
+    The bytes are copied ahead of the transaction that puts the copies in
+    place, which would hold SQLite's write lock all along. They wait next to
+    what they replace, under names that are free.
+    """
+    copies = []
+    try:
+        yield copies
+    except Exception:
+        # Read again from the database: a rename that was rolled back leaves
+        # its instance naming the blob it was to replace.
+        delete_for_good_in_batches(
+            File.objects.filter(pk__in=[copied.pk for copied, _ in copies]),
+            acting_user=user,
+        )
+        raise
+
+
+@transaction.atomic
+def _put_in_place(user, existing, copies, *, members_only=False):
+    """Give each of *copies* its name, once what holds it is in the trash."""
+    _clear_place(user, existing, copies, members_only=members_only)
+    for copied, name in copies:
+        tree.rename(copied, name, acting_user=user)
+
+
+def _clear_place(user, existing, copies=(), *, members_only=False):
+    """Trash *existing*, or only what it holds besides *copies*.
+
+    To call in a transaction. Everything that could refuse is asked before
+    the first node goes: on a disk, a rollback does not bring its blob back.
+    """
+    place = (existing.parent_id, existing.name)
+    made = [copied.pk for copied, _ in copies]
+    lock_in_tree(existing.pk, *made)
+    refresh_place(existing)
+    if existing.deleted_at is not None or place != (existing.parent_id, existing.name):
+        raise Refused(Refusal.STALE)
+    replaced = [existing]
+    if members_only:
+        replaced = list(_live_members(existing).exclude(pk__in=made))
+    _require_trashable(user, *replaced)
+    for node in replaced:
+        trash_item(user, node)
+
+
+def move_in_place_of(user, node, existing):
+    """Move *node* where *existing* is, whatever kind each of them is.
+
+    A file takes the content of the file moved over it (:func:`move_onto`).
+    Otherwise *existing* goes to the trash and *node* has its place. Refused,
+    it leaves both where they were.
+    """
+    if existing.pk != node.pk and _hands_over_content(node, existing):
+        return move_onto(user, node, existing)
+    _take_place(user, node, existing)
+    return TransferResult(Outcome.REPLACED, node)
+
+
+@transaction.atomic
+def _take_place(user, node, existing):
+    lock_in_tree(node.pk, existing.pk)
+    refresh_place(node, existing)
+    # Everything that could refuse, before the first node goes: on a disk, a
+    # rollback does not bring its blob back.
+    _require_apart(node, existing)
+    _require_trashable(user, existing)
+    parent, name = existing.parent, existing.name
+    _require_movable(user, node, parent, name)
+    with refusals():
+        tree.check_move_allowed(node, parent, acting_user=user)
+    trash_item(user, existing)
+    _move(user, node, parent, OnConflict.ERROR, name)
 
 
 def move_onto(user, node, existing):
@@ -167,19 +358,19 @@ def move_item(user, node, parent, on_conflict=OnConflict.ERROR, *, name=None):
     return result
 
 
-@transaction.atomic
-def _move(user, node, parent, on_conflict, name):
-    # Up front, for the rename and the move it may take: each locks what it
-    # touches, and the second would do so out of order.
-    lock_in_tree(node.pk, parent.pk if parent is not None else None)
+def _is_in(node, parent):
+    return node.parent_id == (parent.pk if parent is not None else None)
+
+
+def _require_movable(user, node, parent, wanted):
+    """Refuse unless *user* may move *node* under *parent*, as *wanted*.
+
+    Whether the name is free and the bytes fit is asked by the move itself.
+    """
     require_action("cut", user, node)
-    wanted = canonical_name(name) if name is not None else node.name
     if wanted != node.name:
         require_action("rename", user, node)
-    staying = node.parent_id == (parent.pk if parent is not None else None)
-    if staying and wanted == node.name:
-        return TransferResult(Outcome.SKIPPED, None)
-    if not staying:
+    if not _is_in(node, parent):
         _require_target(user, node, parent)
         try:
             tree.validate_move_target(node, parent, user=user)
@@ -187,7 +378,21 @@ def _move(user, node, parent, on_conflict, name):
             raise Refused(Refusal.GROUP_ROOT) from error
         except ValueError as error:
             raise Refused(Refusal.TARGET) from error
+    elif wanted == node.name:
+        return  # nothing changes, whoever holds it
     require_unlocked(user, node)
+
+
+@transaction.atomic
+def _move(user, node, parent, on_conflict, name):
+    # Up front, for the rename and the move it may take: each locks what it
+    # touches, and the second would do so out of order.
+    lock_in_tree(node.pk, parent.pk if parent is not None else None)
+    wanted = canonical_name(name) if name is not None else node.name
+    _require_movable(user, node, parent, wanted)
+    staying = _is_in(node, parent)
+    if staying and wanted == node.name:
+        return TransferResult(Outcome.SKIPPED, None)
 
     # The names it competes with are those of whoever owns it once moved.
     owner = new_owner_on_move(node, parent, user) or node.owner

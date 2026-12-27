@@ -529,7 +529,7 @@ class ObjectStorageWebDavTests(S3StoragesMixin, TestCase):
             self.s3.list_multipart_uploads(Bucket=self.bucket).get("Uploads", []), []
         )
 
-    def _resource(self, path, file_obj):
+    def _resource(self, path, file_obj, **kwargs):
         environ = {
             "REQUEST_METHOD": "PUT",
             "SCRIPT_NAME": "",
@@ -538,7 +538,7 @@ class ObjectStorageWebDavTests(S3StoragesMixin, TestCase):
             "wsgidav.provider": None,
             "workspace.user": self.user,
         }
-        return FileResource(path, environ, file_obj)
+        return FileResource(path, environ, file_obj, **kwargs)
 
     def test_an_upload_the_file_was_moved_under_is_refused(self):
         """The client wrote to the path the file had when the PUT began,
@@ -611,7 +611,7 @@ class ObjectStorageWebDavTests(S3StoragesMixin, TestCase):
         docs = tree.create_folder(self.user, "Docs")
         # The empty row a PUT of a new file creates before its first byte.
         placeholder = tree.create_file(self.user, "a.txt", parent=docs)
-        resource = self._resource("/Docs/a.txt", placeholder)
+        resource = self._resource("/Docs/a.txt", placeholder, created=True)
         buf = resource.begin_write()
         buf.write(b"new")
         buf.close()

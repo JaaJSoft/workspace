@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, time, timedelta
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
@@ -15,6 +16,8 @@ from workspace.notifications.models import Notification
 from workspace.users.services.settings import set_setting
 
 from .test_calendar import CalendarTestMixin
+
+User = get_user_model()
 
 # Inside the cron's morning hour for a UTC user (no timezone setting).
 MORNING = datetime(2026, 3, 10, 7, 20, tzinfo=UTC)
@@ -94,6 +97,21 @@ class NotifyTodayEventsCronTests(TodayEventNotificationMixin, TestCase):
         notify_today_events()
 
         self.assertTrue(self._unread(self.member, event).exists())
+
+    def test_an_invitee_is_notified_when_another_one_declined(self):
+        event = self._event_today()
+        decliner = User.objects.create_user(username="decliner", password="pass123")
+        EventMember.objects.create(
+            event=event, user=self.member, status=EventMember.Status.ACCEPTED
+        )
+        EventMember.objects.create(
+            event=event, user=decliner, status=EventMember.Status.DECLINED
+        )
+
+        notify_today_events()
+
+        self.assertEqual(self._unread(self.member, event).count(), 1)
+        self.assertEqual(self._unread(decliner).count(), 0)
 
     def test_skips_events_on_other_days(self):
         # self.event (from the mixin) starts tomorrow.

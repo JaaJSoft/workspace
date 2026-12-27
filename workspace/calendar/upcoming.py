@@ -9,8 +9,8 @@ from dateutil.parser import parse as _parse_dt
 from django.db.models import Q
 from django.utils import timezone
 
-from workspace.calendar.models import Event, EventMember
-from workspace.calendar.queries import visible_events_q
+from workspace.calendar.models import Event
+from workspace.calendar.queries import undeclined_events, visible_events_q
 from workspace.calendar.recurrence import occurrences_in_range
 from workspace.calendar.services.timezones import all_day_label
 from workspace.common.datetimes import local_date_range
@@ -66,8 +66,7 @@ def get_upcoming_for_user(user, now, tz=None):
     next_label = day_label + timedelta(days=1)
 
     user_q = visible_events_q(user)
-    # Exclude events the user explicitly declined
-    declined_q = Q(members__user=user, members__status=EventMember.Status.DECLINED)
+    not_declined = undeclined_events(Event.objects.all(), user)
 
     # One-off events + materialized exceptions still relevant today:
     # - timed: started before tomorrow and not yet finished (end >= now, or
@@ -81,20 +80,19 @@ def get_upcoming_for_user(user, now, tz=None):
         Q(start__gte=day_label) | Q(end__gt=day_label)
     )
     one_off = list(
-        Event.objects.filter(
+        not_declined.filter(
             user_q,
             timed_q | all_day_q,
             is_cancelled=False,
             is_recurring=False,
         )
-        .exclude(declined_q)
         .select_related("calendar")
         .distinct()
     )
 
     # Recurring masters that could have occurrences today
     masters = list(
-        Event.objects.filter(
+        not_declined.filter(
             user_q,
             Q(all_day=False, start__lt=end_of_today)
             | Q(all_day=True, start__lt=next_label),
@@ -102,7 +100,6 @@ def get_upcoming_for_user(user, now, tz=None):
             recurrence_parent__isnull=True,
             is_cancelled=False,
         )
-        .exclude(declined_q)
         .filter(
             Q(recurrence_until__isnull=True)
             | Q(recurrence_until__gte=min(now, day_label))

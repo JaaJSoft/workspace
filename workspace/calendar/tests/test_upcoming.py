@@ -15,7 +15,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 
-from workspace.calendar.models import Calendar, Event
+from workspace.calendar.models import Calendar, Event, EventMember
 from workspace.calendar.services import recurrence_rule
 from workspace.calendar.services.recurrence_rule import apply_rule
 from workspace.calendar.upcoming import get_upcoming_for_user
@@ -191,6 +191,57 @@ class GetUpcomingForUserTests(TestCase):
 
         self.assertEqual(len(result), parameter_limit * 2)
         self.assertNotIn("Cancelled today", [event.title for event in result])
+
+
+class DeclinedInvitationTests(TestCase):
+    """An answer to an invitation only counts for the person who gave it."""
+
+    def setUp(self):
+        self.now = datetime(2026, 3, 10, 14, 0, tzinfo=UTC)
+        self.alice, self.bob, self.carol = (
+            User.objects.create_user(username=name, password="pass123")
+            for name in ("alice", "bob", "carol")
+        )
+        self.calendar = Calendar.objects.create(name="Work", owner=self.alice)
+
+    def _invite_bob_and_carol(self, event):
+        for user, status in (
+            (self.bob, EventMember.Status.ACCEPTED),
+            (self.carol, EventMember.Status.DECLINED),
+        ):
+            EventMember.objects.create(event=event, user=user, status=status)
+
+    def _titles(self, user):
+        return [event.title for event in get_upcoming_for_user(user, self.now, UTC)]
+
+    def _assert_only_carol_loses(self, title):
+        self.assertEqual(self._titles(self.alice), [title])
+        self.assertEqual(self._titles(self.bob), [title])
+        self.assertEqual(self._titles(self.carol), [])
+
+    def test_one_off_event_declined_by_another_invitee(self):
+        event = Event.objects.create(
+            calendar=self.calendar,
+            owner=self.alice,
+            title="Review",
+            start=self.now + timedelta(hours=1),
+            end=self.now + timedelta(hours=2),
+        )
+        self._invite_bob_and_carol(event)
+        self._assert_only_carol_loses("Review")
+
+    def test_series_declined_by_another_invitee(self):
+        series = Event(
+            calendar=self.calendar,
+            owner=self.alice,
+            title="Standup",
+            start=self.now - timedelta(days=7) + timedelta(hours=1),
+            end=self.now - timedelta(days=7) + timedelta(hours=2),
+        )
+        apply_rule(series, "RRULE:FREQ=DAILY")
+        series.save()
+        self._invite_bob_and_carol(series)
+        self._assert_only_carol_loses("Standup")
 
 
 class AllDayTimezoneWindowTests(TestCase):

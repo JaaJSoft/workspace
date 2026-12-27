@@ -70,12 +70,19 @@ window.mailComposeMixin = function mailComposeMixin() {
     },
 
     async closeCompose() {
-      if (this.compose._saveTimer) clearTimeout(this.compose._saveTimer);
+      // Escape leaves the focus in the field, so no blur has added what was
+      // typed there.
+      this._commitPendingRecipients();
+      const closing = this.compose;
+      if (closing._saveTimer) clearTimeout(closing._saveTimer);
       if (this._hasComposeContent()) {
         await this._saveDraft();
       } else {
         this._clearLocalStorageDraft();
       }
+      // The browser closes the dialog by itself on a second Escape: another
+      // message may have been started while the save was out.
+      if (this.compose !== closing) return;
       document.getElementById('mail-compose-dialog').close();
       this.compose = _defaultCompose();
       this.clearAttachments();
@@ -173,6 +180,13 @@ window.mailComposeMixin = function mailComposeMixin() {
       }
       this._tagInput[field] = '';
       this._acClose();
+    },
+
+    // Adds the addresses typed in the fields and not turned into tags yet.
+    _commitPendingRecipients() {
+      for (const field of ['to', 'cc', 'bcc']) {
+        if (this._tagInput[field]) this.addTag(field, this._tagInput[field]);
+      }
     },
 
     removeTag(field, index) {
@@ -329,10 +343,7 @@ window.mailComposeMixin = function mailComposeMixin() {
     },
 
     async sendEmail() {
-      // Commit any pending input
-      if (this._tagInput.to) this.addTag('to', this._tagInput.to);
-      if (this._tagInput.cc) this.addTag('cc', this._tagInput.cc);
-      if (this._tagInput.bcc) this.addTag('bcc', this._tagInput.bcc);
+      this._commitPendingRecipients();
 
       if (!this.compose.to.length) {
         this.compose.error = gettext('Please add at least one recipient');

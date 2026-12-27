@@ -1,7 +1,12 @@
 <!-- Compose email dialog -->
 {% load i18n %}
 {% translate "New Message" as new_message_label %}
-<dialog id="mail-compose-dialog" class="modal">
+{# .self: the file input inside also fires a cancel event, which bubbles. #}
+<dialog
+  id="mail-compose-dialog"
+  class="modal"
+  @cancel.self.prevent="closeCompose()"
+>
   <div
     class="modal-box w-full h-full max-w-none lg:max-w-2xl lg:h-[80vh] rounded-none lg:rounded-2xl flex flex-col p-0"
   >
@@ -310,7 +315,11 @@
       </div>
     </form>
   </div>
-  <form method="dialog" class="modal-backdrop">
+  <form
+    method="dialog"
+    class="modal-backdrop"
+    @submit.prevent="closeCompose()"
+  >
     <button type="submit">{% translate "close" %}</button>
   </form>
 </dialog>

@@ -85,6 +85,7 @@ function makeInstance({ prefill = PREFILL, holdSaves = false, gone = [] } = {}) 
     compose: _defaultCompose(),
     accounts: [{ uuid: 'acct-1', email: 'me@example.com', signature: 'Me' }],
     showCcBcc: false,
+    _autocomplete: {},
     messages: [],
     messageDetail: null,
     closed: 0,
@@ -271,6 +272,33 @@ test('an edit to a draft holding only Bcc recipients is saved on close', async (
   assert.ok(save, 'the edit was saved');
   assert.deepEqual(Array.from(save.options.body.bcc), ['dave@example.com', 'erin@example.com']);
   assert.equal(save.options.body.replaces, 'draft-1');
+});
+
+test('closing saves the address still being typed', async () => {
+  const app = makeInstance();
+  await app.editDraft(DRAFT_ROW);
+  app._tagInput.to = 'erin@example.com';
+
+  await app.closeCompose();
+
+  const [save] = draftSaves(app);
+  assert.ok(save, 'the edit was saved');
+  assert.deepEqual(Array.from(save.options.body.to), ['alice@example.com', 'erin@example.com']);
+  assert.equal(app._tagInput.to, '');
+});
+
+test('a close still saving leaves alone the message started meanwhile', async () => {
+  const app = makeInstance({ holdSaves: true });
+  await app.editDraft(DRAFT_ROW);
+  app.compose.body = 'Edited';
+  const closing = app.closeCompose();
+
+  await app.showCompose({ to: ['zoe@example.com'], subject: 'Lunch', body: 'Typed already' });
+  app.releaseSave();
+  await closing;
+
+  assert.equal(app.compose.subject, 'Lunch');
+  assert.equal(draftSaves(app)[0].options.body.body_text, 'Edited');
 });
 
 test('a send started while a save is out deletes the draft that save started', async () => {

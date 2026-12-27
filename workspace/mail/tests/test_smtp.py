@@ -173,6 +173,14 @@ class BuildDraftMessageTests(TestCase):
 
         self.assertEqual(part.get_content_type(), "application/octet-stream")
 
+    def test_attachment_of_a_type_known_without_a_mime_type_is_plain_bytes(self):
+        for name in ("data.sqlite", "track.gpx", "disk.img", "files.sum"):
+            with self.subTest(name=name):
+                part, _raw = self._attachment_part(name, "application/octet-stream")
+
+                self.assertEqual(part.get_content_type(), "application/octet-stream")
+                self.assertEqual(part.get_content(), b"content")
+
     def test_attachment_type_parameters_are_left_out(self):
         part, _raw = self._attachment_part("notes.txt", "Text/Plain; charset=utf-8")
 

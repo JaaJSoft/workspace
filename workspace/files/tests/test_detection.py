@@ -97,6 +97,52 @@ class DetectFromStreamTest(TestCase):
         self.assertLess(peak, 2 * 1024 * 1024)
         self.assertEqual(upload.tell(), 5)
 
+    def test_large_import_is_not_read_into_memory(self):
+        """An import hands over a SpooledTemporaryFile, which is no buffered
+        stream and has no ``.file`` to reach one through."""
+        import tempfile
+        import tracemalloc
+
+        from django.core.files.base import File as DjangoFile
+
+        from workspace.files.services.detection import (
+            detect_from_bytes,
+            detect_from_stream,
+        )
+
+        source = b'import os\nprint("hi")\n'
+        for spooled_to in ("disk", "memory"):
+            max_size = 1024 if spooled_to == "disk" else 64 * 1024 * 1024
+            with (
+                self.subTest(spooled_to=spooled_to),
+                tempfile.SpooledTemporaryFile(max_size=max_size) as spool,
+            ):
+                for _ in range(1000):
+                    spool.write(source * 1000)  # 22 MB in all
+                spool.seek(5)
+                # Loads the model now, so the peak below is the detection.
+                detect_from_bytes(b"")
+
+                tracemalloc.start()
+                self.addCleanup(tracemalloc.stop)
+                result = detect_from_stream(DjangoFile(spool, name="big.py"), "big.py")
+                peak = tracemalloc.get_traced_memory()[1]
+                tracemalloc.stop()
+
+                self.assertEqual(result.label, "python")
+                self.assertLess(peak, 2 * 1024 * 1024)
+                self.assertEqual(spool.tell(), 5)
+                self.assertFalse(spool.closed)
+
+    def test_a_stream_that_only_goes_forward_is_still_detected(self):
+        from workspace.files.services.detection import detect_from_stream
+
+        class ForwardOnly:
+            def read(self, size=-1):
+                return b'import os\nimport sys\n\ndef main():\n    print("hi")\n'
+
+        self.assertEqual(detect_from_stream(ForwardOnly()).label, "python")
+
 
 class LabelFromNameTest(TestCase):
     def test_known_extension(self):
@@ -145,6 +191,15 @@ class DetectFromNameTest(TestCase):
         result = detect_from_name("")
         self.assertEqual(result.label, "unknown")
         self.assertEqual(result.score, 0.0)
+
+    def test_a_format_without_a_mime_type_is_plain_bytes(self):
+        from workspace.files.services.detection import detect_from_name
+
+        for name in ("data.sqlite", "track.gpx", "disk.img", "files.sum"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    detect_from_name(name).mime_type, "application/octet-stream"
+                )
 
     def test_common_extensions(self):
         from workspace.files.services.detection import detect_from_name

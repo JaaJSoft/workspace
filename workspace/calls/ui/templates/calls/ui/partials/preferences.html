@@ -2,7 +2,7 @@
 {% load i18n %}
 {% translate "Call sounds" as call_sounds_label %}
 <div x-data="{ sounds: {{ sounds|yesno:'true,false' }} }">
-  {% include "ui/partials/pref_toggle.html" with label=call_sounds_label state="sounds" change="sounds = $event.target.checked; saveUserSetting('calls', 'sounds', sounds).catch(() => {})" accent="toggle-module" only %}
+  {% include "ui/partials/pref_toggle.html" with label=call_sounds_label state="sounds" change="sounds = $event.target.checked; saveUserSetting('calls', 'sounds', sounds).catch(() => { sounds = !sounds; })" accent="toggle-module" only %}
 </div>
 <button
   type="button"

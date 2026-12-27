@@ -32,14 +32,30 @@ class CallPageTests(CallBrowserTestCase):
         self.assert_plays(self.page, "Bob", "video")
         self.assert_plays(bob, "Alice", "video")
 
-    def test_a_shared_screen_is_shown_large(self):
+    def test_whoever_turns_their_microphone_off_is_described_so(self):
         bob = self.bob_comes_in()
+        tile = self.tile(self.page, "Bob")
+        expect(tile).to_have_accessible_description("")
+
+        bob.get_by_label("Mute").click()
+
+        expect(tile).to_have_accessible_description("Microphone off")
+
+    def test_a_screen_takes_the_place_of_the_camera_and_is_shown_large(self):
+        bob = self.bob_comes_in()
+        self.page.get_by_label("Turn camera on").click()
+        self.assert_plays(bob, "Alice", "video")
 
         self.page.get_by_label("Share screen").click()
 
+        screen, own = (
+            self.tile(bob, name).element_handle() for name in ("Alice", "Bob")
+        )
+        bob.wait_for_function(
+            "([screen, own]) => screen.offsetWidth > 5 * own.offsetWidth",
+            arg=[screen, own],
+        )
         self.assert_plays(bob, "Alice", "video")
-        screen, own = (self.tile(bob, name).bounding_box() for name in ("Alice", "Bob"))
-        self.assertGreater(screen["width"], 5 * own["width"])
 
         self.page.get_by_label("Stop sharing").click()
         expect(self.tile(bob, "Alice").locator("video")).to_be_hidden()

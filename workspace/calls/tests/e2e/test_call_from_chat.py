@@ -50,3 +50,16 @@ class CallFromChatTests(CallBrowserTestCase):
             bob.get_by_test_id("call-banner").get_by_role("button", name="Join").click()
 
         self.assert_plays(opened.value, "Alice", "audio")
+
+    def test_a_choice_about_the_sounds_the_server_refuses_is_put_back(self):
+        choice = "**/api/v1/settings/calls/sounds"
+        self.page.route(choice, lambda route: route.fulfill(status=400))
+        self.open_conversation(self.page)
+        self.page.get_by_role("button", name="Preferences").click()
+        sounds = self.page.get_by_role("checkbox", name="Call sounds")
+        expect(sounds).to_be_checked()
+
+        with self.page.expect_response(choice):
+            sounds.click()
+
+        expect(sounds).to_be_checked()

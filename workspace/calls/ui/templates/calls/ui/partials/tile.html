@@ -7,6 +7,7 @@
 {% endcomment %}
 {% load i18n %}
 {% translate "Spotlight %(name)s" as spotlight_label %}
+{% translate "Microphone off" as microphone_off_label %}
 <button
   type="button"
   data-testid="call-tile"
@@ -20,6 +21,7 @@
     'justify-self-center w-full max-w-40': place(person) === 'strip',
   }"
   :aria-label="interpolate('{{ spotlight_label|escapejs }}', { name: userDisplayName(person.user) }, true)"
+  :aria-description="person.media_state.audio ? null : '{{ microphone_off_label|escapejs }}'"
   @click="pin(person.uuid)"
 >
   {# Its sound is the audio element's: a video element waits for a picture before it plays any. #}
@@ -49,7 +51,7 @@
     <span
       x-show="!person.media_state.audio"
       class="bg-black/50 rounded-sm p-0.5 shrink-0"
-      title="{% translate 'Microphone off' %}"
+      title="{{ microphone_off_label }}"
     >
       <i data-lucide="mic-off" class="w-3.5 h-3.5"></i>
     </span>

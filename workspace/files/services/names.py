@@ -364,6 +364,24 @@ def available_file_name(owner, parent, name, *, avoiding=()):
     )
 
 
+def _tree_of(node):
+    """What tells the tree of *node* from the others, as ``tree_q`` does."""
+    if node.group_id:
+        return ("group", node.group_id)
+    return ("user", node.owner_id)
+
+
+def is_below(node, folder):
+    """Whether *node* is somewhere inside *folder*, going by their paths.
+
+    Within one tree only: a personal folder and a group's can have the same
+    path, and neither holds what is in the other.
+    """
+    return _tree_of(node) == _tree_of(folder) and node.path.startswith(
+        f"{folder.path}/"
+    )
+
+
 def validate_move_target(file_obj, new_parent):
     """Raise ``ValueError`` if *new_parent* would put a folder inside itself.
 
@@ -373,9 +391,7 @@ def validate_move_target(file_obj, new_parent):
     if file_obj.node_type == File.NodeType.FOLDER:
         if new_parent.pk == file_obj.pk:
             raise ValueError(gettext("Cannot move a folder into itself."))
-        file_path = file_obj.path
-        parent_path = new_parent.path
-        if parent_path.startswith(f"{file_path}/"):
+        if is_below(new_parent, file_obj):
             raise ValueError(
                 gettext("Cannot move a folder into one of its descendants.")
             )

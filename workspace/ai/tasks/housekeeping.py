@@ -51,7 +51,7 @@ def purge_ai_tasks(self):
     count = deleted_by_model.get("ai.AITask", 0)
     swept = sweep_orphans()
     if swept:
-        logger.info("AI task purge: removed the pictures of %d gone tasks", swept)
+        logger.info("AI task purge: removing the pictures of %d gone tasks", swept)
 
     if not count:
         logger.info("AI task purge: nothing to delete.")

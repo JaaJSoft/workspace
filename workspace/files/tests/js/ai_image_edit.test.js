@@ -16,7 +16,7 @@ const answer = (body, { ok = true, status = 200 } = {}) => ({
 });
 
 // The mixin on a page whose server answers through `serve(path, fields)`.
-function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', broken = false } = {}) {
+function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', broken = false, picture } = {}) {
   const calls = [];
   const seen = { events: [], toasts: [], settings: [], revoked: [], questions: 0 };
   let urls = 0;
@@ -56,6 +56,7 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
       if (!options.body) {
         reads.push(url);
         if (url.startsWith('content:')) return answer(pictures.get(url));
+        if (url === 'stalled') return picture(options.signal);
         return serve({ path: 'task', signal: options.signal });
       }
       const call = { path: url.split('/').pop(), fields: { ...options.body.fields }, signal: options.signal };
@@ -349,4 +350,22 @@ test('the deadline cuts a read that never answers', async () => {
   await generate(component, 'something');
 
   assert.equal(component.aiError, 'The image model took too long to answer.');
+});
+
+test('the deadline cuts a picture that never comes down', async () => {
+  const { component, deadline } = viewer({
+    refine: false,
+    serve: (call) => {
+      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+      return answer({ uuid: 't', status: 'completed', content_url: 'stalled' });
+    },
+    picture: (signal) => new Promise((_resolve, reject) => {
+      queueMicrotask(() => deadline.abort());
+      signal.addEventListener('abort', () => reject(signal.reason));
+    }),
+  });
+  await generate(component, 'something');
+
+  assert.equal(component.aiError, 'The image model took too long to answer.');
+  assert.equal(component.aiStage, null);
 });

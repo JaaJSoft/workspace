@@ -70,9 +70,9 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
     }
   }
 
-  // Starts an edit and waits for its task to end: the completed task, or an
-  // Error worded for the user.
-  async function completed(name, body, signal, fallback) {
+  // Starts an edit and waits for its task to end: what `collect` makes of the
+  // completed task, under the same deadline, or an Error worded for the user.
+  async function completed(name, body, signal, fallback, collect) {
     // Cuts a request or an answer that stalls, as well as the wait between two.
     const expiry = AbortSignal.timeout(WAIT_MS);
     const wait = AbortSignal.any([signal, expiry]);
@@ -84,7 +84,7 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
         if (resp && resp.ok) {
           task = await resp.json();
           misses = 0;
-          if (task.status === 'completed') return task;
+          if (task.status === 'completed') return await collect(task, wait);
           if (task.status === 'failed') throw new Error(task.error || fallback);
         } else {
           misses += 1;
@@ -254,11 +254,13 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
         const body = this._aiBody(told, from);
         if (this.aiSize) body.append('size', this.aiSize);
         const failed = gettext('The image could not be edited.');
-        const task = await completed('ai-edit', body, own.signal, failed);
-        if (!task.content_url) throw new Error(failed);
-        const picture = await read(task.content_url, own.signal);
-        if (!picture || !picture.ok) throw await refusal(picture, failed);
-        await this._aiAdd(await picture.blob(), { prompt, sent: told, from }, own.signal);
+        const drawn = await completed('ai-edit', body, own.signal, failed, async (task, wait) => {
+          if (!task.content_url) throw new Error(failed);
+          const picture = await read(task.content_url, wait);
+          if (!picture || !picture.ok) throw await refusal(picture, failed);
+          return picture.blob();
+        });
+        await this._aiAdd(drawn, { prompt, sent: told, from }, own.signal);
       } catch (err) {
         if (!own.signal.aborted) this.aiError = err.message;
       } finally {
@@ -274,8 +276,8 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
     // edit then goes on with the user's.
     async _aiReword(prompt, from, signal) {
       try {
-        const task = await completed('ai-edit-prompt', this._aiBody(prompt, from), signal, '');
-        return task.result;
+        const body = this._aiBody(prompt, from);
+        return await completed('ai-edit-prompt', body, signal, '', (task) => task.result);
       } catch (err) {
         if (signal.aborted) throw err;
         return null;

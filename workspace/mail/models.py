@@ -164,6 +164,10 @@ class MailFolder(models.Model):
     message_count = models.IntegerField(default=0)
     unread_count = models.IntegerField(default=0)
     last_sync_uid = models.BigIntegerField(default=0)
+    # The messages at or below last_sync_uid that could not be stored, which
+    # the next passes fetch again: {"<uid>": <failed attempts>}. Written
+    # together with last_sync_uid, since each is only right with the other.
+    failed_uids = models.JSONField(default=dict, blank=True, editable=False)
     # When the first sync pass ended without error: an empty folder keeps its
     # cursor at 0, and the mail it gets next is new, not a first import.
     # None again after a UIDVALIDITY reset.

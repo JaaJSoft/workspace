@@ -546,7 +546,7 @@ class OtherWritersTests(InboxTestCase):
             fake_imap() as server,
             patch.object(imap_sync, "_parse_message", parse_or_fail),
         ):
-            first = server.deliver("INBOX")
+            server.deliver("INBOX")
             self._sync()
             state = self.folder.remote_state
             late = server.deliver("INBOX", subject="Late")
@@ -558,7 +558,7 @@ class OtherWritersTests(InboxTestCase):
             self.assertEqual(
                 MailFolder.objects.get(pk=self.folder.pk).remote_state, state
             )
-            self.assertEqual(self.folder.last_sync_uid, first)
+            self.assertEqual(self.folder.failed_uids, {str(late): 1})
 
             self._sync()
 
@@ -613,6 +613,153 @@ class OtherWritersTests(InboxTestCase):
 
         self.assertTrue(self._message(uid).is_read)
         self.assertIsNotNone(MailFolder.objects.get(pk=self.folder.pk).remote_state)
+
+
+class FailedMessageTests(InboxTestCase):
+    """Regression for #2376: a message that could not be stored was lost for
+    good once a later one of the same pass was, the cursor being past both."""
+
+    @contextlib.contextmanager
+    def _failing(self, uid, times):
+        """Storing message `uid` fails the next `times` times."""
+        parse = imap_sync._parse_message
+        failures = [OperationalError("database is locked")] * times
+
+        def parse_or_fail(raw, account, folder, message_uid, flags, known_uids=None):
+            if message_uid == uid and failures:
+                raise failures.pop()
+            return parse(
+                raw, account, folder, message_uid, flags, known_uids=known_uids
+            )
+
+        with patch.object(imap_sync, "_parse_message", parse_or_fail):
+            yield
+
+    def _stored_uids(self):
+        return sorted(
+            MailMessage.objects.filter(folder=self.folder).values_list(
+                "imap_uid", flat=True
+            )
+        )
+
+    def _stored_folder(self):
+        return MailFolder.objects.get(pk=self.folder.pk)
+
+    def _downloads(self, commands):
+        """The UIDs of each FETCH that downloads messages, in order."""
+        return [
+            command[1]
+            for command in commands
+            if command[0] == "fetch" and "BODY.PEEK[]" in command[2]
+        ]
+
+    def test_a_message_failing_before_one_that_is_stored_is_fetched_again(self):
+        with fake_imap() as server:
+            first = server.deliver("INBOX")
+            self._sync()
+            failing = server.deliver("INBOX", subject="Failed once")
+            after = server.deliver("INBOX")
+
+            with self._failing(failing, times=1):
+                self._sync()
+                self.assertEqual(self._stored_uids(), [first, after])
+                second_pass = len(server.commands)
+
+                self._sync()
+
+        self.assertEqual(self._stored_uids(), [first, failing, after])
+        self.assertEqual(self._message(failing).subject, "Failed once")
+        # The one stored above it is not downloaded a second time.
+        self.assertEqual(self._downloads(server.commands[second_pass:]), [[failing]])
+        self.assertEqual(self._stored_folder().failed_uids, {})
+        self.assertIsNotNone(self._stored_folder().remote_state)
+
+    def test_a_message_failing_during_the_first_pass_is_fetched_again(self):
+        with fake_imap() as server:
+            failing = server.deliver("INBOX")
+            after = server.deliver("INBOX")
+
+            with self._failing(failing, times=1):
+                self._sync()
+                self.assertEqual(self._stored_uids(), [after])
+
+                self._sync()
+
+        self.assertEqual(self._stored_uids(), [failing, after])
+
+    def test_a_message_that_always_fails_stops_being_downloaded(self):
+        with (
+            fake_imap() as server,
+            patch.object(imap_sync, "MAX_STORE_ATTEMPTS", 3),
+        ):
+            first = server.deliver("INBOX")
+            self._sync()
+            first_pass = len(server.commands)
+            failing = server.deliver("INBOX")
+
+            with self._failing(failing, times=100):
+                for _ in range(5):
+                    self._sync()
+                attempts = self._downloads(server.commands[first_pass:])
+                given_up = len(server.commands)
+                later = server.deliver("INBOX")
+                self._sync()
+
+        self.assertEqual(attempts, [[failing]] * 3)
+        self.assertEqual(self._downloads(server.commands[given_up:]), [[later]])
+        self.assertEqual(self._stored_uids(), [first, later])
+        # Nothing left to fetch: the folder can be skipped again.
+        self.assertIsNotNone(self._stored_folder().remote_state)
+
+    def test_a_failed_message_the_server_no_longer_holds_is_forgotten(self):
+        with fake_imap() as server:
+            server.deliver("INBOX")
+            self._sync()
+            failing = server.deliver("INBOX")
+
+            with self._failing(failing, times=1):
+                self._sync()
+                self.assertEqual(self._stored_folder().failed_uids, {str(failing): 1})
+                server.remove("INBOX", failing)
+
+                self._sync()
+
+        self.assertEqual(self._stored_folder().failed_uids, {})
+
+    def test_a_uidvalidity_reset_forgets_the_failed_messages(self):
+        """Their UIDs name other messages from then on."""
+        with fake_imap() as server:
+            server.deliver("INBOX")
+            self._sync()
+            failing = server.deliver("INBOX")
+
+            with self._failing(failing, times=1):
+                self._sync()
+                server.mailbox("INBOX").uidvalidity += 1
+                server.remove("INBOX", failing)
+
+                self._sync()
+
+        self.assertEqual(self._stored_folder().failed_uids, {})
+
+    def test_a_failure_noted_since_the_folder_was_loaded_is_not_lost(self):
+        """An account pass holds copies of its folders from before another
+        pass left a message to fetch again."""
+        with fake_imap() as server:
+            server.deliver("INBOX")
+            self._sync()
+            loaded_earlier = self._stored_folder()
+            failing = server.deliver("INBOX")
+            server.deliver("INBOX")
+
+            with self._failing(failing, times=2):
+                self._sync()
+                sync_folder_messages(self.account, loaded_earlier)
+                self.assertEqual(self._stored_folder().failed_uids, {str(failing): 2})
+
+                self._sync()
+
+        self.assertIn(failing, self._stored_uids())
 
 
 class FlagReadBatchingTests(InboxTestCase):

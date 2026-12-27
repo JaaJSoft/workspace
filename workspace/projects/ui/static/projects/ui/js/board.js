@@ -930,8 +930,11 @@ function projectBoard(config) {
         })
       )
         .then(() => afterMount(restoreScroll))
-        // alpine-ajax reports a failure as ajax:error, which drops the veil.
-        .catch(() => {});
+        // A request that got no answer only rejects: no ajax:error comes to
+        // drop the veil. Another swap may still be loading under it.
+        .catch(() => {
+          if (!this._collectionSwapPending()) this.collectionLoading = false;
+        });
     },
 
     refresh() {

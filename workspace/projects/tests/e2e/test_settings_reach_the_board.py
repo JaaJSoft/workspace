@@ -121,4 +121,5 @@ class SettingsReachTheBoardTests(PlaywrightTestCase):
         expect(
             self.page.locator(column.format(todo.uuid)).locator(card)
         ).to_be_visible()
+        expect(self.page.get_by_test_id("task-collection-loading")).to_be_hidden()
         self.context.set_offline(False)

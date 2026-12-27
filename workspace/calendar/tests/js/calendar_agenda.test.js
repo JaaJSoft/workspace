@@ -8,7 +8,15 @@ const assert = require('node:assert');
 const { test } = require('node:test');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
-function makeApp(timeZone = 'UTC') {
+// A Date whose present is the instant *iso*, whatever the day the tests run.
+function frozenDate(iso) {
+  return class extends Date {
+    constructor(...args) { super(...(args.length ? args : [iso])); }
+    static now() { return Date.parse(iso); }
+  };
+}
+
+function makeApp(timeZone = 'UTC', extraGlobals = {}) {
   const ctx = loadScripts([
     'workspace/common/static/ui/js/zoned_formatter.js',
     'workspace/common/static/ui/js/uuid.js',
@@ -18,6 +26,7 @@ function makeApp(timeZone = 'UTC') {
     document: { getElementById: () => null },
     getUserTimeZone: () => timeZone,
     URLSearchParams,
+    ...extraGlobals,
   });
   const app = ctx.calendarEventsMixin();
   Object.assign(app, {
@@ -265,7 +274,7 @@ test('the pages read on add up to one long read', async () => {
 });
 
 test('a refresh reads on page after page too', async () => {
-  const { ctx, app } = makeApp('America/New_York');
+  const { ctx, app } = makeApp('America/New_York', { Date: frozenDate(OPENED_AT) });
   const asked = [];
   const server = agendaServer(crowdedWinter(), asked);
   ctx.fetch = server.fetch;
@@ -276,10 +285,9 @@ test('a refresh reads on page after page too', async () => {
 
   await app.refreshAgenda();
 
-  // The refresh reads from now: before the winter of the fixture.
-  const whole = server.listFrom(asked[0].start).slice(0, held.length);
-  assert.ok(whole.length > 100, 'more than one page of a hundred');
-  assert.deepEqual(uuids(app), whole.map((e) => e.uuid));
+  assert.equal(asked[0].start, OPENED_AT, 'the refresh reads from now');
+  assert.ok(held.length > 100, 'more than one page of a hundred');
+  assert.deepEqual(uuids(app), held.map((e) => e.uuid));
   assert.ok(asked.length >= 2);
   assert.ok(asked.every((q) => q.offset <= 6), JSON.stringify(asked));
 });

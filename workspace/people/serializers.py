@@ -12,6 +12,7 @@ from workspace.users.queries import pickable_users
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
 
 from .models import ADDRESS_TYPES, EMAIL_TYPES, PHONE_TYPES, Person, PersonList
+from .services.vcard import RESERVED_PROPERTIES, VCARD_NAME
 
 User = get_user_model()
 
@@ -69,8 +70,17 @@ class AddressEntrySerializer(serializers.Serializer):
         return attrs
 
 
-# What a vCard property or parameter may be called.
-_VCARD_NAME = serializers.RegexField(r"^[A-Za-z0-9_-]+\Z")
+_VCARD_NAME = serializers.RegexField(VCARD_NAME)
+
+
+def _on_one_line(value):
+    if "\n" in value or "\r" in value:
+        raise serializers.ValidationError(_("A line break is written as \\n."))
+
+
+def _without_quote(value):
+    if '"' in value:
+        raise serializers.ValidationError(_("A double quote is not allowed here."))
 
 
 class _VCardMapField(serializers.DictField):
@@ -90,21 +100,37 @@ class _VCardMapField(serializers.DictField):
         return value
 
 
+class _ExtraPropertiesField(_VCardMapField):
+    def to_internal_value(self, data):
+        values = super().to_internal_value(data)
+        for name in values:
+            if name.upper() in RESERVED_PROPERTIES:
+                raise serializers.ValidationError(
+                    _("%(name)s cannot be set here.") % {"name": name}
+                )
+        return values
+
+
 class ExtraPropertySerializer(serializers.Serializer):
     """One line of a card, as ``services/vcard.py`` keeps it."""
 
     value = serializers.CharField(
         allow_blank=True,
         trim_whitespace=False,
+        validators=[_on_one_line],
         help_text="The value as the card writes it, escapes included.",
     )
     params = _VCardMapField(
         child=serializers.ListField(
-            child=serializers.CharField(allow_blank=True, trim_whitespace=False)
+            child=serializers.CharField(
+                allow_blank=True,
+                trim_whitespace=False,
+                validators=[_on_one_line, _without_quote],
+            )
         ),
         required=False,
     )
-    group = serializers.CharField(required=False)
+    group = serializers.RegexField(VCARD_NAME, required=False)
 
     def validate(self, attrs):
         # A PATCH skips a missing field, as for an email entry.
@@ -156,10 +182,14 @@ class PersonSerializer(ApiModelSerializer):
         required=False,
         help_text="The workspace account this contact is, when it is one.",
     )
-    extra_properties = _VCardMapField(
+    extra_properties = _ExtraPropertiesField(
         child=ExtraPropertySerializer(many=True),
         required=False,
-        help_text="The card's other properties, keyed by property name.",
+        help_text=(
+            "The card's other properties, keyed by property name. One that has "
+            "a field of its own, or that frames the card (VERSION, UID...), is "
+            "refused."
+        ),
     )
     avatar_url = serializers.SerializerMethodField()
 

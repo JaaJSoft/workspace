@@ -16,6 +16,7 @@ import base64
 import datetime
 import quopri
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from io import StringIO
 
@@ -24,7 +25,7 @@ from vobject.base import (
     ContentLine,
     VObjectError,
     getLogicalLines,
-    textLineToContentLine,
+    parseLine,
 )
 from vobject.vcard import splitFields
 
@@ -56,8 +57,16 @@ _CONSUMED = frozenset(
     }
 )
 
+# What ``extra_properties`` may not hold: written a second time, any of these
+# makes the card invalid or changes what it describes. N and BDAY may be
+# there, for what their columns cannot hold.
+RESERVED_PROPERTIES = (_CONSUMED - {"N", "BDAY"}) | {"BEGIN", "END"}
+
+# What a property, a parameter or a group may be called.
+VCARD_NAME = re.compile(r"^[A-Za-z0-9_-]+\Z")
+
 _TEL_URI_PREFIX = "tel:"
-_UUID_URN_PREFIX = "urn:uuid:"
+UUID_URN_PREFIX = "urn:uuid:"
 
 # The width of the name, organisation, title and UID columns. A name past it
 # is cut to fit; a UID past it is refused, because a cut UID would match a
@@ -89,11 +98,55 @@ class ParsedCard:
 # ---- parsing --------------------------------------------------------------
 
 
+def _decode_quoted_printable(value, charset):
+    data = quopri.decodestring(value.encode())
+    try:
+        text = data.decode(charset, errors="replace")
+    except LookupError, ValueError:
+        # Not a charset Python knows, or not one that decodes text.
+        text = data.decode("utf-8", errors="replace")
+    # UTF-7 can spell half a surrogate pair, which no database stores.
+    return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
+def _content_line(raw, number):
+    """One line, its quoted-printable value (vCard 2.1) decoded.
+
+    Decoded here because vobject does it strictly: one bad byte or an unknown
+    charset would refuse the whole file. The parameters that described the
+    encoding go with it.
+    """
+    name, params, value, group = parseLine(raw, number)
+    quoted_printable = False
+    charset = "utf-8"
+    kept = []
+    for key, *values in params:
+        if not values and key.upper() == "QUOTED-PRINTABLE":
+            quoted_printable = True
+            continue
+        if key.upper() == "ENCODING":
+            others = [v for v in values if v.upper() != "QUOTED-PRINTABLE"]
+            if len(others) < len(values):
+                quoted_printable = True
+                if not others:
+                    continue
+                values = others
+        elif key.upper() == "CHARSET" and values:
+            charset = values[0]
+        kept.append([key, *values])
+    if quoted_printable:
+        value = _decode_quoted_printable(value, charset)
+        kept = [param for param in kept if param[0].upper() != "CHARSET"]
+    return ContentLine(name, kept, value, group, encoded=True, lineNumber=number)
+
+
 def content_lines(text):
     """The content lines of *text*, folded ones joined. Raises ``VCardError``."""
+    # Windows tools start a UTF-8 file with a byte order mark.
+    text = text.removeprefix("\ufeff")
     try:
         for raw, number in getLogicalLines(StringIO(text), allowQP=True):
-            yield textLineToContentLine(raw, number)
+            yield _content_line(raw, number)
     except (VObjectError, ValueError) as exc:
         raise VCardError(str(exc)) from exc
 
@@ -101,8 +154,7 @@ def content_lines(text):
 def says_group(line):
     """Whether *line* is what makes a card describe a list rather than a person."""
     return (
-        line.name.upper() in _KIND_PROPERTIES
-        and _raw_value(line).strip().lower() == "group"
+        line.name.upper() in _KIND_PROPERTIES and line.value.strip().lower() == "group"
     )
 
 
@@ -142,20 +194,6 @@ def _param_values(line, name):
     return [str(v) for v in line.params.get(name, [])]
 
 
-def _raw_value(line):
-    """The wire value, quoted-printable undone (vCard 2.1 exports)."""
-    encoding = [v.upper() for v in _param_values(line, "ENCODING")]
-    if "QUOTED-PRINTABLE" in encoding:
-        charset = (_param_values(line, "CHARSET") or ["utf-8"])[0]
-        try:
-            return quopri.decodestring(line.value.encode("latin-1")).decode(
-                charset, errors="replace"
-            )
-        except LookupError, ValueError:
-            return line.value
-    return line.value
-
-
 def _unescape(raw):
     """A single text value, unescaped without the comma split of a list."""
     return re.sub(
@@ -173,17 +211,23 @@ def _is_base64(line):
 
 
 def _pick_type(line, preference, default, aliases=None):
-    declared = {
-        (aliases or {}).get(v.lower(), v.lower()) for v in _param_values(line, "TYPE")
-    }
+    # vCard 2.1 writes a type without its name: TEL;WORK;FAX.
+    written = [*_param_values(line, "TYPE"), *line.singletonparams]
+    declared = {(aliases or {}).get(v.lower(), v.lower()) for v in written}
     for candidate in preference:
         if candidate in declared:
             return candidate
     return default
 
 
+def _escape_line_breaks(raw):
+    """A wire value on one line. A decoded quoted-printable value holds its line
+    breaks as they are, and they would end the property in the card written."""
+    return raw.replace("\r\n", "\\n").replace("\r", "\\n").replace("\n", "\\n")
+
+
 def _extra_entry(line):
-    entry = {"value": line.value}
+    entry = {"value": _escape_line_breaks(line.value)}
     params = {name: _param_values(line, name) for name in line.params}
     for singleton in line.singletonparams:
         params.setdefault(singleton.upper(), [])
@@ -230,7 +274,7 @@ def _field_text(part):
 
 
 def _parse_address(line):
-    parts = [_field_text(p) for p in splitFields(_raw_value(line))]
+    parts = [_field_text(p) for p in splitFields(line.value)]
     parts += [""] * (7 - len(parts))
     box, extended, street, city, region, code, country = parts[:7]
     return {
@@ -283,22 +327,22 @@ def _parse_card(lines):
     for line in lines:
         name = line.name.upper()
         if name == "FN":
-            fields["display_name"] = _unescape(_raw_value(line)).strip()
+            fields["display_name"] = _unescape(line.value).strip()
         elif name == "N":
             name_line = line
         elif name == "ORG":
-            components = [_field_text(p) for p in splitFields(_raw_value(line))]
+            components = [_field_text(p) for p in splitFields(line.value)]
             fields["organization"] = ", ".join(c for c in components if c)
         elif name == "TITLE":
-            fields["title"] = _unescape(_raw_value(line)).strip()
+            fields["title"] = _unescape(line.value).strip()
         elif name == "BDAY":
-            birthday = _parse_birthday(_raw_value(line))
+            birthday = _parse_birthday(line.value)
             if birthday is None:
                 extra.setdefault(name, []).append(_extra_entry(line))
             else:
                 fields["birthday"] = birthday
         elif name == "EMAIL":
-            value = _unescape(_raw_value(line)).strip()
+            value = _unescape(line.value).strip()
             if value:
                 fields["emails"].append(
                     {
@@ -307,7 +351,7 @@ def _parse_card(lines):
                     }
                 )
         elif name == "TEL":
-            value = normalize_phone(_unescape(_raw_value(line)))
+            value = normalize_phone(_unescape(line.value))
             if value:
                 fields["phones"].append(
                     {
@@ -325,14 +369,14 @@ def _parse_card(lines):
             ):
                 fields["addresses"].append(address)
         elif name == "NOTE":
-            fields["notes"] = _unescape(_raw_value(line))
+            fields["notes"] = _unescape(line.value)
         elif name == "UID":
-            uid = _unescape(_raw_value(line)).strip()
+            uid = _unescape(line.value).strip()
         elif name in _KIND_PROPERTIES:
             if says_group(line):
                 kind = "group"
         elif name in ("MEMBER", "X-ADDRESSBOOKSERVER-MEMBER"):
-            member_uids.append(_unescape(_raw_value(line)).strip())
+            member_uids.append(_unescape(line.value).strip())
         elif name == "PHOTO":
             # The first image wins; any other PHOTO line is kept for the round trip.
             decoded = _parse_photo(line) if photo is None else None
@@ -357,7 +401,7 @@ def _parse_card(lines):
 
 
 def _apply_name(line, fields):
-    raw = _raw_value(line)
+    raw = line.value
     parts = [_field_text(p) for p in splitFields(raw)]
     parts += [""] * (5 - len(parts))
     family, given, additional, prefix, suffix = parts[:5]
@@ -366,7 +410,7 @@ def _apply_name(line, fields):
     if additional or prefix or suffix:
         # The columns hold two of the five parts; the raw value is kept so
         # the export can rebuild the other three around them.
-        fields["extra_properties"]["N"] = [{"value": raw}]
+        fields["extra_properties"]["N"] = [{"value": _escape_line_breaks(raw)}]
 
 
 def _fallback_display_name(fields, kind):
@@ -385,12 +429,12 @@ def _fallback_display_name(fields, kind):
 
 def card_uid(row):
     """The UID a person or a list is exported under: the one it came with, else ours."""
-    return row.import_uid or f"{_UUID_URN_PREFIX}{row.uuid}"
+    return row.import_uid or f"{UUID_URN_PREFIX}{row.uuid}"
 
 
 def uid_key(uid):
     """A UID compared the way Apple writes members: no ``urn:uuid:``, any case."""
-    return uid.strip().lower().removeprefix(_UUID_URN_PREFIX)
+    return uid.strip().lower().removeprefix(UUID_URN_PREFIX)
 
 
 def own_uuid(uid):
@@ -404,7 +448,52 @@ def member_uri(uid):
     Apple writes ``urn:uuid:<UID>`` for a card whose UID has no prefix, and
     resolves members only in that form.
     """
-    return uid if ":" in uid else f"{_UUID_URN_PREFIX}{uid}"
+    return uid if ":" in uid else f"{UUID_URN_PREFIX}{uid}"
+
+
+def _writable_params(stored):
+    if not isinstance(stored, dict):
+        return {}
+    # A parameter value has no escape for a quote or a line break.
+    return {
+        name: [" ".join(v.replace('"', "'").splitlines()) for v in values]
+        for name, values in stored.items()
+        if VCARD_NAME.match(name)
+        and isinstance(values, list)
+        and all(isinstance(v, str) for v in values)
+    }
+
+
+def _writable_extra(person):
+    """``extra_properties`` as a card can hold it, keyed by uppercase name.
+
+    A row may date from when the API checked less. What cannot be written is
+    left out: one contact must not make its whole address book unreadable.
+    """
+    stored = person.extra_properties
+    extra = defaultdict(list)
+    for name, entries in stored.items() if isinstance(stored, dict) else ():
+        name = name.upper()
+        if (
+            name in RESERVED_PROPERTIES
+            or not VCARD_NAME.match(name)
+            or not isinstance(entries, list)
+        ):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("value"), str):
+                continue
+            group = entry.get("group")
+            extra[name].append(
+                {
+                    "value": _escape_line_breaks(entry["value"]),
+                    "params": _writable_params(entry.get("params")),
+                    "group": group
+                    if isinstance(group, str) and VCARD_NAME.match(group)
+                    else None,
+                }
+            )
+    return extra
 
 
 def _add(card, name, value, *, params=None, group=None):
@@ -434,8 +523,8 @@ def _add_typed(card, name, value, entry_type):
     _add(card, name, value, params=params)
 
 
-def _name_value(person):
-    stored = (person.extra_properties or {}).get("N")
+def _name_value(person, extra):
+    stored = extra.get("N")
     parts = [_field_text(p) for p in splitFields(stored[0]["value"])] if stored else []
     parts += [""] * (5 - len(parts))
     return vobject.vcard.Name(
@@ -467,10 +556,10 @@ def person_to_vcard(person, *, photo=None, photo_type="webp", version="4.0"):
     _add(card, "version", version)
     _add(card, "uid", card_uid(person))
     _add(card, "fn", person.display_name)
-    extra = person.extra_properties or {}
+    extra = _writable_extra(person)
     # N is mandatory in 3.0.
     if v3 or person.given_name or person.family_name or "N" in extra:
-        _add(card, "n", _name_value(person))
+        _add(card, "n", _name_value(person, extra))
     if person.organization:
         _add(card, "org", [person.organization])
     if person.title:
@@ -500,9 +589,9 @@ def person_to_vcard(person, *, photo=None, photo_type="webp", version="4.0"):
             _add_raw(
                 card,
                 name,
-                entry.get("value", ""),
-                params=entry.get("params"),
-                group=entry.get("group"),
+                entry["value"],
+                params=entry["params"],
+                group=entry["group"],
             )
     return card
 
@@ -520,9 +609,9 @@ def person_to_qr_vcard(person, *, include_notes=True):
     card = vobject.vCard()
     _add(card, "version", "3.0")
     _add(card, "fn", person.display_name)
-    extra = person.extra_properties or {}
-    if person.given_name or person.family_name or "N" in extra:
-        _add(card, "n", _name_value(person))
+    extra = _writable_extra(person)
+    # N is mandatory in 3.0.
+    _add(card, "n", _name_value(person, extra))
     if person.organization:
         _add(card, "org", [person.organization])
     if person.title:
@@ -536,7 +625,7 @@ def person_to_qr_vcard(person, *, include_notes=True):
     for entry in person.addresses or []:
         _add_typed(card, "adr", _address_value(entry), entry.get("type"))
     for entry in extra.get("URL", []):
-        _add_raw(card, "URL", entry.get("value", ""))
+        _add_raw(card, "URL", entry["value"])
     if include_notes and person.notes:
         _add(card, "note", person.notes)
     return card.serialize()

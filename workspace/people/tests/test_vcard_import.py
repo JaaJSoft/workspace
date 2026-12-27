@@ -229,6 +229,38 @@ class ImportTests(TestCase):
         crew = PersonList.objects.get(owner=self.alice, name="Crew")
         self.assertEqual(list(crew.members.all()), [existing])
 
+    def test_members_resolve_however_their_uid_is_spelled(self):
+        for stored, member in (
+            ("AbC-1", "urn:uuid:AbC-1"),
+            ("urn:uuid:AbC-1", "AbC-1"),
+            ("AbC-1", "urn:uuid:ABC-1"),
+            ("AbC-1", "abc-1"),
+        ):
+            with self.subTest(stored=stored, member=member):
+                Person.objects.all().delete()
+                PersonList.objects.all().delete()
+                import_vcards(card(f"UID:{stored}", "FN:Bob"), owner=self.alice)
+                import_vcards(
+                    card("KIND:group", "FN:Crew", f"MEMBER:{member}"), owner=self.alice
+                )
+                crew = PersonList.objects.get(owner=self.alice)
+                self.assertEqual([p.display_name for p in crew.members.all()], ["Bob"])
+
+    def test_a_uid_goes_to_the_contact_that_spells_it_the_same(self):
+        create_person(owner=self.alice, display_name="Lower", import_uid="abc")
+        upper = create_person(owner=self.alice, display_name="Upper", import_uid="ABC")
+        report = import_vcards(card("UID:ABC", "FN:Changed"), owner=self.alice)
+        self.assertEqual(report.persons, [upper])
+
+    def test_an_email_past_many_others_matches(self):
+        emails = [{"value": f"address-{i}@example.com"} for i in range(200)]
+        person = create_person(owner=self.alice, display_name="Bob", emails=emails)
+        report = import_vcards(
+            card("FN:Bob", "EMAIL:address-199@example.com"), owner=self.alice
+        )
+        self.assertEqual(report.persons, [person])
+        self.assertEqual((report.created, report.updated), (0, 1))
+
     def test_report_names_the_row_each_person_card_became(self):
         text = (
             card("UID:ann", "FN:Ann")

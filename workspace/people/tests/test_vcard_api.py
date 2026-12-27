@@ -97,6 +97,32 @@ class ImportApiTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(Person.objects.get().display_name, "Zoé")
 
+    def test_a_file_with_a_byte_order_mark_is_imported(self):
+        content = ("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Jérôme\r\nEND:VCARD\r\n").encode(
+            "utf-8-sig"
+        )
+        response = self.client.post(
+            "/api/v1/people/import",
+            {"file": upload(content=content)},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(Person.objects.get().display_name, "Jérôme")
+
+    def test_an_unknown_charset_does_not_refuse_the_file(self):
+        content = (
+            b"BEGIN:VCARD\r\nVERSION:2.1\r\n"
+            b"FN;CHARSET=X-UNKNOWN;ENCODING=QUOTED-PRINTABLE:Jos=C3=A9\r\n"
+            b"END:VCARD\r\n"
+        )
+        response = self.client.post(
+            "/api/v1/people/import",
+            {"file": upload(content=content)},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(Person.objects.get().display_name, "José")
+
     def test_anonymous_is_refused(self):
         self.client.force_authenticate(None)
         response = self.client.post(

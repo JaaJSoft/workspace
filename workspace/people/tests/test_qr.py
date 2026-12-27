@@ -68,6 +68,16 @@ class QRVCardTests(TestCase):
         self.person.extra_properties = {"URL": [{"value": "https://acme.test"}]}
         self.assertIn("URL:https://acme.test", person_to_qr_vcard(self.person))
 
+    def test_a_contact_with_only_a_display_name_has_the_mandatory_n(self):
+        person = create_person(owner=self.alice, display_name="Acme")
+        self.assertIn("\r\nN:;;;;\r\n", person_to_qr_vcard(person))
+
+    def test_a_malformed_extra_property_is_left_out(self):
+        self.person.extra_properties = {"URL": "https://acme.test", "N": ["x"]}
+        text = person_to_qr_vcard(self.person)
+        self.assertNotIn("URL", text)
+        self.assertIn("N:Martin;Alice;;;\r\n", text)
+
     def test_notes_can_be_dropped(self):
         self.assertNotIn("NOTE", person_to_qr_vcard(self.person, include_notes=False))
 

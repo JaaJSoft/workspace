@@ -1,0 +1,105 @@
+# Reviews every pull request with OpenCodeReview, on the model behind
+# OCR_LLM_URL, and posts what it finds as review comments. It is advice: the
+# check is not required, and a red one says the review did not run to its end
+# (the model's server is down, most often), not that the code is wrong.
+#
+# Configured in Settings > Secrets and variables > Actions; without the model's
+# name the job is skipped:
+#   secret    OCR_LLM_URL     base URL of an OpenAI-compatible API
+#   secret    OCR_LLM_TOKEN   its key
+#   variable  OCR_LLM_MODEL   the model's name there
+name: Code review
+
+on:
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!LICENSE'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# Named, bash also gets pipefail, which the default shell leaves out.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  review:
+    name: OpenCodeReview
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # A pull request from a fork or from Dependabot is given no secret.
+    if: >-
+      vars.OCR_LLM_MODEL != ''
+      && !github.event.pull_request.draft
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login != 'dependabot[bot]'
+    steps:
+      # The merge commit and its parents: the first one is the target branch.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      # Outside the checkout, which the review replaces with one of its own.
+      - name: Write the project's guidelines as review rules
+        run: |
+          git -c core.quotePath=false diff --name-only --diff-filter=d HEAD^1 HEAD \
+            | uv run --script scripts/review_rules.py > "$RUNNER_TEMP/review-rules.json"
+
+      # The version is written twice: the action installs the command line of
+      # ocr_version, the latest one by default.
+      - name: Review
+        uses: alibaba/open-code-review@6678704e617c22fdfd339dddf45b8a8d2fe8e99e # v1.15.3
+        with:
+          ocr_version: '1.15.3'
+          llm_url: ${{ secrets.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL }}
+          llm_use_anthropic: 'false'
+          # The default turns the model's reasoning off.
+          llm_extra_body: '{}'
+          rule: ${{ runner.temp }}/review-rules.json
+          background: ${{ github.event.pull_request.title }}
+          # A push is reviewed from the last commit covered, and a finding
+          # already posted is not posted again.
+          checkpoint_range: 'true'
+          incremental: 'true'
+          incremental_overlap_mode: 'inclusive_iou'
+          incremental_overlap_threshold: '0.5'
+
+      # The bot's name says nothing of the tool, and the action has no input for
+      # it. At the end: the action knows its comments by how they begin.
+      - name: Sign the comments
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENTS: repos/${{ github.repository }}/pulls/comments
+          PULL_REQUEST: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          RUN_MARKER: <!-- ocr-${{ github.run_id }}-${{ github.run_attempt }}-
+          SIGNATURE: >-
+            <sub>Automatic review by
+            [OpenCodeReview](https://github.com/alibaba/open-code-review)
+            with `${{ vars.OCR_LLM_MODEL }}`, from the project's guidelines.
+            It can be wrong.</sub>
+        run: |
+          gh api --paginate "$PULL_REQUEST/comments" \
+            --jq '.[] | select(.body | startswith(env.RUN_MARKER)) | {id, body}' |
+            while read -r comment; do
+              jq '{body: "\(.body)\n\n---\n\(env.SIGNATURE)"}' <<<"$comment" |
+                gh api --method PATCH --silent --input - "$COMMENTS/$(jq .id <<<"$comment")"
+            done

@@ -5,6 +5,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from rest_framework.test import APIClient
 
+from workspace.calls.services import presence
 from workspace.calls.services.calls import call_of
 from workspace.calls.services.participants import enter
 from workspace.calls.sse_provider import SLUG
@@ -61,7 +62,7 @@ class CallTestCase(TestCase):
 
     def fall_silent(self, *participants):
         """Their pages stopped answering: a closed laptop, a lost network."""
-        cache.delete_many(f"calls:presence:{one.pk}" for one in participants)
+        cache.delete_many(presence._key(one.pk) for one in participants)
 
     def put_out(self, user):
         """*user* is no longer in the conversation."""

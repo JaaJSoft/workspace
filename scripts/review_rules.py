@@ -12,10 +12,10 @@ files of one pull request, whose paths come on the standard input:
 
     git diff --name-only main... | python scripts/review_rules.py > rules.json
 
-There is one entry per file extension and not one per file. The reviewer reads
-up to ten files at once and repeats the rules of each distinct entry, so
-entries that differ from one file to the next would fill its context with
-copies of the same text.
+There is one entry per file extension (per name for a file without one) and not
+one per file. The reviewer reads up to ten files at once and repeats the rules
+of each distinct entry, so entries that differ from one file to the next would
+fill its context with copies of the same text.
 """
 
 import json
@@ -35,6 +35,7 @@ BRACES = re.compile(r"\{([^{}]*)\}")
 NOT_ABOUT_THE_CODE = frozenset(
     {
         "Commands",
+        "Workflow",
         "Git",
         "Issues",
         "PR Descriptions",
@@ -108,20 +109,25 @@ def general_guidelines(text):
 def rules_for(names):
     """The rule file of the review, for the changed files *names*."""
     topics = [
-        (rule.relative_to(RULES).as_posix(), *split_rule(rule.read_text("utf-8")))
+        (
+            rule.relative_to(RULES).as_posix(),
+            *split_rule(rule.read_text(encoding="utf-8")),
+        )
         for rule in sorted(RULES.rglob("*.md"))
     ]
-    general = general_guidelines(GUIDELINES.read_text("utf-8"))
+    general = general_guidelines(GUIDELINES.read_text(encoding="utf-8"))
 
-    by_suffix = {}
+    by_pattern = {}
     for name in names:
-        by_suffix.setdefault(PurePosixPath(name).suffix, []).append(name)
+        file = PurePosixPath(name)
+        pattern = f"**/*{file.suffix}" if file.suffix else f"**/{file.name}"
+        by_pattern.setdefault(pattern, []).append(name)
 
     return {
         "include": TESTS,
         "rules": [
             {
-                "path": f"**/*{suffix}",
+                "path": pattern,
                 "rule": "\n\n".join(
                     [
                         INTRODUCTION,
@@ -136,8 +142,7 @@ def rules_for(names):
                 ),
                 "merge_system_rule": True,
             }
-            for suffix, changed in sorted(by_suffix.items())
-            if suffix
+            for pattern, changed in sorted(by_pattern.items())
         ],
     }
 

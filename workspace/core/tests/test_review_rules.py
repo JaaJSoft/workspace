@@ -37,6 +37,13 @@ class TopicTests(SimpleTestCase):
         self.assertIn("<topic name='modules/chat.md'", entries[0]["rule"])
         self.assertIn("<topic name='modules/vault.md'", entries[0]["rule"])
 
+    def test_a_file_without_an_extension_has_an_entry_of_its_own(self):
+        names = ["Dockerfile", ".gitignore"]
+        entries = review_rules.rules_for(names)["rules"]
+        self.assertEqual(
+            [entry["path"] for entry in entries], ["**/.gitignore", "**/Dockerfile"]
+        )
+
     def test_the_built_in_rules_of_the_language_are_kept(self):
         entries = review_rules.rules_for(["workspace/chat/models.py"])["rules"]
         self.assertTrue(entries[0]["merge_system_rule"])
@@ -79,6 +86,6 @@ class GeneralGuidelinesTests(SimpleTestCase):
         )
 
     def test_every_section_left_out_exists(self):
-        lines = review_rules.GUIDELINES.read_text("utf-8").splitlines()
+        lines = review_rules.GUIDELINES.read_text(encoding="utf-8").splitlines()
         titles = {line.lstrip("# ") for line in lines if line.startswith("##")}
         self.assertLessEqual(review_rules.NOT_ABOUT_THE_CODE, titles)

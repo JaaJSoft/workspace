@@ -1,0 +1,62 @@
+{% load i18n %}
+{% comment %}
+  A version of the AI edit over the original, inside the image viewer's frame:
+  the original shows left of the split, the version right of it. The split is
+  a range input stretched over the picture, so a finger, a mouse and the arrow
+  keys all move it.
+{% endcomment %}
+<template x-if="aiShown()">
+  <div class="absolute inset-0" data-testid="ai-edit-version">
+    <img
+      :src="aiShown().url"
+      alt="{% translate 'Edited image' %}"
+      class="absolute inset-0 w-full h-full max-w-none"
+      :style="aiVersionStyle()"
+      draggable="false"
+    />
+    <div x-show="aiComparing" class="absolute inset-0">
+      <span
+        class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-xs font-medium bg-black/60 text-white transition-opacity"
+        :class="{ 'opacity-0': aiSplit < 20 }"
+      >{% translate "Before" %}</span>
+      <span
+        class="absolute top-2 right-2 px-2 py-0.5 rounded-full text-xs font-medium bg-black/60 text-white transition-opacity"
+        :class="{ 'opacity-0': aiSplit > 80 }"
+      >{% translate "After" %}</span>
+      <div
+        class="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white shadow-sm"
+        :style="{ left: aiSplit + '%' }"
+      >
+        <span
+          class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white text-black shadow-md flex items-center justify-center"
+        >
+          <i data-lucide="chevrons-left-right" class="w-5 h-5"></i>
+        </span>
+      </div>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="0.5"
+        x-model.number="aiSplit"
+        class="absolute inset-0 w-full h-full m-0 opacity-0 cursor-ew-resize touch-none"
+        aria-label="{% translate 'Compare before and after' %}"
+        data-testid="ai-edit-split"
+      />
+    </div>
+  </div>
+</template>
+<div
+  x-show="aiStage"
+  x-cloak
+  class="absolute inset-0 flex items-center justify-center bg-base-300/60 backdrop-blur-xs"
+  role="status"
+>
+  <span
+    class="flex items-center gap-2 px-3 py-2 rounded-full bg-base-100 shadow-md text-sm"
+  >
+    <span class="loading loading-spinner loading-sm"></span>
+    <span x-show="aiStage === 'reading'">{% translate "Looking at the photo..." %}</span>
+    <span x-show="aiStage === 'drawing'">{% translate "Editing..." %}</span>
+  </span>
+</div>

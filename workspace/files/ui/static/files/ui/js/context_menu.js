@@ -1,6 +1,6 @@
-// Registry actions Files leaves to the viewer: rotate and crop is reached
-// from the image itself, not from the file's menu.
-const FILES_VIEWER_ONLY_ACTIONS = ['edit_image'];
+// Registry actions Files leaves to the viewer: rotate and crop and the AI edit
+// are reached from the image itself, not from the file's menu.
+const FILES_VIEWER_ONLY_ACTIONS = ['edit_image', 'ai_edit_image'];
 
 window.contextMenu = function contextMenu() {
   return {

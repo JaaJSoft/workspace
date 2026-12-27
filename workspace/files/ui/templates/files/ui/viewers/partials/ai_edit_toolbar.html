@@ -1,0 +1,55 @@
+{% load i18n %}
+{# The image viewer's toolbar while its AI edit is open; state in ai_image_edit.js. #}
+<div
+  class="flex items-center gap-1 sm:gap-2 p-2 sm:p-4 bg-base-100 border-b border-base-300"
+  x-show="aiOpen"
+  x-cloak
+  data-testid="ai-edit-toolbar"
+>
+  <button type="button" class="btn btn-sm btn-ghost" @click="closeAiEdit()">
+    {% translate "Close" %}
+  </button>
+  <div class="flex-1 flex items-center justify-center gap-1 sm:gap-2 min-w-0">
+    <button
+      type="button"
+      class="btn btn-sm btn-ghost max-sm:hidden"
+      @click="zoom(-0.2)"
+      title="{% translate 'Zoom out' %}"
+      aria-label="{% translate 'Zoom out' %}"
+    >
+      <i data-lucide="zoom-out" class="w-4 h-4"></i>
+    </button>
+    <button
+      type="button"
+      class="btn btn-sm btn-ghost max-sm:hidden"
+      @click="zoom(0.2)"
+      title="{% translate 'Zoom in' %}"
+      aria-label="{% translate 'Zoom in' %}"
+    >
+      <i data-lucide="zoom-in" class="w-4 h-4"></i>
+    </button>
+    <button
+      type="button"
+      class="btn btn-sm btn-ghost"
+      :class="{ 'btn-active': aiComparing && aiShown() }"
+      :aria-pressed="aiComparing ? 'true' : 'false'"
+      :disabled="!aiShown()"
+      @click="aiComparing = !aiComparing"
+      data-testid="ai-edit-compare-toggle"
+    >
+      <i data-lucide="square-split-horizontal" class="w-4 h-4"></i>
+      {% translate "Compare" %}
+    </button>
+  </div>
+  <button
+    type="button"
+    class="btn btn-sm btn-module"
+    @click="aiSave()"
+    :disabled="!aiShown() || aiShown().saved || aiSaving"
+    data-testid="ai-edit-save"
+  >
+    <span x-show="aiSaving" x-cloak class="loading loading-spinner loading-xs"></span>
+    <span x-show="!(aiShown() && aiShown().saved)">{% translate "Save copy" %}</span>
+    <span x-show="aiShown() && aiShown().saved" x-cloak>{% translate "Copy saved" %}</span>
+  </button>
+</div>

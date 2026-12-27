@@ -1,0 +1,183 @@
+{% load i18n %}
+{% comment %}
+  The AI edit's versions and prompt: a column beside the image, a sheet under
+  it below md, the prompt at the bottom where the thumb is. State in
+  ai_image_edit.js.
+{% endcomment %}
+{% translate "e.g. remove the people in the background" as prompt_placeholder %}
+{% translate "e.g. make the sky warmer" as next_prompt_placeholder %}
+{% translate "Remove the people in the background" as people_suggestion %}
+{% translate "Make the photo brighter" as brighter_suggestion %}
+{% translate "Give it a warm sunset light" as sunset_suggestion %}
+{% translate "Replace the background with plain white" as background_suggestion %}
+{% translate "Version %(number)s" as version_label %}
+<div
+  x-show="aiOpen"
+  x-cloak
+  class="shrink-0 w-full md:w-80 max-md:max-h-[60%] overflow-y-auto border-base-300 border-t md:border-t-0 md:border-l bg-base-100 flex flex-col gap-3 p-3 md:p-4"
+  data-testid="ai-edit-panel"
+>
+  <form class="flex flex-col gap-3 max-md:order-last" @submit.prevent="aiGenerate()">
+    <div
+      class="flex gap-1.5 max-md:overflow-x-auto max-md:-mx-3 max-md:px-3 md:flex-wrap [scrollbar-width:none]"
+      x-show="!aiPrompt && !aiVersions.length && !aiStage"
+    >
+      <button
+        type="button"
+        class="btn btn-xs btn-soft font-normal shrink-0"
+        @click="aiPrompt = '{{ people_suggestion|escapejs }}'"
+      >{% translate "Remove people" %}</button>
+      <button
+        type="button"
+        class="btn btn-xs btn-soft font-normal shrink-0"
+        @click="aiPrompt = '{{ brighter_suggestion|escapejs }}'"
+      >{% translate "Brighten" %}</button>
+      <button
+        type="button"
+        class="btn btn-xs btn-soft font-normal shrink-0"
+        @click="aiPrompt = '{{ sunset_suggestion|escapejs }}'"
+      >{% translate "Sunset light" %}</button>
+      <button
+        type="button"
+        class="btn btn-xs btn-soft font-normal shrink-0"
+        @click="aiPrompt = '{{ background_suggestion|escapejs }}'"
+      >{% translate "White background" %}</button>
+    </div>
+
+    {# 16px on a phone: iOS zooms the page into any smaller field. #}
+    <textarea
+      x-ref="aiPrompt"
+      x-model="aiPrompt"
+      class="textarea w-full text-base md:text-sm resize-none"
+      rows="2"
+      :placeholder="aiShown() ? '{{ next_prompt_placeholder|escapejs }}' : '{{ prompt_placeholder|escapejs }}'"
+      aria-label="{% translate 'What to change' %}"
+      @keydown.ctrl.enter="aiGenerate()"
+      @keydown.meta.enter="aiGenerate()"
+      data-testid="ai-edit-prompt"
+    ></textarea>
+
+    <label
+      class="flex items-center justify-between gap-3 text-sm cursor-pointer"
+      title="{% translate 'A vision model looks at the photo and details your request before it is edited.' %}"
+    >
+      <span>
+        {% translate "Improve my prompt" %}
+        <span class="block text-xs text-base-content/60 max-md:hidden">
+          {% translate "A vision model looks at the photo and details your request." %}
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        class="toggle toggle-sm toggle-module shrink-0"
+        :checked="aiRefine"
+        @change="aiToggleRefine()"
+        data-testid="ai-edit-refine"
+      />
+    </label>
+
+    <div class="flex items-center gap-2">
+      <select
+        x-model="aiSize"
+        class="select select-sm flex-1 min-w-0"
+        aria-label="{% translate 'Format' %}"
+      >
+        <option value="">{% translate "Same format" %}</option>
+        <option value="1024x1024">{% translate "Square" context "image format" %}</option>
+        <option value="1792x1024">{% translate "Landscape" %}</option>
+        <option value="1024x1792">{% translate "Portrait" %}</option>
+      </select>
+      <button
+        type="submit"
+        class="btn btn-sm btn-module flex-1"
+        x-show="!aiStage"
+        :disabled="!aiPrompt.trim()"
+        data-testid="ai-edit-generate"
+      >
+        <i data-lucide="sparkles" class="w-4 h-4"></i>
+        {% translate "Generate" %}
+      </button>
+      <button
+        type="button"
+        class="btn btn-sm flex-1"
+        x-show="aiStage"
+        x-cloak
+        @click="aiCancel()"
+        data-testid="ai-edit-cancel"
+      >
+        {% translate "Cancel" %}
+      </button>
+    </div>
+
+    <template x-if="aiError">
+      <inline-alert type="error" class="text-xs"><span x-text="aiError"></span></inline-alert>
+    </template>
+    <template x-if="aiNotice">
+      <inline-alert type="info" class="text-xs"><span x-text="aiNotice"></span></inline-alert>
+    </template>
+  </form>
+
+  <template x-if="aiVersions.length">
+    <div class="flex flex-col gap-2">
+      <div
+        class="flex gap-2 max-md:overflow-x-auto md:flex-wrap p-1 -m-1"
+        role="group"
+        aria-label="{% translate 'Versions' %}"
+        data-testid="ai-edit-versions"
+      >
+        <button
+          type="button"
+          class="shrink-0 h-14 px-2 rounded-md bg-base-200 text-xs"
+          :class="{ 'ring-2 ring-module': aiShownId === null }"
+          :aria-pressed="aiShownId === null ? 'true' : 'false'"
+          @click="aiShow(null)"
+        >{% translate "Original" %}</button>
+        <template x-for="(version, index) in aiVersions" :key="version.id">
+          <button
+            type="button"
+            class="relative shrink-0 w-14 h-14 rounded-md overflow-hidden bg-base-200"
+            :class="{ 'ring-2 ring-module': aiShownId === version.id }"
+            :aria-pressed="aiShownId === version.id ? 'true' : 'false'"
+            :aria-label="interpolate('{{ version_label|escapejs }}', { number: index + 1 }, true)"
+            :title="version.prompt"
+            @click="aiShow(version.id)"
+          >
+            <img :src="version.url" alt="" class="w-full h-full object-cover" draggable="false" />
+            <span
+              x-show="version.saved"
+              class="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-success text-success-content flex items-center justify-center"
+            ><i data-lucide="check" class="w-3 h-3"></i></span>
+          </button>
+        </template>
+      </div>
+
+      <template x-if="aiShown()">
+        <div class="flex items-start gap-2 text-sm">
+          <div class="flex-1 min-w-0">
+            <p class="max-md:truncate wrap-break-word" x-text="aiShown().prompt"></p>
+            <details
+              class="text-xs text-base-content/60 mt-1"
+              x-show="aiShown().sent !== aiShown().prompt"
+              data-testid="ai-edit-sent"
+            >
+              <summary class="cursor-pointer">{% translate "Improved prompt" %}</summary>
+              <p class="mt-1 whitespace-pre-line wrap-break-word" x-text="aiShown().sent"></p>
+            </details>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm shrink-0"
+            :disabled="!!aiStage"
+            @click="aiRetry()"
+            title="{% translate 'Draw this edit again' %}"
+            data-testid="ai-edit-retry"
+          >
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+            {% translate "Retry" %}
+          </button>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>

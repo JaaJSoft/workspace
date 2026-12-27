@@ -64,3 +64,5 @@ class FilesSettings(SidebarSettings):
     preferences = FilePreferences()
     table_controls = TableControls()
     editor = EditorPreferences()
+    # The AI edit has a vision model reword the prompt first.
+    ai_edit_refine = serializers.BooleanField()

@@ -180,7 +180,7 @@ then finish it under *Bot profiles* in the Django admin:
 | `AI_SMALL_MODEL` | `AI_MODEL` | Fast model for titles, summaries and mail sorting. |
 | `AI_EXTRACT_MODEL` | `AI_MODEL` | Finds events in emails. |
 | `AI_READING_MODEL` | `AI_SMALL_MODEL`, then `AI_MODEL` | Reads a fetched page for a question. Needs strict JSON output and long input. |
-| `AI_VISION_MODEL` | `AI_MODEL` | Describes images sent to a bot, so older images stay in context. Must be multimodal. |
+| `AI_VISION_MODEL` | `AI_MODEL` | Describes images sent to a bot, so older images stay in context, and rewords the prompt of an [image edit](#editing-an-image). Must be multimodal. |
 | `AI_MAX_TOKENS` | `2048` | Most tokens per response. |
 | `AI_TIMEOUT` | `300` | Seconds per request. |
 | `AI_MAX_RETRIES` | `2` | Retries on timeouts and server errors. |
@@ -260,6 +260,26 @@ format enabled. The Docker Compose deployment ships one, see
 | `AI_IMAGE_MAX_ATTEMPTS` | `3` | Calls per image before giving up. |
 | `AI_IMAGE_RETRY_DELAY` | `2` | Seconds before the first retry, doubled each time. |
 | `AI_IMAGE_FAILURE_BUDGET` | `10` | Failed image calls one reply may spend. |
+
+#### Editing an image
+
+**AI Edit**, in the image viewer, sends an image and a prompt to
+`AI_IMAGE_MODEL`. It needs both that variable and `AI_API_KEY`, and is offered
+to whoever may edit the file, not to someone it is shared with.
+
+- The model gets the picture as it shows: rotated, cropped, in sRGB, as a PNG
+  of at most 2048 pixels a side, whatever the file's format, and without its
+  metadata.
+- With **Improve my prompt** on (the default, remembered per user), the vision
+  model looks at the picture first and rewrites the prompt with what an image
+  model needs to be told: what changes, where, and what stays. That is one more
+  call per edit. When it fails, the prompt goes out as written. Set
+  `AI_VISION_MODEL` when `AI_MODEL` cannot read images.
+- The file never changes: each edit is a version to compare with the original,
+  refine or save as a copy next to it.
+
+Through the API, `POST /api/v1/files/{uuid}/ai-edit` answers the edited picture
+and `POST /api/v1/files/{uuid}/ai-edit-prompt` the reworded prompt.
 
 ### Voice
 

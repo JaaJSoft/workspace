@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 07:24+0000\n"
+"POT-Creation-Date: 2026-12-27 09:27+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -27,6 +27,10 @@ msgstr "Coller dans le dossier"
 msgid "Crop & rotate"
 msgstr "Recadrer et pivoter"
 
+#: actions/edit.py ui/templates/files/ui/viewers/image_viewer.html
+msgid "AI Edit"
+msgstr "Retouche IA"
+
 #: actions/extract.py
 msgid "Extract archive"
 msgstr "Extraire l’archive"
@@ -40,6 +44,10 @@ msgstr "Analyser le stockage"
 msgid "Open in new tab"
 msgstr "Ouvrir dans un nouvel onglet"
 
+#: actions/optimize.py ui/templates/files/ui/partials/storage_dialog.html
+msgid "Optimize"
+msgstr "Optimiser"
+
 #: actions/organize.py
 msgid "Pin to sidebar"
 msgstr "Épingler dans la barre latérale"
@@ -47,6 +55,10 @@ msgstr "Épingler dans la barre latérale"
 #: actions/organize.py
 msgid "Unpin from sidebar"
 msgstr "Désépingler de la barre latérale"
+
+#: actions/organize.py ui/templates/files/ui/partials/folder_icon_dialog.html
+msgid "Change icon"
+msgstr "Changer l’icône"
 
 #: actions/organize.py
 msgid "Create shortcut"
@@ -57,12 +69,96 @@ msgid "Store, organize and share files."
 msgstr "Stockez, organisez et partagez vos fichiers."
 
 #: apps.py
+msgctxt "command palette keyword"
+msgid "files"
+msgstr "fichiers"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "documents"
+msgstr "documents"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "storage"
+msgstr "stockage"
+
+#: apps.py
 msgid "Favorite files"
 msgstr "Fichiers favoris"
 
 #: apps.py
+msgctxt "command palette keyword"
+msgid "favorites"
+msgstr "favoris"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "starred"
+msgstr "étoilés"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "bookmarked"
+msgstr "signets"
+
+#: apps.py
 msgid "Recent files"
 msgstr "Fichiers récents"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "recent"
+msgstr "récents"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "last opened"
+msgstr "ouverts récemment"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "history"
+msgstr "historique"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "trash"
+msgstr "corbeille"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "deleted"
+msgstr "supprimés"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "recycle bin"
+msgstr "poubelle"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "shared"
+msgstr "partagés"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "sharing"
+msgstr "partage"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "received"
+msgstr "reçus"
+
+#: apps.py ui/templates/files/ui/index.html ui/views.py
+msgid "Shared by me"
+msgstr "Partagé par moi"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "public links"
+msgstr "liens publics"
 
 #: models.py
 msgid "A shortcut opens a file or a folder."
@@ -247,6 +343,10 @@ msgid "A shortcut must go in a folder of the group."
 msgstr "Un raccourci doit être placé dans un dossier du groupe."
 
 #: serializers.py
+msgid "A listing is one folder, one tag or one view."
+msgstr "Une liste est un dossier, une étiquette ou une vue, un seul des trois."
+
+#: serializers.py
 msgid "This item no longer exists."
 msgstr "Cet élément n’existe plus."
 
@@ -307,6 +407,25 @@ msgid "The archive cannot be read."
 msgstr "L’archive ne peut pas être lue."
 
 #: serializers.py
+msgid "This file cannot be converted."
+msgstr "Ce fichier ne peut pas être converti."
+
+#: serializers.py
+msgid "Only a cleanup of extra copies takes it."
+msgstr "Seul un nettoyage des copies en trop l’accepte."
+
+#: serializers.py
+msgid ""
+"Name the items one by one, by a listing or by a cleanup: one of the three."
+msgstr ""
+"Nommez les éléments un par un, par une liste ou par un nettoyage : l’un des "
+"trois."
+
+#: serializers.py
+msgid "Each item carries its own conflict choice."
+msgstr "Chaque élément porte son propre choix en cas de conflit."
+
+#: serializers.py
 msgid "This kind of operation has no destination."
 msgstr "Ce type d’opération n’a pas de destination."
 
@@ -328,12 +447,8 @@ msgstr ""
 "Seuls un déplacement ou une copie acceptent un choix en cas de conflit."
 
 #: serializers.py
-msgid "Each item carries its own conflict choice."
-msgstr "Chaque élément porte son propre choix en cas de conflit."
-
-#: serializers.py
-msgid "A listing is one folder, one tag or one view."
-msgstr "Une liste est un dossier, une étiquette ou une vue, un seul des trois."
+msgid "A cleanup names files that are not in the trash."
+msgstr "Un nettoyage désigne des fichiers qui ne sont pas dans la corbeille."
 
 #: serializers.py
 msgid "A tag with this name already exists."
@@ -369,6 +484,21 @@ msgstr "%(actor)s vous a mentionné dans un commentaire sur « %(name)s »"
 #, python-format
 msgid "%(actor)s commented on \"%(name)s\""
 msgstr "%(actor)s a commenté « %(name)s »"
+
+#: services/conversions.py
+msgid ""
+"A JPEG becomes a JPEG XL about a sixth smaller, without any loss of quality."
+msgstr ""
+"Un JPEG devient un JPEG XL environ un sixième plus léger, sans aucune perte "
+"de qualité."
+
+#: services/details.py
+msgid "Document"
+msgstr "Document"
+
+#: services/details.py services/storage_analysis.py ui/viewers.py
+msgid "Audio"
+msgstr "Audio"
 
 #: services/disk_sync.py
 msgid "Only folders of your personal files are synced with the disk."
@@ -417,34 +547,6 @@ msgstr ""
 "%(limit)s) et cette écriture nécessite %(needed)s. Libérez de l’espace ou "
 "demandez à un administrateur d’augmenter la limite."
 
-#: services/storage_alerts.py
-#, python-format
-msgid "The group folder \"%(name)s\" is %(percent)d%% full"
-msgstr "Le dossier de groupe « %(name)s » est plein à %(percent)d %%"
-
-#: services/storage_alerts.py
-#, python-format
-msgid ""
-"%(used)s of %(limit)s used. Free up space or ask an administrator to raise "
-"the limit before uploads are refused."
-msgstr ""
-"%(used)s utilisés sur %(limit)s. Libérez de l’espace ou demandez à un "
-"administrateur d’augmenter la limite avant que les envois soient refusés."
-
-#: services/storage_alerts.py
-#, python-format
-msgid "Your storage is %(percent)d%% full"
-msgstr "Votre stockage est plein à %(percent)d %%"
-
-#: services/storage_alerts.py
-#, python-format
-msgid ""
-"%(used)s of %(limit)s used. Free up space or empty the trash before uploads "
-"are refused."
-msgstr ""
-"%(used)s utilisés sur %(limit)s. Libérez de l’espace ou videz la corbeille "
-"avant que les envois soient refusés."
-
 #: services/scanning/policy.py
 msgid "Malware detected"
 msgstr "Logiciel malveillant détecté"
@@ -473,13 +575,37 @@ msgstr "Une limite doit être un nombre positif."
 msgid "A cap is larger than this server can store."
 msgstr "Une limite dépasse ce que ce serveur peut stocker."
 
+#: services/storage_alerts.py
+#, python-format
+msgid "The group folder \"%(name)s\" is %(percent)d%% full"
+msgstr "Le dossier de groupe « %(name)s » est plein à %(percent)d %%"
+
+#: services/storage_alerts.py
+#, python-format
+msgid ""
+"%(used)s of %(limit)s used. Free up space or ask an administrator to raise "
+"the limit before uploads are refused."
+msgstr ""
+"%(used)s utilisés sur %(limit)s. Libérez de l’espace ou demandez à un "
+"administrateur d’augmenter la limite avant que les envois soient refusés."
+
+#: services/storage_alerts.py
+#, python-format
+msgid "Your storage is %(percent)d%% full"
+msgstr "Votre stockage est plein à %(percent)d %%"
+
+#: services/storage_alerts.py
+#, python-format
+msgid ""
+"%(used)s of %(limit)s used. Free up space or empty the trash before uploads "
+"are refused."
+msgstr ""
+"%(used)s utilisés sur %(limit)s. Libérez de l’espace ou videz la corbeille "
+"avant que les envois soient refusés."
+
 #: services/storage_analysis.py ui/viewers.py
 msgid "Images"
 msgstr "Images"
-
-#: services/details.py services/storage_analysis.py ui/viewers.py
-msgid "Audio"
-msgstr "Audio"
 
 #: services/storage_analysis.py
 msgid "Documents"
@@ -516,6 +642,24 @@ msgstr "Autres"
 #: services/storage_analysis.py
 msgid "Files in this folder"
 msgstr "Fichiers de ce dossier"
+
+#: services/storage_gauge.py
+#, python-format
+msgid "%(size)s used, %(trash)s of it in the trash"
+msgstr "%(size)s utilisés, dont %(trash)s dans la corbeille"
+
+#: services/storage_gauge.py
+#, python-format
+msgid ""
+"%(used)s of %(quota)s used, %(trash)s of it in the trash (%(percent)s%%)"
+msgstr ""
+"%(used)s sur %(quota)s utilisés, dont %(trash)s dans la corbeille "
+"(%(percent)s %%)"
+
+#: services/storage_gauge.py
+#, python-format
+msgid "%(used)s of %(quota)s used (%(percent)s%%)"
+msgstr "%(used)s sur %(quota)s utilisés (%(percent)s %%)"
 
 #: services/trash.py
 #, python-format
@@ -618,11 +762,6 @@ msgstr "Épinglés"
 msgid "Drop to pin folder"
 msgstr "Déposer pour épingler le dossier"
 
-#: ui/templates/files/ui/partials/storage_dialog.html
-#: ui/templates/files/ui/partials/storage_usage.html
-msgid "Storage"
-msgstr "Stockage"
-
 #: ui/templates/files/ui/index.html
 msgid "Failed to refresh items"
 msgstr "Échec de l’actualisation des éléments"
@@ -688,12 +827,12 @@ msgstr "Toutes les actions"
 #, python-format
 msgid ""
 "<span class=\"font-medium\">%(actor)s</span> renamed <span class=\"text-base-"
-"content/60\">%(old_name)s</span> → <span class=\"text-base-"
-"content/60\">%(new_name)s</span>"
+"content/60\">%(old_name)s</span> → <span class=\"text-base-content/"
+"60\">%(new_name)s</span>"
 msgstr ""
 "<span class=\"font-medium\">%(actor)s</span> a renommé <span class=\"text-"
-"base-content/60\">%(old_name)s</span> → <span class=\"text-base-"
-"content/60\">%(new_name)s</span>"
+"base-content/60\">%(old_name)s</span> → <span class=\"text-base-content/"
+"60\">%(new_name)s</span>"
 
 #: ui/templates/files/ui/partials/_events_list.html
 #, python-format
@@ -870,7 +1009,6 @@ msgid "Create New File"
 msgstr "Créer un fichier"
 
 #: ui/templates/files/ui/partials/dialogs.html
-#: ui/templates/files/ui/viewers/image_viewer.html
 msgid "File name"
 msgstr "Nom du fichier"
 
@@ -1053,8 +1191,8 @@ msgstr "Gestion des fichiers"
 
 #: ui/templates/files/ui/partials/dialogs.html
 msgid ""
-"<strong>Drag and drop</strong>: Drop files or folders anywhere on the page to "
-"upload them to the current folder."
+"<strong>Drag and drop</strong>: Drop files or folders anywhere on the page "
+"to upload them to the current folder."
 msgstr ""
 "<strong>Glisser-déposer</strong> : déposez des fichiers ou des dossiers "
 "n’importe où sur la page pour les téléverser dans le dossier actuel."
@@ -1323,11 +1461,13 @@ msgid "Create Group Folder"
 msgstr "Créer un dossier de groupe"
 
 #: ui/templates/files/ui/partials/listing_body.html
+#: ui/templates/files/ui/partials/shared_by_me.html
 #: ui/templates/files/ui/partials/shared_listing.html
 msgid "No matching items"
 msgstr "Aucun élément correspondant"
 
 #: ui/templates/files/ui/partials/listing_body.html
+#: ui/templates/files/ui/partials/shared_by_me.html
 msgid "Change or clear the filters to see more."
 msgstr "Modifiez ou effacez les filtres pour en voir davantage."
 
@@ -1549,6 +1689,11 @@ msgstr "Dans la corbeille"
 
 #: ui/templates/files/ui/partials/properties_content.html
 #, python-format
+msgid "%(format)s file"
+msgstr "Fichier %(format)s"
+
+#: ui/templates/files/ui/partials/properties_content.html
+#, python-format
 msgid "Created %(date)s"
 msgstr "Créé le %(date)s"
 
@@ -1739,7 +1884,9 @@ msgstr "Rien de partagé pour l’instant"
 
 #: ui/templates/files/ui/partials/shared_by_me.html
 msgid "The files you share and the public links you create will appear here."
-msgstr "Les fichiers que vous partagez et les liens publics que vous créez apparaîtront ici."
+msgstr ""
+"Les fichiers que vous partagez et les liens publics que vous créez "
+"apparaîtront ici."
 
 #: ui/templates/files/ui/partials/shared_by_me.html
 msgid "People, groups and projects"
@@ -1824,12 +1971,43 @@ msgid "Files uploaded successfully."
 msgstr "Fichiers téléversés avec succès."
 
 #: ui/templates/files/ui/partials/shared_listing.html
+msgid "Search this folder"
+msgstr "Chercher dans ce dossier"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+msgid "Clear the search"
+msgstr "Effacer la recherche"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+#: ui/templates/files/ui/partials/sort_menu.html
+msgid "Sort"
+msgstr "Trier"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+msgid "Grid view"
+msgstr "Vue en grille"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+#, python-format
+msgid "Nothing here has \"%(query)s\" in its name."
+msgstr "Aucun nom ici ne contient « %(query)s »."
+
+#: ui/templates/files/ui/partials/shared_listing.html
 msgid "Send files below to fill it."
 msgstr "Envoyez des fichiers ci-dessous pour le remplir."
 
 #: ui/templates/files/ui/partials/shared_listing.html
 msgid "Nothing has been shared here yet."
 msgstr "Rien n’a encore été partagé ici."
+
+#: ui/templates/files/ui/partials/shared_listing.html
+msgid "Pages"
+msgstr "Pages"
+
+#: ui/templates/files/ui/partials/shared_listing.html
+#, python-format
+msgid "%(first)s-%(last)s of %(total)s"
+msgstr "%(first)s-%(last)s sur %(total)s"
 
 #: ui/templates/files/ui/partials/shared_viewer.html
 msgid "File quarantined"
@@ -1851,11 +2029,6 @@ msgstr "Aperçu non disponible pour ce type de fichier"
 msgid "Download file"
 msgstr "Télécharger le fichier"
 
-#: ui/templates/files/ui/partials/shared_listing.html
-#: ui/templates/files/ui/partials/sort_menu.html
-msgid "Sort"
-msgstr "Trier"
-
 #: ui/templates/files/ui/partials/sort_menu.html
 msgid "Ascending"
 msgstr "Croissant"
@@ -1876,24 +2049,6 @@ msgstr "Analyser le dossier parent"
 msgid "Live files"
 msgstr "Fichiers actifs"
 
-#: services/storage_gauge.py
-#, python-format
-msgid "%(used)s of %(quota)s used (%(percent)s%%)"
-msgstr "%(used)s sur %(quota)s utilisés (%(percent)s %%)"
-
-#: services/storage_gauge.py
-#, python-format
-msgid ""
-"%(used)s of %(quota)s used, %(trash)s of it in the trash (%(percent)s%%)"
-msgstr ""
-"%(used)s sur %(quota)s utilisés, dont %(trash)s dans la corbeille "
-"(%(percent)s %%)"
-
-#: services/storage_gauge.py
-#, python-format
-msgid "%(size)s used, %(trash)s of it in the trash"
-msgstr "%(size)s utilisés, dont %(trash)s dans la corbeille"
-
 #: ui/templates/files/ui/partials/storage_analysis.html
 msgid "Duplicates"
 msgstr "Doublons"
@@ -1908,6 +2063,88 @@ msgstr[2] "groupes de fichiers identiques"
 #: ui/templates/files/ui/partials/storage_analysis.html
 msgid "no identical files"
 msgstr "aucun fichier identique"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Free up space"
+msgstr "Libérer de l’espace"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Empty the trash"
+msgstr "Vider la corbeille"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid ""
+"%(counter)s file still takes up space there. Emptying the trash deletes it "
+"for good."
+msgid_plural ""
+"%(counter)s files still take up space there. Emptying the trash deletes them "
+"for good."
+msgstr[0] ""
+"%(counter)s fichier y occupe encore de la place. Vider la corbeille le "
+"supprime définitivement."
+msgstr[1] ""
+"%(counter)s de fichiers y occupent encore de la place. Vider la corbeille "
+"les supprime définitivement."
+msgstr[2] ""
+"%(counter)s fichiers y occupent encore de la place. Vider la corbeille les "
+"supprime définitivement."
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Keep one copy of each duplicate"
+msgstr "Garder une copie de chaque doublon"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid ""
+"%(counter)s extra copy goes to the trash. Each group keeps its oldest copy, "
+"or the one picked below."
+msgid_plural ""
+"%(counter)s extra copies go to the trash. Each group keeps its oldest copy, "
+"or the one picked below."
+msgstr[0] ""
+"%(counter)s copie en trop va à la corbeille. Chaque groupe garde sa copie la "
+"plus ancienne, ou celle choisie plus bas."
+msgstr[1] ""
+"%(counter)s de copies en trop vont à la corbeille. Chaque groupe garde sa "
+"copie la plus ancienne, ou celle choisie plus bas."
+msgstr[2] ""
+"%(counter)s copies en trop vont à la corbeille. Chaque groupe garde sa copie "
+"la plus ancienne, ou celle choisie plus bas."
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Trash the copies"
+msgstr "Jeter les copies"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Optimize files"
+msgstr "Optimiser les fichiers"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid ""
+"%(counter)s file can take a more compact format; the original goes to the "
+"trash."
+msgid_plural ""
+"%(counter)s files can take a more compact format; the originals go to the "
+"trash."
+msgstr[0] ""
+"%(counter)s fichier peut prendre un format plus compact ; l’original va à la "
+"corbeille."
+msgstr[1] ""
+"%(counter)s de fichiers peuvent prendre un format plus compact ; les "
+"originaux vont à la corbeille."
+msgstr[2] ""
+"%(counter)s fichiers peuvent prendre un format plus compact ; les originaux "
+"vont à la corbeille."
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Estimated saving"
+msgstr "Gain estimé"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Optimize all"
+msgstr "Tout optimiser"
 
 #: ui/templates/files/ui/partials/storage_analysis.html
 msgid "Nothing to analyze"
@@ -1948,6 +2185,10 @@ msgid "No sub-folders."
 msgstr "Aucun sous-dossier."
 
 #: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Select every file of the list"
+msgstr "Sélectionner tous les fichiers de la liste"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
 msgid "Largest files"
 msgstr "Plus gros fichiers"
 
@@ -1967,6 +2208,11 @@ msgid_plural "%(counter)s matches"
 msgstr[0] "%(counter)s correspondance"
 msgstr[1] "%(counter)s de correspondances"
 msgstr[2] "%(counter)s correspondances"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
+msgid "Select %(name)s"
+msgstr "Sélectionner %(name)s"
 
 #: ui/templates/files/ui/partials/storage_analysis.html
 #, python-format
@@ -2029,6 +2275,23 @@ msgstr "%(size)s gaspillés"
 
 #: ui/templates/files/ui/partials/storage_analysis.html
 #, python-format
+msgid "Trash the other copy"
+msgid_plural "Trash the %(counter)s others"
+msgstr[0] "Jeter l’autre copie"
+msgstr[1] "Jeter les %(counter)s autres"
+msgstr[2] "Jeter les %(counter)s autres"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgid "Keep this copy"
+msgstr "Garder cette copie"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+msgctxt "a copy among duplicates"
+msgid "Kept"
+msgstr "Gardée"
+
+#: ui/templates/files/ui/partials/storage_analysis.html
+#, python-format
 msgid "and %(counter)s more copy"
 msgid_plural "and %(counter)s more copies"
 msgstr[0] "et %(counter)s copie supplémentaire"
@@ -2049,6 +2312,11 @@ msgid "Failed to analyze storage"
 msgstr "Échec de l’analyse du stockage"
 
 #: ui/templates/files/ui/partials/storage_dialog.html
+#: ui/templates/files/ui/partials/storage_usage.html
+msgid "Storage"
+msgstr "Stockage"
+
+#: ui/templates/files/ui/partials/storage_dialog.html
 msgid "Filter the largest files and duplicates by path"
 msgstr "Filtrer les plus gros fichiers et les doublons par chemin"
 
@@ -2063,6 +2331,10 @@ msgstr "Effacer le filtre"
 #: ui/templates/files/ui/partials/storage_dialog.html
 msgid "Measuring what takes up space…"
 msgstr "Mesure de l’espace occupé…"
+
+#: ui/templates/files/ui/partials/storage_dialog.html
+msgid "Move to…"
+msgstr "Déplacer vers…"
 
 #: ui/templates/files/ui/partials/tag_dialog.html
 msgid "Edit Tag"
@@ -2138,13 +2410,13 @@ msgstr "Fusionner l’étiquette"
 
 #: ui/templates/files/ui/partials/tag_manager_dialog.html
 msgid ""
-"Every file tagged <strong x-text=\"tagManager.mergeSource ? tagManager."
-"mergeSource.name : ''\"></strong> gets the tag you pick instead, and the "
-"original is deleted."
+"Every file tagged <strong x-text=\"tagManager.mergeSource ? "
+"tagManager.mergeSource.name : ''\"></strong> gets the tag you pick instead, "
+"and the original is deleted."
 msgstr ""
-"Chaque fichier étiqueté <strong x-text=\"tagManager.mergeSource ? tagManager."
-"mergeSource.name : ''\"></strong> reçoit à la place l’étiquette choisie, et "
-"l’originale est supprimée."
+"Chaque fichier étiqueté <strong x-text=\"tagManager.mergeSource ? "
+"tagManager.mergeSource.name : ''\"></strong> reçoit à la place l’étiquette "
+"choisie, et l’originale est supprimée."
 
 #: ui/templates/files/ui/partials/tag_manager_dialog.html
 msgid "Merge into"
@@ -2161,6 +2433,10 @@ msgstr "Gérer les étiquettes"
 #: ui/templates/files/ui/partials/tag_sidebar_section.html
 msgid "No favorite tags"
 msgstr "Aucune étiquette favorite"
+
+#: ui/templates/files/ui/partials/viewer_filmstrip.html
+msgid "Filmstrip"
+msgstr "Pellicule"
 
 #: ui/templates/files/ui/shared_base.html
 msgid "Link expired"
@@ -2206,6 +2482,15 @@ msgid "%(type)s - %(size)s - shared by %(name)s"
 msgstr "%(type)s - %(size)s - partagé par %(name)s"
 
 #: ui/templates/files/ui/shared_page.html
+#, python-format
+msgid "Available until %(date)s"
+msgstr "Disponible jusqu’au %(date)s"
+
+#: ui/templates/files/ui/shared_page.html
+msgid "Download all (ZIP)"
+msgstr "Tout télécharger (ZIP)"
+
+#: ui/templates/files/ui/shared_page.html
 msgid "New tab"
 msgstr "Nouvel onglet"
 
@@ -2223,10 +2508,6 @@ msgstr "Suivant"
 msgid "Up"
 msgstr "Remonter"
 
-#: ui/templates/files/ui/partials/shared_listing.html
-msgid "Grid view"
-msgstr "Vue en grille"
-
 #: ui/templates/files/ui/viewers/ebook_viewer_too_large.html
 msgid "Too large to read here"
 msgstr "Trop volumineux pour être lu ici"
@@ -2241,26 +2522,12 @@ msgstr ""
 "ouvrir. Téléchargez-le pour le lire dans une application de lecture."
 
 #: ui/templates/files/ui/viewers/image_viewer.html
-#, python-format
-msgid "Edit %%(current)s of %%(total)s"
-msgstr "Retouche %%(current)s sur %%(total)s"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
 msgid "Someone else is editing this file."
 msgstr "Quelqu’un d’autre modifie ce fichier."
 
 #: ui/templates/files/ui/viewers/image_viewer.html
 msgid "The edit could not be saved."
 msgstr "La retouche n’a pas pu être enregistrée."
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-#, python-format
-msgid "Edit failed (HTTP %%(status)s)"
-msgstr "Échec de la retouche (HTTP %%(status)s)"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "e.g. \"remove the background\", \"make it brighter\""
-msgstr "p. ex. « supprimer l’arrière-plan », « rendre plus lumineux »"
 
 #: ui/templates/files/ui/viewers/image_viewer.html
 msgid "Zoom out (-)"
@@ -2283,10 +2550,6 @@ msgid "Rotate and crop"
 msgstr "Pivoter et recadrer"
 
 #: ui/templates/files/ui/viewers/image_viewer.html
-msgid "AI Edit"
-msgstr "Retouche IA"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
 msgid "Rotate left"
 msgstr "Pivoter à gauche"
 
@@ -2299,40 +2562,9 @@ msgid "Back to the image as it was uploaded"
 msgstr "Revenir à l’image telle qu’elle a été téléversée"
 
 #: ui/templates/files/ui/viewers/image_viewer.html
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
 msgid "Original"
 msgstr "Original"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "AI Image Edit"
-msgstr "Retouche d’image par IA"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "Describe the edit"
-msgstr "Décrivez la retouche"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "Output size"
-msgstr "Taille de sortie"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "1792 x 1024 (landscape)"
-msgstr "1792 x 1024 (paysage)"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "1024 x 1792 (portrait)"
-msgstr "1024 x 1792 (portrait)"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "Generating..."
-msgstr "Génération..."
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "Save as copy"
-msgstr "Enregistrer une copie"
-
-#: ui/templates/files/ui/viewers/image_viewer.html
-msgid "Discard edits"
-msgstr "Abandonner les retouches"
 
 #: ui/templates/files/ui/viewers/lock_banner.html
 #, python-format
@@ -2365,6 +2597,34 @@ msgid "Your changes could not be saved: another user locked the file."
 msgstr ""
 "Impossible d’enregistrer vos modifications : un autre utilisateur a "
 "verrouillé le fichier."
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Unsaved changes"
+msgstr "Modifications non enregistrées"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+msgid ""
+"Your latest changes could not be saved. Close the file anyway and lose them?"
+msgstr ""
+"Vos dernières modifications n’ont pas pu être enregistrées. Fermer le "
+"fichier quand même et les perdre ?"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Discard changes"
+msgstr "Abandonner"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Keep editing"
+msgstr "Continuer"
+
+#: ui/templates/files/ui/viewers/markdown_viewer.html
+#, python-format
+msgid "Your latest changes to %%(name)s could not be saved."
+msgstr ""
+"Vos dernières modifications de %%(name)s n’ont pas pu être enregistrées."
 
 #: ui/templates/files/ui/viewers/media_viewer.html
 msgid "Your browser does not support the video element."
@@ -2406,6 +2666,148 @@ msgid ""
 msgstr ""
 "L’éditeur de documents est injoignable ou ne prend pas en charge ce format. "
 "Vous pouvez toujours télécharger le fichier."
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_compare.html
+msgid "Edited image"
+msgstr "Image retouchée"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_compare.html
+msgid "Before"
+msgstr "Avant"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_compare.html
+msgid "After"
+msgstr "Après"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_compare.html
+msgid "Compare before and after"
+msgstr "Comparer avant et après"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_compare.html
+msgid "Looking at the photo..."
+msgstr "Analyse de la photo…"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_compare.html
+msgid "Editing..."
+msgstr "Retouche en cours…"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "e.g. remove the people in the background"
+msgstr "ex. enlève les gens à l’arrière-plan"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "e.g. make the sky warmer"
+msgstr "ex. rends le ciel plus chaud"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Remove the people in the background"
+msgstr "Enlève les gens à l’arrière-plan"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Make the photo brighter"
+msgstr "Rends la photo plus lumineuse"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Give it a warm sunset light"
+msgstr "Donne-lui une lumière chaude de coucher de soleil"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Replace the background with plain white"
+msgstr "Remplace l’arrière-plan par un blanc uni"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+#, python-format
+msgid "Version %%(number)s"
+msgstr "Version %%(number)s"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Remove people"
+msgstr "Enlever les gens"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Brighten"
+msgstr "Éclaircir"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Sunset light"
+msgstr "Coucher de soleil"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "White background"
+msgstr "Fond blanc"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "What to change"
+msgstr "Ce qu’il faut changer"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid ""
+"A vision model looks at the photo and details your request before it is "
+"edited."
+msgstr ""
+"Un modèle de vision regarde la photo et précise votre demande avant la "
+"retouche."
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Improve my prompt"
+msgstr "Améliorer ma demande"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "A vision model looks at the photo and details your request."
+msgstr "Un modèle de vision regarde la photo et précise votre demande."
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Format"
+msgstr "Format"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Same format"
+msgstr "Même format"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgctxt "image format"
+msgid "Square"
+msgstr "Carré"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Landscape"
+msgstr "Paysage"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Portrait"
+msgstr "Portrait"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Versions"
+msgstr "Versions"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Improved prompt"
+msgstr "Demande améliorée"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_panel.html
+msgid "Draw this edit again"
+msgstr "Refaire cette retouche"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_toolbar.html
+msgid "Zoom out"
+msgstr "Zoom arrière"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_toolbar.html
+msgid "Zoom in"
+msgstr "Zoom avant"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_toolbar.html
+msgid "Compare"
+msgstr "Comparer"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_toolbar.html
+msgid "Save copy"
+msgstr "Enregistrer"
+
+#: ui/templates/files/ui/viewers/partials/ai_edit_toolbar.html
+msgid "Copy saved"
+msgstr "Enregistré"
 
 #: ui/templates/files/ui/viewers/pdf_viewer.html
 msgid "This browser can't display PDFs here"
@@ -2541,6 +2943,12 @@ msgstr "Échec de l’IA : %%(error)s"
 msgid "Explanation"
 msgstr "Explication"
 
+#: ui/templates/files/ui/viewers/text_viewer.html
+msgid "Your changes to this file are not saved. Close it anyway and lose them?"
+msgstr ""
+"Vos modifications de ce fichier ne sont pas enregistrées. Le fermer quand "
+"même et les perdre ?"
+
 #: ui/templates/files/ui/viewers/text_viewer_too_large.html
 msgid "Too large to preview"
 msgstr "Trop volumineux pour l’aperçu"
@@ -2557,6 +2965,30 @@ msgstr ""
 #: ui/templates/files/ui/viewers/text_viewer_too_large.html
 msgid "Open as plain text"
 msgstr "Ouvrir en texte brut"
+
+#: ui/viewers.py
+msgid "Text & code"
+msgstr "Texte et code"
+
+#: ui/viewers.py
+msgid "Markdown"
+msgstr "Markdown"
+
+#: ui/viewers.py
+msgid "PDF"
+msgstr "PDF"
+
+#: ui/viewers.py
+msgid "E-books"
+msgstr "Livres numériques"
+
+#: ui/viewers.py
+msgid "Video"
+msgstr "Vidéo"
+
+#: ui/viewers.py
+msgid "Office documents"
+msgstr "Documents bureautiques"
 
 #: ui/views.py
 #, python-format
@@ -2624,12 +3056,45 @@ msgstr ""
 "affiché."
 
 #: ui/views.py
+msgid "This is a folder, not a file."
+msgstr "Ceci est un dossier, pas un fichier."
+
+#: ui/views.py
+#, python-format
+msgid "No viewer available for %(name)s"
+msgstr "Aucune visionneuse disponible pour %(name)s"
+
+#: ui/views.py
 msgid "This file is in the trash."
 msgstr "Ce fichier est dans la corbeille."
 
 #: ui/views.py
 msgid "The malware scanner blocked this file."
 msgstr "L’analyseur antivirus a bloqué ce fichier."
+
+#: ui/views.py
+msgid "Name (A to Z)"
+msgstr "Nom (A à Z)"
+
+#: ui/views.py
+msgid "Name (Z to A)"
+msgstr "Nom (Z à A)"
+
+#: ui/views.py
+msgid "Newest first"
+msgstr "Plus récents d’abord"
+
+#: ui/views.py
+msgid "Oldest first"
+msgstr "Plus anciens d’abord"
+
+#: ui/views.py
+msgid "Largest first"
+msgstr "Plus gros d’abord"
+
+#: ui/views.py
+msgid "Smallest first"
+msgstr "Plus petits d’abord"
 
 #: views/content.py
 msgid "Only a file has content."
@@ -2650,6 +3115,10 @@ msgstr "Les octets d’un fichier vont dans `file`."
 #: views/files.py
 msgid "This file cannot be marked sensitive."
 msgstr "Ce fichier ne peut pas être marqué comme sensible."
+
+#: views/files.py
+msgid "Only a folder takes an icon and a color."
+msgstr "Seul un dossier prend une icône et une couleur."
 
 #: views/files.py
 msgid "This item cannot be moved to the trash."
@@ -2688,12 +3157,20 @@ msgid "Only an image can be edited."
 msgstr "Seule une image peut être retouchée."
 
 #: views/image_edits.py
+msgid "This image cannot be read."
+msgstr "Cette image est illisible."
+
+#: views/image_edits.py
 msgid "The image model refused this request."
 msgstr "Le modèle d’image a refusé cette demande."
 
 #: views/image_edits.py
 msgid "Image editing failed."
 msgstr "La retouche de l’image a échoué."
+
+#: views/image_edits.py
+msgid "The prompt could not be reworded."
+msgstr "La demande n’a pas pu être reformulée."
 
 #: views/marks.py
 msgid "This item cannot be marked."
@@ -2782,372 +3259,3 @@ msgstr "Le dossier de destination de ce téléversement n’existe plus."
 #: views/uploads.py
 msgid "The uploaded file no longer exists."
 msgstr "Le fichier téléversé n’existe plus."
-
-#: actions/optimize.py ui/templates/files/ui/partials/storage_dialog.html
-msgid "Optimize"
-msgstr "Optimiser"
-
-#: serializers.py
-msgid "This file cannot be converted."
-msgstr "Ce fichier ne peut pas être converti."
-
-#: services/conversions.py
-msgid ""
-"A JPEG becomes a JPEG XL about a sixth smaller, without any loss of quality."
-msgstr ""
-"Un JPEG devient un JPEG XL environ un sixième plus léger, sans aucune perte "
-"de qualité."
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "files"
-msgstr "fichiers"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "documents"
-msgstr "documents"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "storage"
-msgstr "stockage"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "favorites"
-msgstr "favoris"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "starred"
-msgstr "étoilés"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "bookmarked"
-msgstr "signets"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "recent"
-msgstr "récents"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "last opened"
-msgstr "ouverts récemment"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "history"
-msgstr "historique"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "trash"
-msgstr "corbeille"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "deleted"
-msgstr "supprimés"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "recycle bin"
-msgstr "poubelle"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "shared"
-msgstr "partagés"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "sharing"
-msgstr "partage"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "received"
-msgstr "reçus"
-
-#: apps.py ui/templates/files/ui/index.html ui/views.py
-msgid "Shared by me"
-msgstr "Partagé par moi"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "public links"
-msgstr "liens publics"
-
-#: serializers.py
-msgid "Only a cleanup of extra copies takes it."
-msgstr "Seul un nettoyage des copies en trop l’accepte."
-
-#: serializers.py
-msgid ""
-"Name the items one by one, by a listing or by a cleanup: one of the three."
-msgstr ""
-"Nommez les éléments un par un, par une liste ou par un nettoyage : l’un des "
-"trois."
-
-#: serializers.py
-msgid "A cleanup names files that are not in the trash."
-msgstr "Un nettoyage désigne des fichiers qui ne sont pas dans la corbeille."
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Free up space"
-msgstr "Libérer de l’espace"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Empty the trash"
-msgstr "Vider la corbeille"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-#, python-format
-msgid ""
-"%(counter)s file still takes up space there. Emptying the trash deletes it "
-"for good."
-msgid_plural ""
-"%(counter)s files still take up space there. Emptying the trash deletes them "
-"for good."
-msgstr[0] ""
-"%(counter)s fichier y occupe encore de la place. Vider la corbeille le "
-"supprime définitivement."
-msgstr[1] ""
-"%(counter)s de fichiers y occupent encore de la place. Vider la corbeille "
-"les supprime définitivement."
-msgstr[2] ""
-"%(counter)s fichiers y occupent encore de la place. Vider la corbeille les "
-"supprime définitivement."
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Keep one copy of each duplicate"
-msgstr "Garder une copie de chaque doublon"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-#, python-format
-msgid ""
-"%(counter)s extra copy goes to the trash. Each group keeps its oldest copy, "
-"or the one picked below."
-msgid_plural ""
-"%(counter)s extra copies go to the trash. Each group keeps its oldest copy, "
-"or the one picked below."
-msgstr[0] ""
-"%(counter)s copie en trop va à la corbeille. Chaque groupe garde sa copie la "
-"plus ancienne, ou celle choisie plus bas."
-msgstr[1] ""
-"%(counter)s de copies en trop vont à la corbeille. Chaque groupe garde sa "
-"copie la plus ancienne, ou celle choisie plus bas."
-msgstr[2] ""
-"%(counter)s copies en trop vont à la corbeille. Chaque groupe garde sa copie "
-"la plus ancienne, ou celle choisie plus bas."
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Trash the copies"
-msgstr "Jeter les copies"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Optimize files"
-msgstr "Optimiser les fichiers"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-#, python-format
-msgid ""
-"%(counter)s file can take a more compact format; the original goes to the "
-"trash."
-msgid_plural ""
-"%(counter)s files can take a more compact format; the originals go to the "
-"trash."
-msgstr[0] ""
-"%(counter)s fichier peut prendre un format plus compact ; l’original va à la "
-"corbeille."
-msgstr[1] ""
-"%(counter)s de fichiers peuvent prendre un format plus compact ; les "
-"originaux vont à la corbeille."
-msgstr[2] ""
-"%(counter)s fichiers peuvent prendre un format plus compact ; les originaux "
-"vont à la corbeille."
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Estimated saving"
-msgstr "Gain estimé"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Optimize all"
-msgstr "Tout optimiser"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Select every file of the list"
-msgstr "Sélectionner tous les fichiers de la liste"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-#, python-format
-msgid "Select %(name)s"
-msgstr "Sélectionner %(name)s"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-#, python-format
-msgid "Trash the other copy"
-msgid_plural "Trash the %(counter)s others"
-msgstr[0] "Jeter l’autre copie"
-msgstr[1] "Jeter les %(counter)s autres"
-msgstr[2] "Jeter les %(counter)s autres"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgid "Keep this copy"
-msgstr "Garder cette copie"
-
-#: ui/templates/files/ui/partials/storage_analysis.html
-msgctxt "a copy among duplicates"
-msgid "Kept"
-msgstr "Gardée"
-
-#: ui/templates/files/ui/partials/storage_dialog.html
-msgid "Move to…"
-msgstr "Déplacer vers…"
-
-#: actions/organize.py ui/templates/files/ui/partials/folder_icon_dialog.html
-msgid "Change icon"
-msgstr "Changer l’icône"
-
-#: ui/templates/files/ui/partials/shared_listing.html
-msgid "Search this folder"
-msgstr "Chercher dans ce dossier"
-
-#: ui/templates/files/ui/partials/shared_listing.html
-msgid "Clear the search"
-msgstr "Effacer la recherche"
-
-#: ui/templates/files/ui/partials/shared_listing.html
-#, python-format
-msgid "Nothing here has \"%(query)s\" in its name."
-msgstr "Aucun nom ici ne contient « %(query)s »."
-
-#: ui/templates/files/ui/partials/shared_listing.html
-msgid "Pages"
-msgstr "Pages"
-
-#: ui/templates/files/ui/partials/shared_listing.html
-#, python-format
-msgid "%(first)s-%(last)s of %(total)s"
-msgstr "%(first)s-%(last)s sur %(total)s"
-
-#: ui/templates/files/ui/partials/viewer_filmstrip.html
-msgid "Filmstrip"
-msgstr "Pellicule"
-
-#: ui/templates/files/ui/shared_page.html
-#, python-format
-msgid "Available until %(date)s"
-msgstr "Disponible jusqu’au %(date)s"
-
-#: ui/templates/files/ui/shared_page.html
-msgid "Download all (ZIP)"
-msgstr "Tout télécharger (ZIP)"
-
-#: ui/views.py
-msgid "Name (A to Z)"
-msgstr "Nom (A à Z)"
-
-#: ui/views.py
-msgid "Name (Z to A)"
-msgstr "Nom (Z à A)"
-
-#: ui/views.py
-msgid "Newest first"
-msgstr "Plus récents d’abord"
-
-#: ui/views.py
-msgid "Oldest first"
-msgstr "Plus anciens d’abord"
-
-#: ui/views.py
-msgid "Largest first"
-msgstr "Plus gros d’abord"
-
-#: ui/views.py
-msgid "Smallest first"
-msgstr "Plus petits d’abord"
-
-#: views/files.py
-msgid "Only a folder takes an icon and a color."
-msgstr "Seul un dossier prend une icône et une couleur."
-
-#: services/details.py
-msgid "Document"
-msgstr "Document"
-
-#: ui/viewers.py
-msgid "Text & code"
-msgstr "Texte et code"
-
-#: ui/viewers.py
-msgid "Markdown"
-msgstr "Markdown"
-
-#: ui/viewers.py
-msgid "PDF"
-msgstr "PDF"
-
-#: ui/viewers.py
-msgid "E-books"
-msgstr "Livres numériques"
-
-#: ui/viewers.py
-msgid "Video"
-msgstr "Vidéo"
-
-#: ui/viewers.py
-msgid "Office documents"
-msgstr "Documents bureautiques"
-
-#: ui/views.py
-msgid "This is a folder, not a file."
-msgstr "Ceci est un dossier, pas un fichier."
-
-#: ui/views.py
-#, python-format
-msgid "No viewer available for %(name)s"
-msgstr "Aucune visionneuse disponible pour %(name)s"
-
-#: ui/templates/files/ui/partials/properties_content.html
-#, python-format
-msgid "%(format)s file"
-msgstr "Fichier %(format)s"
-
-#: ui/templates/files/ui/viewers/markdown_viewer.html
-#: ui/templates/files/ui/viewers/text_viewer.html
-msgid "Unsaved changes"
-msgstr "Modifications non enregistrées"
-
-#: ui/templates/files/ui/viewers/text_viewer.html
-msgid ""
-"Your changes to this file are not saved. Close it anyway and lose them?"
-msgstr ""
-"Vos modifications de ce fichier ne sont pas enregistrées. Le fermer quand "
-"même et les perdre ?"
-
-#: ui/templates/files/ui/viewers/markdown_viewer.html
-#: ui/templates/files/ui/viewers/text_viewer.html
-msgid "Discard changes"
-msgstr "Abandonner"
-
-#: ui/templates/files/ui/viewers/markdown_viewer.html
-#: ui/templates/files/ui/viewers/text_viewer.html
-msgid "Keep editing"
-msgstr "Continuer"
-
-#: ui/templates/files/ui/viewers/markdown_viewer.html
-#, python-format
-msgid "Your latest changes to %%(name)s could not be saved."
-msgstr "Vos dernières modifications de %%(name)s n’ont pas pu être enregistrées."
-
-#: ui/templates/files/ui/viewers/markdown_viewer.html
-msgid ""
-"Your latest changes could not be saved. Close the file anyway and lose them?"
-msgstr ""
-"Vos dernières modifications n’ont pas pu être enregistrées. Fermer le "
-"fichier quand même et les perdre ?"

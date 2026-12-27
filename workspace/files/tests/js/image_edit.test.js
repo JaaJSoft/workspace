@@ -107,3 +107,22 @@ test('a side never crosses the other, nor leaves the image', () => {
   const stretched = imageEdit.dragCrop(rect, 's', 0, 5);
   assert.equal(stretched.y + stretched.height, 1);
 });
+
+test('behind a version of other proportions, the image fills the frame, centred', () => {
+  // 400x300 shown behind a 200x200 picture: scaled to its height, 266.67 wide.
+  const box = plain(imageEdit.coverLayout(400, 300, null, 200, 200));
+  assert.equal(box.frameWidth, 200);
+  assert.equal(box.frameHeight, 200);
+  assert.equal(Math.round(box.imageWidth), 267);
+  assert.equal(Math.round(box.imageHeight), 200);
+  assert.equal(Math.round(box.left), -33);
+  assert.equal(Math.round(box.top), 0);
+});
+
+test('behind a version of its own proportions, the image is laid out as alone', () => {
+  const edit = { rotation: 90, crop: { x: 0.25, y: 0, width: 0.5, height: 1 } };
+  assert.deepStrictEqual(
+    plain(imageEdit.coverLayout(400, 300, edit, 150, 400)),
+    plain(imageEdit.layout(400, 300, edit, 1)),
+  );
+});

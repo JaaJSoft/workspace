@@ -3,13 +3,46 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-03 07:24+0000\n"
+"POT-Creation-Date: 2026-12-27 09:26+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n == 0 || n == 1) ? 0 : n != 0 && n % "
 "1000000 == 0 ? 1 : 2;\n"
+
+#: ui/static/files/ui/js/ai_image_edit.js
+msgid "The image model answered no picture."
+msgstr "Le modèle n’a renvoyé aucune image."
+
+#: ui/static/files/ui/js/ai_image_edit.js
+msgid "Discard the AI edits?"
+msgstr "Abandonner les retouches IA ?"
+
+#: ui/static/files/ui/js/ai_image_edit.js
+msgid "The versions you have not saved will be lost."
+msgstr "Les versions non enregistrées seront perdues."
+
+#: ui/static/files/ui/js/ai_image_edit.js
+msgid "Keep editing"
+msgstr "Continuer"
+
+#: ui/static/files/ui/js/ai_image_edit.js
+msgid "Your prompt could not be improved, so it was used as written."
+msgstr ""
+"Votre demande n’a pas pu être améliorée : elle a été utilisée telle quelle."
+
+#: ui/static/files/ui/js/ai_image_edit.js
+msgid "The image could not be edited."
+msgstr "L’image n’a pas pu être retouchée."
+
+#: ui/static/files/ui/js/ai_image_edit.js
+msgid "The copy could not be saved."
+msgstr "La copie n’a pas pu être enregistrée."
+
+#: ui/static/files/ui/js/ai_image_edit.js ui/static/files/ui/js/upload_queue.js
+msgid "Saved as %(name)s"
+msgstr "Enregistré sous %(name)s"
 
 #: ui/static/files/ui/js/browser.js
 msgid "Delete folder?"
@@ -34,17 +67,12 @@ msgid "Remove from my shares?"
 msgstr "Retirer de mes partages ?"
 
 #: ui/static/files/ui/js/browser.js
-#, python-format
 msgid ""
 "You give up the access you were given to \"%(name)s\". The owner keeps the "
 "file and can share it with you again."
 msgstr ""
 "Vous renoncez à l’accès qui vous a été donné à « %(name)s ». Son "
 "propriétaire garde le fichier et peut le partager à nouveau avec vous."
-
-#: ui/static/files/ui/js/file_actions.js
-msgid "Failed to remove the file from your shares"
-msgstr "Impossible de retirer le fichier de vos partages"
 
 #: ui/static/files/ui/js/browser.js
 msgid "File name is required"
@@ -104,18 +132,6 @@ msgid "Skip this file"
 msgstr "Ignorer ce fichier"
 
 #: ui/static/files/ui/js/browser.js
-msgid "Files with the same name"
-msgstr "Fichiers de même nom"
-
-#: ui/static/files/ui/js/browser.js
-msgid ""
-"Some of these files may already exist in the destination. What should happen "
-"to a file whose name is taken?"
-msgstr ""
-"Certains de ces fichiers existent peut-être déjà dans la destination. Que "
-"faire d’un fichier dont le nom est pris ?"
-
-#: ui/static/files/ui/js/browser.js
 msgid "Do the same for the %(count)s other conflict"
 msgid_plural "Do the same for the %(count)s other conflicts"
 msgstr[0] "Faire de même pour %(count)s autre conflit"
@@ -164,6 +180,13 @@ msgid_plural "%(count)s failed"
 msgstr[0] "%(count)s en échec"
 msgstr[1] "%(count)s en échec"
 msgstr[2] "%(count)s en échec"
+
+#: ui/static/files/ui/js/browser.js
+msgid "%(count)s item of the dropped folder could not be read."
+msgid_plural "%(count)s items of the dropped folder could not be read."
+msgstr[0] "%(count)s élément du dossier déposé n’a pas pu être lu."
+msgstr[1] "%(count)s d’éléments du dossier déposé n’ont pas pu être lus."
+msgstr[2] "%(count)s éléments du dossier déposé n’ont pas pu être lus."
 
 #: ui/static/files/ui/js/browser.js
 msgid "Restore folder?"
@@ -343,6 +366,18 @@ msgid "Clipboard is empty"
 msgstr "Le presse-papiers est vide"
 
 #: ui/static/files/ui/js/browser.js
+msgid "Files with the same name"
+msgstr "Fichiers de même nom"
+
+#: ui/static/files/ui/js/browser.js
+msgid ""
+"Some of these files may already exist in the destination. What should happen "
+"to a file whose name is taken?"
+msgstr ""
+"Certains de ces fichiers existent peut-être déjà dans la destination. Que "
+"faire d’un fichier dont le nom est pris ?"
+
+#: ui/static/files/ui/js/browser.js
 msgid "Create shortcut"
 msgstr "Créer un raccourci"
 
@@ -375,6 +410,10 @@ msgid "\"%(name)s\" extracted"
 msgstr "« %(name)s » extrait"
 
 #: ui/static/files/ui/js/browser.js
+msgid "Could not sync the folder with its storage"
+msgstr "Impossible de synchroniser le dossier avec son stockage"
+
+#: ui/static/files/ui/js/browser.js
 msgid "Failed to load tags"
 msgstr "Impossible de charger les étiquettes"
 
@@ -390,6 +429,10 @@ msgstr[1] "%(count)s d’éléments"
 msgstr[2] "%(count)s éléments"
 
 #: ui/static/files/ui/js/file_actions.js
+msgid "Failed to remove the file from your shares"
+msgstr "Impossible de retirer le fichier de vos partages"
+
+#: ui/static/files/ui/js/file_actions.js
 msgid "Preparing an archive of %(count)s item..."
 msgid_plural "Preparing an archive of %(count)s items..."
 msgstr[0] "Préparation d’une archive de %(count)s élément..."
@@ -399,6 +442,60 @@ msgstr[2] "Préparation d’une archive de %(count)s éléments..."
 #: ui/static/files/ui/js/file_actions.js
 msgid "Failed to download selected files"
 msgstr "Impossible de télécharger les fichiers sélectionnés"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Convert %(count)s file to a more compact format."
+msgid_plural "Convert %(count)s files to a more compact format."
+msgstr[0] "Convertir %(count)s fichier dans un format plus compact."
+msgstr[1] "Convertir %(count)s de fichiers dans un format plus compact."
+msgstr[2] "Convertir %(count)s fichiers dans un format plus compact."
+
+#: ui/static/files/ui/js/file_actions.js
+msgid ""
+"Its name changes to match its new format, and the original goes to the "
+"trash, where you can restore it; the space is freed once the trash is "
+"emptied."
+msgid_plural ""
+"Their names change to match their new format, and the originals go to the "
+"trash, where you can restore them; the space is freed once the trash is "
+"emptied."
+msgstr[0] ""
+"Son nom change pour suivre son nouveau format, et l’original va dans la "
+"corbeille, d’où vous pouvez le restaurer ; la place est libérée une fois la "
+"corbeille vidée."
+msgstr[1] ""
+"Leurs noms changent pour suivre leur nouveau format, et les originaux vont "
+"dans la corbeille, d’où vous pouvez les restaurer ; la place est libérée une "
+"fois la corbeille vidée."
+msgstr[2] ""
+"Leurs noms changent pour suivre leur nouveau format, et les originaux vont "
+"dans la corbeille, d’où vous pouvez les restaurer ; la place est libérée une "
+"fois la corbeille vidée."
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimize this file?"
+msgid_plural "Optimize these files?"
+msgstr[0] "Optimiser ce fichier ?"
+msgstr[1] "Optimiser ces fichiers ?"
+msgstr[2] "Optimiser ces fichiers ?"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimize"
+msgstr "Optimiser"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "Optimized %(count)s file"
+msgid_plural "Optimized %(count)s files"
+msgstr[0] "%(count)s fichier optimisé"
+msgstr[1] "%(count)s de fichiers optimisés"
+msgstr[2] "%(count)s fichiers optimisés"
+
+#: ui/static/files/ui/js/file_actions.js
+msgid "%(count)s file already as compact as it gets"
+msgid_plural "%(count)s files already as compact as they get"
+msgstr[0] "%(count)s fichier déjà aussi compact que possible"
+msgstr[1] "%(count)s de fichiers déjà aussi compacts que possible"
+msgstr[2] "%(count)s fichiers déjà aussi compacts que possible"
 
 #: ui/static/files/ui/js/file_lock.js
 msgid "Another user"
@@ -463,6 +560,13 @@ msgstr[1] "Extraire %(count)s d’archives vers %(folder)s"
 msgstr[2] "Extraire %(count)s archives vers %(folder)s"
 
 #: ui/static/files/ui/js/file_operations.js
+msgid "Optimize %(count)s file"
+msgid_plural "Optimize %(count)s files"
+msgstr[0] "Optimiser %(count)s fichier"
+msgstr[1] "Optimiser %(count)s de fichiers"
+msgstr[2] "Optimiser %(count)s fichiers"
+
+#: ui/static/files/ui/js/file_operations.js
 msgid "%(count)s done"
 msgid_plural "%(count)s done"
 msgstr[0] "%(count)s effectué"
@@ -484,19 +588,19 @@ msgstr[1] "%(count)s conservés sous un nouveau nom"
 msgstr[2] "%(count)s conservés sous un nouveau nom"
 
 #: ui/static/files/ui/js/file_operations.js
-msgid "%(count)s file in quarantine left out"
-msgid_plural "%(count)s files in quarantine left out"
-msgstr[0] "%(count)s fichier en quarantaine non copié"
-msgstr[1] "%(count)s fichiers en quarantaine non copiés"
-msgstr[2] "%(count)s fichiers en quarantaine non copiés"
-
-#: ui/static/files/ui/js/file_operations.js
 #: ui/static/files/ui/js/upload_queue.js
 msgid "%(count)s skipped"
 msgid_plural "%(count)s skipped"
 msgstr[0] "%(count)s ignoré"
 msgstr[1] "%(count)s ignorés"
 msgstr[2] "%(count)s ignorés"
+
+#: ui/static/files/ui/js/file_operations.js
+msgid "%(count)s file in quarantine left out"
+msgid_plural "%(count)s files in quarantine left out"
+msgstr[0] "%(count)s fichier en quarantaine non copié"
+msgstr[1] "%(count)s fichiers en quarantaine non copiés"
+msgstr[2] "%(count)s fichiers en quarantaine non copiés"
 
 #: ui/static/files/ui/js/file_operations.js
 msgid "Waiting to start"
@@ -552,9 +656,21 @@ msgstr "Fichier"
 msgid "Show in Files: %(path)s"
 msgstr "Afficher dans Fichiers : %(path)s"
 
+#: ui/static/files/ui/js/folder_icon_dialog.js
+msgid "Could not open this folder."
+msgstr "Impossible d’ouvrir ce dossier."
+
 #: ui/static/files/ui/js/pinned.js
 msgid "Failed to pin folder"
 msgstr "Impossible d’épingler le dossier"
+
+#: ui/static/files/ui/js/pinned.js
+msgid "Could not load the actions of this folder"
+msgstr "Impossible de charger les actions de ce dossier"
+
+#: ui/static/files/ui/js/pinned.js
+msgid "Failed to reorder pinned folders"
+msgstr "Impossible de réordonner les dossiers épinglés"
 
 #: ui/static/files/ui/js/properties_panel.js
 msgid "Failed to load properties"
@@ -656,6 +772,94 @@ msgid "Sent"
 msgstr "Envoyé"
 
 #: ui/static/files/ui/js/storage.js
+msgid "%(count)s file selected (%(size)s)"
+msgid_plural "%(count)s files selected (%(size)s)"
+msgstr[0] "%(count)s fichier sélectionné (%(size)s)"
+msgstr[1] "%(count)s de fichiers sélectionnés (%(size)s)"
+msgstr[2] "%(count)s fichiers sélectionnés (%(size)s)"
+
+#: ui/static/files/ui/js/storage.js
+msgid "Move %(count)s file to the trash?"
+msgid_plural "Move %(count)s files to the trash?"
+msgstr[0] "Mettre %(count)s fichier à la corbeille ?"
+msgstr[1] "Mettre %(count)s de fichiers à la corbeille ?"
+msgstr[2] "Mettre %(count)s fichiers à la corbeille ?"
+
+#: ui/static/files/ui/js/storage.js
+msgid ""
+"%(size)s go to the trash, where you can restore them. The space is freed "
+"once the trash is emptied."
+msgstr ""
+"%(size)s vont à la corbeille, d’où vous pourrez les restaurer. La place est "
+"libérée une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/storage.js
+msgid "Choose where to move %(count)s file."
+msgid_plural "Choose where to move %(count)s files."
+msgstr[0] "Choisissez où déplacer %(count)s fichier."
+msgstr[1] "Choisissez où déplacer %(count)s de fichiers."
+msgstr[2] "Choisissez où déplacer %(count)s fichiers."
+
+#: ui/static/files/ui/js/storage.js
+msgid "The operation failed"
+msgstr "L’opération a échoué"
+
+#: ui/static/files/ui/js/storage.js
+msgid "Moved %(count)s file to the trash. Empty it to free the space."
+msgid_plural "Moved %(count)s files to the trash. Empty it to free the space."
+msgstr[0] ""
+"%(count)s fichier mis à la corbeille. Videz-la pour libérer la place."
+msgstr[1] ""
+"%(count)s de fichiers mis à la corbeille. Videz-la pour libérer la place."
+msgstr[2] ""
+"%(count)s fichiers mis à la corbeille. Videz-la pour libérer la place."
+
+#: ui/static/files/ui/js/storage.js
+msgid "Trash the extra copies?"
+msgstr "Mettre les copies en trop à la corbeille ?"
+
+#: ui/static/files/ui/js/storage.js
+msgid ""
+"%(count)s copy (%(size)s) goes to the trash. Each group keeps its oldest "
+"copy, or the one you picked. The space is freed once the trash is emptied."
+msgid_plural ""
+"%(count)s copies (%(size)s) go to the trash. Each group keeps its oldest "
+"copy, or the one you picked. The space is freed once the trash is emptied."
+msgstr[0] ""
+"%(count)s copie (%(size)s) va à la corbeille. Chaque groupe garde sa copie "
+"la plus ancienne, ou celle que vous avez choisie. La place est libérée une "
+"fois la corbeille vidée."
+msgstr[1] ""
+"%(count)s de copies (%(size)s) vont à la corbeille. Chaque groupe garde sa "
+"copie la plus ancienne, ou celle que vous avez choisie. La place est libérée "
+"une fois la corbeille vidée."
+msgstr[2] ""
+"%(count)s copies (%(size)s) vont à la corbeille. Chaque groupe garde sa "
+"copie la plus ancienne, ou celle que vous avez choisie. La place est libérée "
+"une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/storage.js
+msgid "Trash the other copies?"
+msgstr "Mettre les autres copies à la corbeille ?"
+
+#: ui/static/files/ui/js/storage.js
+msgid ""
+"%(count)s copy (%(size)s) goes to the trash; the one you keep stays where it "
+"is. The space is freed once the trash is emptied."
+msgid_plural ""
+"%(count)s copies (%(size)s) go to the trash; the one you keep stays where it "
+"is. The space is freed once the trash is emptied."
+msgstr[0] ""
+"%(count)s copie (%(size)s) va à la corbeille ; celle que vous gardez reste "
+"en place. La place est libérée une fois la corbeille vidée."
+msgstr[1] ""
+"%(count)s de copies (%(size)s) vont à la corbeille ; celle que vous gardez "
+"reste en place. La place est libérée une fois la corbeille vidée."
+msgstr[2] ""
+"%(count)s copies (%(size)s) vont à la corbeille ; celle que vous gardez "
+"reste en place. La place est libérée une fois la corbeille vidée."
+
+#: ui/static/files/ui/js/storage.js
 msgid "Failed to empty trash"
 msgstr "Impossible de vider la corbeille"
 
@@ -690,6 +894,12 @@ msgid_plural "%(count)s selected"
 msgstr[0] "%(count)s sélectionné"
 msgstr[1] "%(count)s de sélectionnés"
 msgstr[2] "%(count)s sélectionnés"
+
+#: ui/static/files/ui/js/table.js
+msgid "Could not load what can be done with some items. Refresh to try again."
+msgstr ""
+"Impossible de charger les actions de certains éléments. Actualisez la page "
+"pour réessayer."
 
 #: ui/static/files/ui/js/table.js
 msgid ""
@@ -805,10 +1015,6 @@ msgid "Replaced the existing file"
 msgstr "Fichier existant remplacé"
 
 #: ui/static/files/ui/js/upload_queue.js
-msgid "Saved as %(name)s"
-msgstr "Enregistré sous %(name)s"
-
-#: ui/static/files/ui/js/upload_queue.js
 msgid "Discarded"
 msgstr "Abandonné"
 
@@ -890,183 +1096,3 @@ msgstr "Impossible de charger les fichiers"
 #: ui/static/files/ui/js/wikilink_autocomplete.js
 msgid "Couldn't load notes"
 msgstr "Impossible de charger les notes"
-
-#: ui/static/files/ui/js/file_actions.js
-msgid "Optimize this file?"
-msgid_plural "Optimize these files?"
-msgstr[0] "Optimiser ce fichier ?"
-msgstr[1] "Optimiser ces fichiers ?"
-msgstr[2] "Optimiser ces fichiers ?"
-
-#: ui/static/files/ui/js/file_actions.js
-msgid "Optimize"
-msgstr "Optimiser"
-
-#: ui/static/files/ui/js/file_actions.js
-msgid "Optimized %(count)s file"
-msgid_plural "Optimized %(count)s files"
-msgstr[0] "%(count)s fichier optimisé"
-msgstr[1] "%(count)s de fichiers optimisés"
-msgstr[2] "%(count)s fichiers optimisés"
-
-#: ui/static/files/ui/js/file_operations.js
-msgid "Optimize %(count)s file"
-msgid_plural "Optimize %(count)s files"
-msgstr[0] "Optimiser %(count)s fichier"
-msgstr[1] "Optimiser %(count)s de fichiers"
-msgstr[2] "Optimiser %(count)s fichiers"
-
-#: ui/static/files/ui/js/file_actions.js
-msgid "Convert %(count)s file to a more compact format."
-msgid_plural "Convert %(count)s files to a more compact format."
-msgstr[0] "Convertir %(count)s fichier dans un format plus compact."
-msgstr[1] "Convertir %(count)s de fichiers dans un format plus compact."
-msgstr[2] "Convertir %(count)s fichiers dans un format plus compact."
-
-#: ui/static/files/ui/js/file_actions.js
-msgid ""
-"Its name changes to match its new format, and the original goes to the "
-"trash, where you can restore it; the space is freed once the trash is "
-"emptied."
-msgid_plural ""
-"Their names change to match their new format, and the originals go to the "
-"trash, where you can restore them; the space is freed once the trash is "
-"emptied."
-msgstr[0] ""
-"Son nom change pour suivre son nouveau format, et l’original va dans la "
-"corbeille, d’où vous pouvez le restaurer ; la place est libérée une fois "
-"la corbeille vidée."
-msgstr[1] ""
-"Leurs noms changent pour suivre leur nouveau format, et les originaux vont "
-"dans la corbeille, d’où vous pouvez les restaurer ; la place est libérée "
-"une fois la corbeille vidée."
-msgstr[2] ""
-"Leurs noms changent pour suivre leur nouveau format, et les originaux vont "
-"dans la corbeille, d’où vous pouvez les restaurer ; la place est libérée "
-"une fois la corbeille vidée."
-
-#: ui/static/files/ui/js/file_actions.js
-msgid "%(count)s file already as compact as it gets"
-msgid_plural "%(count)s files already as compact as they get"
-msgstr[0] "%(count)s fichier déjà aussi compact que possible"
-msgstr[1] "%(count)s de fichiers déjà aussi compacts que possible"
-msgstr[2] "%(count)s fichiers déjà aussi compacts que possible"
-
-#: ui/static/files/ui/js/storage.js
-msgid "%(count)s file selected (%(size)s)"
-msgid_plural "%(count)s files selected (%(size)s)"
-msgstr[0] "%(count)s fichier sélectionné (%(size)s)"
-msgstr[1] "%(count)s de fichiers sélectionnés (%(size)s)"
-msgstr[2] "%(count)s fichiers sélectionnés (%(size)s)"
-
-#: ui/static/files/ui/js/storage.js
-msgid "Move %(count)s file to the trash?"
-msgid_plural "Move %(count)s files to the trash?"
-msgstr[0] "Mettre %(count)s fichier à la corbeille ?"
-msgstr[1] "Mettre %(count)s de fichiers à la corbeille ?"
-msgstr[2] "Mettre %(count)s fichiers à la corbeille ?"
-
-#: ui/static/files/ui/js/storage.js
-msgid ""
-"%(size)s go to the trash, where you can restore them. The space is freed "
-"once the trash is emptied."
-msgstr ""
-"%(size)s vont à la corbeille, d’où vous pourrez les restaurer. La place est "
-"libérée une fois la corbeille vidée."
-
-#: ui/static/files/ui/js/storage.js
-msgid "Choose where to move %(count)s file."
-msgid_plural "Choose where to move %(count)s files."
-msgstr[0] "Choisissez où déplacer %(count)s fichier."
-msgstr[1] "Choisissez où déplacer %(count)s de fichiers."
-msgstr[2] "Choisissez où déplacer %(count)s fichiers."
-
-#: ui/static/files/ui/js/storage.js
-msgid "The operation failed"
-msgstr "L’opération a échoué"
-
-#: ui/static/files/ui/js/storage.js
-msgid "Moved %(count)s file to the trash. Empty it to free the space."
-msgid_plural "Moved %(count)s files to the trash. Empty it to free the space."
-msgstr[0] ""
-"%(count)s fichier mis à la corbeille. Videz-la pour libérer la place."
-msgstr[1] ""
-"%(count)s de fichiers mis à la corbeille. Videz-la pour libérer la place."
-msgstr[2] ""
-"%(count)s fichiers mis à la corbeille. Videz-la pour libérer la place."
-
-#: ui/static/files/ui/js/storage.js
-msgid "Trash the extra copies?"
-msgstr "Mettre les copies en trop à la corbeille ?"
-
-#: ui/static/files/ui/js/storage.js
-msgid ""
-"%(count)s copy (%(size)s) goes to the trash. Each group keeps its oldest "
-"copy, or the one you picked. The space is freed once the trash is emptied."
-msgid_plural ""
-"%(count)s copies (%(size)s) go to the trash. Each group keeps its oldest "
-"copy, or the one you picked. The space is freed once the trash is emptied."
-msgstr[0] ""
-"%(count)s copie (%(size)s) va à la corbeille. Chaque groupe garde sa copie "
-"la plus ancienne, ou celle que vous avez choisie. La place est libérée une "
-"fois la corbeille vidée."
-msgstr[1] ""
-"%(count)s de copies (%(size)s) vont à la corbeille. Chaque groupe garde sa "
-"copie la plus ancienne, ou celle que vous avez choisie. La place est libérée "
-"une fois la corbeille vidée."
-msgstr[2] ""
-"%(count)s copies (%(size)s) vont à la corbeille. Chaque groupe garde sa "
-"copie la plus ancienne, ou celle que vous avez choisie. La place est libérée "
-"une fois la corbeille vidée."
-
-#: ui/static/files/ui/js/storage.js
-msgid "Trash the other copies?"
-msgstr "Mettre les autres copies à la corbeille ?"
-
-#: ui/static/files/ui/js/storage.js
-msgid ""
-"%(count)s copy (%(size)s) goes to the trash; the one you keep stays where it "
-"is. The space is freed once the trash is emptied."
-msgid_plural ""
-"%(count)s copies (%(size)s) go to the trash; the one you keep stays where it "
-"is. The space is freed once the trash is emptied."
-msgstr[0] ""
-"%(count)s copie (%(size)s) va à la corbeille ; celle que vous gardez reste "
-"en place. La place est libérée une fois la corbeille vidée."
-msgstr[1] ""
-"%(count)s de copies (%(size)s) vont à la corbeille ; celle que vous gardez "
-"reste en place. La place est libérée une fois la corbeille vidée."
-msgstr[2] ""
-"%(count)s copies (%(size)s) vont à la corbeille ; celle que vous gardez "
-"reste en place. La place est libérée une fois la corbeille vidée."
-
-#: ui/static/files/ui/js/folder_icon_dialog.js
-msgid "Could not open this folder."
-msgstr "Impossible d’ouvrir ce dossier."
-
-#: ui/static/files/ui/js/browser.js
-#, javascript-format
-msgid "%(count)s item of the dropped folder could not be read."
-msgid_plural "%(count)s items of the dropped folder could not be read."
-msgstr[0] "%(count)s élément du dossier déposé n’a pas pu être lu."
-msgstr[1] "%(count)s d’éléments du dossier déposé n’ont pas pu être lus."
-msgstr[2] "%(count)s éléments du dossier déposé n’ont pas pu être lus."
-
-#: ui/static/files/ui/js/browser.js
-msgid "Could not sync the folder with its storage"
-msgstr "Impossible de synchroniser le dossier avec son stockage"
-
-#: ui/static/files/ui/js/pinned.js
-msgid "Failed to reorder pinned folders"
-msgstr "Impossible de réordonner les dossiers épinglés"
-
-#: ui/static/files/ui/js/pinned.js
-msgid "Could not load the actions of this folder"
-msgstr "Impossible de charger les actions de ce dossier"
-
-#: ui/static/files/ui/js/table.js
-msgid ""
-"Could not load what can be done with some items. Refresh to try again."
-msgstr ""
-"Impossible de charger les actions de certains éléments. Actualisez la page "
-"pour réessayer."

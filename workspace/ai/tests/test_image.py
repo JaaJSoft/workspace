@@ -9,6 +9,7 @@ from workspace.ai.services.image import (
     ImageGenerationError,
     ai_edit_image,
     ai_generate_image,
+    closest_size,
 )
 
 PNG_B64 = base64.b64encode(b"\x89PNG image").decode()
@@ -114,6 +115,7 @@ class GenerateImageRetryTests(SimpleTestCase):
 
         self.assertEqual(ctx.exception.attempts, 1)
         self.assertTrue(ctx.exception.rejected)
+        self.assertEqual(ctx.exception.status, 400)
         self.assertEqual(client.images.generate.call_count, 1)
 
     def test_an_unreachable_backend_is_not_reported_as_a_rejection(self):
@@ -203,3 +205,17 @@ class EditImageRetryTests(SimpleTestCase):
         self.assertEqual(ctx.exception.attempts, 1)
         self.assertTrue(ctx.exception.rejected)
         self.assertEqual(client.images.edit.call_count, 1)
+
+
+class ClosestSizeTests(SimpleTestCase):
+    def test_the_size_of_the_nearest_proportions(self):
+        for width, height, expected in (
+            (3000, 3000, "1024x1024"),
+            (4032, 3024, "1792x1024"),
+            (3024, 4032, "1024x1792"),
+            (6000, 4000, "1792x1024"),
+            (1080, 1920, "1024x1792"),
+            (12000, 2000, "1792x1024"),
+        ):
+            with self.subTest(width=width, height=height):
+                self.assertEqual(closest_size(width, height), expected)

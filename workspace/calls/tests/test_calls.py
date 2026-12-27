@@ -48,10 +48,18 @@ class WithPeopleTests(CallTestCase):
         self.assertEqual(call.people[0].media_state, FIRST_MEDIA_STATE)
 
     def test_a_call_carries_what_it_belongs_to(self):
-        (call,) = with_people(self.alice, [self.call])
+        standup = new_conversation(self.alice, self.bob, title="Standup")
+        other, _ = call_of(self.alice, "conversation", standup.pk)
 
-        self.assertEqual(call.source_name, "Launch")
-        self.assertEqual(call.source_url, f"/chat/{self.conversation.pk}")
+        calls = with_people(self.alice, [self.call, other])
+
+        self.assertEqual(
+            [(call.source_name, call.source_url) for call in calls],
+            [
+                ("Launch", f"/chat/{self.conversation.pk}"),
+                ("Standup", f"/chat/{standup.pk}"),
+            ],
+        )
 
     def test_more_calls_cost_no_more_queries(self):
         def cost(calls):

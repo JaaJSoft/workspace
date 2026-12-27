@@ -39,19 +39,16 @@ def with_people(user, calls):
             participant.media_state = media_states[participant.uuid]
             people[participant.call_id].append(participant)
 
-    rows = defaultdict(list)
-    for call in calls:
-        rows[call.source_type].append(call.source_uuid)
-    names = {
-        source_type: call_source_registry.get(source_type).names(uuids, user)
-        for source_type, uuids in rows.items()
-    }
+    by_source = defaultdict(list)
     for call in calls:
         call.people = people[call.pk]
-        call.source_name = names[call.source_type].get(call.source_uuid, "")
-        call.source_url = call_source_registry.get(call.source_type).url(
-            call.source_uuid
-        )
+        by_source[call.source_type].append(call)
+    for source_type, its_calls in by_source.items():
+        source = call_source_registry.get(source_type)
+        names = source.names([call.source_uuid for call in its_calls], user)
+        for call in its_calls:
+            call.source_name = names.get(call.source_uuid, "")
+            call.source_url = source.url(call.source_uuid)
     return calls
 
 

@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils.timezone import override as override_timezone
 
 from workspace.calendar.models import Calendar, Event
 from workspace.calendar.models_external import ExternalCalendar
@@ -280,3 +281,197 @@ class TruncatedSeriesBoundTests(TestCase):
         )
 
         self.assertEqual(self._days_left(event), [1, 4])
+
+
+class SeriesEditedFromAnOccurrenceTests(TestCase):
+    """The dates of an edit are those of the occurrence it was made from."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pw")
+        self.calendar = Calendar.objects.create(name="Work", owner=self.user)
+
+    def _series(self, start, rule="RRULE:FREQ=WEEKLY;COUNT=5", **kwargs):
+        fields = {"end": start + timedelta(hours=1), **kwargs}
+        event = Event(
+            calendar=self.calendar,
+            owner=self.user,
+            title="Weekly",
+            start=start,
+            **fields,
+        )
+        apply_rule(event, rule)
+        event.save()
+        return event
+
+    def _edit(self, event, data, slot):
+        update_event(event, data, self.user, scope="all", original_start=slot)
+        event.refresh_from_db()
+
+    def _starts(self, event):
+        return list(
+            occurrences_in_range(
+                event,
+                datetime(2026, 1, 1, tzinfo=UTC),
+                datetime(2028, 1, 1, tzinfo=UTC),
+            )
+        )
+
+    def test_a_new_title_with_the_dates_on_screen_keeps_every_occurrence(self):
+        start = datetime(2026, 7, 1, 9, tzinfo=UTC)
+        event = self._series(start)
+        before = self._starts(event)
+        third = start + timedelta(weeks=2)
+
+        self._edit(
+            event,
+            {"title": "Renamed", "start": third, "end": third + timedelta(hours=1)},
+            third,
+        )
+
+        self.assertEqual(event.title, "Renamed")
+        self.assertEqual(len(before), 5)
+        self.assertEqual(self._starts(event), before)
+        self.assertEqual(event.end, start + timedelta(hours=1))
+
+    def test_a_later_start_moves_every_occurrence_as_much(self):
+        start = datetime(2026, 7, 1, 9, tzinfo=UTC)
+        event = self._series(start)
+        third = start + timedelta(weeks=2)
+        hour = timedelta(hours=1)
+        expected = [occurrence + hour for occurrence in self._starts(event)]
+
+        # Without an end, the occurrences last as long as before.
+        for data in (
+            {"start": third + hour, "end": third + 2 * hour},
+            {"start": third + 2 * hour},
+        ):
+            with self.subTest(data=data):
+                self._edit(event, data, third)
+                self.assertEqual(self._starts(event), expected)
+                self.assertEqual(event.end - event.start, hour)
+            third += hour
+            expected = [occurrence + hour for occurrence in expected]
+
+    def test_a_new_end_changes_how_long_every_occurrence_lasts(self):
+        start = datetime(2026, 7, 1, 9, tzinfo=UTC)
+        event = self._series(start)
+        third = start + timedelta(weeks=2)
+
+        self._edit(event, {"end": third + timedelta(hours=3)}, third)
+        self.assertEqual((event.start, event.end), (start, start + timedelta(hours=3)))
+
+        self._edit(event, {"start": third, "end": None}, third)
+        self.assertEqual((event.start, event.end), (start, None))
+
+    def test_the_move_is_measured_on_the_clock_of_the_series(self):
+        """Edited in summer, a series begun in winter moves by the wall clock."""
+        paris = ZoneInfo(PARIS)
+        event = self._series(
+            datetime(2026, 1, 7, 0, 30, tzinfo=paris).astimezone(UTC),
+            "RRULE:FREQ=WEEKLY",
+            timezone=PARIS,
+        )
+        slot = datetime(2026, 7, 15, 0, 30, tzinfo=paris)
+
+        self._edit(event, {"start": slot.replace(day=16, hour=23)}, slot)
+
+        self.assertEqual(event.start, datetime(2026, 1, 8, 23, 30, tzinfo=paris))
+        self.assertIn(datetime(2026, 7, 16, 23, 30, tzinfo=paris), self._starts(event))
+
+    def test_an_all_day_series_moves_by_whole_days_in_every_zone(self):
+        for zone in ("Asia/Tokyo", "America/Los_Angeles"):
+            with self.subTest(zone=zone), override_timezone(zone):
+                event = self._series(
+                    datetime(2026, 7, 1, tzinfo=UTC),
+                    end=datetime(2026, 7, 2, tzinfo=UTC),
+                    all_day=True,
+                )
+                slot = datetime(2026, 7, 15, tzinfo=UTC).astimezone(ZoneInfo(zone))
+
+                self._edit(event, {"start": datetime(2026, 7, 15, tzinfo=UTC)}, slot)
+                self.assertEqual(event.start, datetime(2026, 7, 1, tzinfo=UTC))
+
+                self._edit(event, {"start": datetime(2026, 7, 16, tzinfo=UTC)}, slot)
+                self.assertEqual(
+                    (event.start, event.end),
+                    (
+                        datetime(2026, 7, 2, tzinfo=UTC),
+                        datetime(2026, 7, 3, tzinfo=UTC),
+                    ),
+                )
+
+    def test_a_series_turned_all_day_keeps_its_first_day(self):
+        with override_timezone("Asia/Tokyo"):
+            # 08:00 on 1 July in Tokyo, still 30 June in UTC.
+            event = self._series(
+                datetime(2026, 6, 30, 23, tzinfo=UTC), timezone="Asia/Tokyo"
+            )
+
+            self._edit(
+                event,
+                {
+                    "all_day": True,
+                    "start": datetime(2026, 7, 15, tzinfo=UTC),
+                    "end": datetime(2026, 7, 16, tzinfo=UTC),
+                },
+                datetime(2026, 7, 14, 23, tzinfo=UTC),
+            )
+
+        self.assertEqual(
+            (event.start, event.end),
+            (datetime(2026, 7, 1, tzinfo=UTC), datetime(2026, 7, 2, tzinfo=UTC)),
+        )
+
+    def test_an_all_day_series_given_a_time_keeps_its_first_day(self):
+        event = self._series(
+            datetime(2026, 7, 1, tzinfo=UTC),
+            end=datetime(2026, 7, 2, tzinfo=UTC),
+            all_day=True,
+        )
+
+        self._edit(
+            event,
+            {
+                "all_day": False,
+                "start": datetime(2026, 7, 15, 9, tzinfo=UTC),
+                "end": datetime(2026, 7, 15, 10, tzinfo=UTC),
+            },
+            datetime(2026, 7, 15, tzinfo=UTC),
+        )
+
+        self.assertEqual(
+            (event.start, event.end),
+            (datetime(2026, 7, 1, 9, tzinfo=UTC), datetime(2026, 7, 1, 10, tzinfo=UTC)),
+        )
+
+    def test_an_occurrence_changed_on_its_own_does_not_lend_its_dates(self):
+        start = datetime(2026, 7, 1, 9, tzinfo=UTC)
+        event = self._series(start)
+        slot = start + timedelta(weeks=2)
+        own_start = slot + timedelta(days=1)
+        own_end = own_start + timedelta(hours=3)
+        Event.objects.create(
+            calendar=self.calendar,
+            owner=self.user,
+            title="Moved",
+            start=own_start,
+            end=own_end,
+            recurrence_parent=event,
+            original_start=slot,
+        )
+
+        self._edit(event, {"start": own_start, "end": own_end}, slot)
+        self.assertEqual((event.start, event.end), (start, start + timedelta(hours=1)))
+
+        hour = timedelta(hours=1)
+        self._edit(event, {"start": own_start + hour, "end": own_end + hour}, slot)
+        self.assertEqual((event.start, event.end), (start + hour, start + 2 * hour))
+
+    def test_without_an_occurrence_the_dates_are_those_of_the_series(self):
+        event = self._series(datetime(2026, 7, 1, 9, tzinfo=UTC))
+        moved = datetime(2026, 7, 8, 9, tzinfo=UTC)
+
+        update_event(event, {"start": moved}, self.user, scope="all")
+
+        event.refresh_from_db()
+        self.assertEqual(event.start, moved)

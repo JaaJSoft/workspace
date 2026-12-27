@@ -10,7 +10,7 @@ side is how the two drift apart, so the whole decision tree lives here.
 turns "skip next Monday" into "delete the weekly meeting".
 """
 
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -304,6 +304,70 @@ def _derived_times(master, data, original_start):
     return start, end, True
 
 
+def _data_for_series(series, data, original_start):
+    """*data*, written about the occurrence at *original_start*, as the edit
+    it makes to the whole *series*.
+
+    The dates of an edit are those of the occurrence the caller had in front
+    of them. The series starts earlier: it takes how far that occurrence was
+    moved, never its dates, or every occurrence before it would be gone. The
+    move is measured on the clock the series repeats on, so that one hour
+    later stays one hour later on the other side of a clock change.
+    """
+    if "start" not in data and "end" not in data:
+        return data
+    all_day = data.get("all_day", series.all_day)
+    zone = UTC if all_day else event_timezone(series) or UTC
+
+    def times_of(start, end, was_all_day):
+        if all_day and not was_all_day:
+            return tuple(
+                typed_day_label(timezone.localtime(value)) if value else None
+                for value in (start, end)
+            )
+        return start, end
+
+    def wall_clock(value):
+        return value.astimezone(zone).replace(tzinfo=None)
+
+    # The slot arrives on the caller's clock, where the label of an all-day
+    # occurrence reads as the day before west of UTC.
+    slot = original_start.astimezone(UTC)
+    changed = series.exceptions.filter(original_start=slot, is_cancelled=False).first()
+    if changed is not None:
+        shown = times_of(changed.start, changed.end, changed.all_day)
+    else:
+        shown = times_of(slot, _inherited_end(series, slot), series.all_day)
+    shown_start, shown_end = shown
+    first_start, first_end = times_of(series.start, series.end, series.all_day)
+
+    typed_start = data.get("start", shown_start)
+    typed_end = data.get("end")
+    if all_day:
+        typed_start = typed_day_label(typed_start)
+        typed_end = typed_day_label(typed_end)
+
+    start = first_start
+    moved = wall_clock(typed_start) - wall_clock(shown_start)
+    if moved:
+        start = (wall_clock(first_start) + moved).replace(tzinfo=zone).astimezone(UTC)
+
+    # The series keeps its own duration unless the caller gave another one:
+    # an occurrence changed on its own may last longer than the others.
+    duration = first_end - first_start if first_end else None
+    if "end" in data:
+        typed_duration = typed_end - typed_start if typed_end else None
+        shown_duration = shown_end - shown_start if shown_end else None
+        if typed_duration != shown_duration:
+            duration = typed_duration
+    end = start + duration if duration is not None else None
+
+    rest = {name: value for name, value in data.items() if name not in ("start", "end")}
+    if (start, end) == (first_start, first_end):
+        return rest
+    return {**rest, "start": start, "end": end}
+
+
 def _require_original_start(original_start, scope):
     if not original_start:
         raise EventScopeError(f"original_start is required for scope={scope}.")
@@ -317,8 +381,16 @@ def update_event(event, data, user, *, scope, original_start=None):
     ``this``, and the newly split master for ``future`` - never the same
     object for two different scopes, which is why callers re-read it rather
     than assuming they still hold the target.
+
+    With *original_start*, the dates in *data* are those of that occurrence,
+    under ``all`` too: the series is moved as far as the occurrence was.
+    Without it they are those of the series itself.
     """
-    if scope == "all" or not names_occurrence(event, original_start):
+    if not names_occurrence(event, original_start):
+        return _update_whole_event(event, data, user)
+    if scope == "all":
+        if original_start is not None:
+            data = _data_for_series(event, data, original_start)
         return _update_whole_event(event, data, user)
     if scope == "this":
         return _update_single_occurrence(event, data, user, original_start)

@@ -945,6 +945,16 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         : Date.parse(window.wallClockToIso(value, this._tz()));
     },
 
+    // Where the occurrence `edited` is once its whole series was changed, or
+    // null when it was the series itself, or when another rule leaves no
+    // telling whether it still exists.
+    _slotAfterSeriesEdit(edited, saved, payload) {
+      if (!edited.original_start) return null;
+      if (JSON.stringify(saved.recurrence_simple) !== JSON.stringify(edited.recurrence_simple)) return null;
+      if (edited.is_exception) return edited.original_start;
+      return payload.is_all_day ? `${payload.start}T00:00:00Z` : payload.start;
+    },
+
     // --- Save ---
     async saveEvent() {
       // Saved now, the event would leave out the invitees being looked up.
@@ -978,6 +988,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       };
 
       try {
+        const edited = this._panelRaw;
+        let part = null;
         let url = '/api/v1/events';
         let method = 'POST';
         if (this.modalMode === 'edit') {
@@ -985,11 +997,13 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           // A recurring event is written one occurrence, the following
           // ones or the whole series at a time: the server never guesses.
           const query = new URLSearchParams();
-          if (this._panelRaw?.is_recurring) {
-            const part = await this.openScopeDialog('edit');
+          if (edited?.is_recurring) {
+            part = await this.openScopeDialog('edit');
             if (!part) { this.saving = false; return; }
             query.set('occurrences', part);
-            if (part !== 'all') query.set('original_start', this._panelRaw.original_start);
+            // The dates of the form are those of the occurrence on screen:
+            // its slot says so, or they would be taken for the series' own.
+            if (part !== 'all' || edited.original_start) query.set('original_start', edited.original_start);
           }
           url = `/api/v1/events/${this.form.uuid}` + (query.size ? `?${query}` : '');
         }
@@ -1005,7 +1019,12 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           this.showModal = false;
           this.calendar.refetchEvents();
           this.refetchAgenda();
-          if (this.modalMode === 'edit' && this.showPanel) {
+          const slot = part === 'all' ? this._slotAfterSeriesEdit(edited, saved, payload) : null;
+          if (this.modalMode === 'edit' && this.showPanel && slot) {
+            // The answer is the series, which starts at its first occurrence:
+            // the panel stays on the one that was open.
+            await this.openEventById(saved.uuid, true, slot);
+          } else if (this.modalMode === 'edit' && this.showPanel) {
             this._panelRaw = saved;
             // Match openViewPanel(): all-day events keep date-only values to
             // avoid timezone-shifted datetimes leaking back into panel state.

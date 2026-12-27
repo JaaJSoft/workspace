@@ -411,7 +411,8 @@ class SeriesWriteQuerySerializer(OccurrenceQuerySerializer):
         help_text=(
             "Required on a recurring event: `this` occurrence, this one and "
             "the `future` ones, or `all` of the series. `this` and `future` "
-            "take `original_start`."
+            "need `original_start`; `all` takes it when the dates sent are "
+            "those of an occurrence."
         ),
     )
 

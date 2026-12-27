@@ -724,6 +724,41 @@ class RecurrenceExceptionTests(CalendarTestMixin, APITestCase):
         master.refresh_from_db()
         self.assertEqual(master.title, "Updated Series")
 
+    def test_edit_all_from_a_later_occurrence_keeps_the_earlier_ones(self):
+        """The page sends the dates of the occurrence on screen."""
+        master = self._create_weekly()
+        first = master.start
+        slot = first + timedelta(weeks=2)
+        self.client.force_authenticate(self.owner)
+        resp = self.client.patch(
+            self.url(master.uuid),
+            {
+                "title": "Renamed",
+                "start": slot.isoformat(),
+                "end": (slot + timedelta(hours=1)).isoformat(),
+                "recurrence_rule": master.recurrence_rule,
+            },
+            format="json",
+            query_params={"occurrences": "all", "original_start": slot.isoformat()},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+
+        resp = self.client.get(
+            "/api/v1/events",
+            {
+                "start": first.isoformat(),
+                "end": (first + timedelta(weeks=3)).isoformat(),
+            },
+        )
+        self.assertEqual(
+            [
+                (e["title"], datetime.fromisoformat(e["start"]))
+                for e in resp.data
+                if e["uuid"] == str(master.uuid)
+            ],
+            [("Renamed", first + timedelta(weeks=week)) for week in range(3)],
+        )
+
     def test_cancelled_occurrence_not_in_expansion(self):
         master = self._create_weekly()
         occ_start = master.start + timedelta(weeks=1)

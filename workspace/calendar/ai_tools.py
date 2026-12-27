@@ -33,6 +33,13 @@ ORIGINAL_START_DESCRIPTION = (
     "list_upcoming_events. Required when scope is 'this' or 'future' on a "
     "recurring event, ignored otherwise."
 )
+UPDATED_ORIGINAL_START_DESCRIPTION = (
+    "The occurrence's own start, as returned in original_start by "
+    "list_upcoming_events. Required on a recurring event when scope is 'this' "
+    "or 'future', and when scope is 'all' with a new start or end: those are "
+    "then the new times of that occurrence, and the whole series moves by the "
+    "same amount."
+)
 CONFIRM_DESCRIPTION = (
     "Leave false on the first call: the user is shown the change and asked to "
     "confirm. Pass true only to repeat the identical call after they agreed."
@@ -90,7 +97,9 @@ class UpdateEventParams(BaseModel):
         "list_upcoming_events (event_id) or create_event."
     )
     scope: Literal["this", "future", "all"] = Field(description=SCOPE_DESCRIPTION)
-    original_start: str = Field(default="", description=ORIGINAL_START_DESCRIPTION)
+    original_start: str = Field(
+        default="", description=UPDATED_ORIGINAL_START_DESCRIPTION
+    )
     title: str = Field(default="", max_length=255, description="New title. Optional.")
     start: str = Field(
         default="",
@@ -193,21 +202,26 @@ def _writable_event(user, event_id):
     return event
 
 
-def _resolve_occurrence(event, scope, raw, user_tz):
+def _resolve_occurrence(event, scope, raw, user_tz, *, moves=False):
     """Return the ``original_start`` of a scoped edit of *event*.
 
-    ``None`` means the scope does not need one (a whole-series
-    edit, or a non-recurring event where scope is moot).
+    ``None`` means the edit does not need one: a non-recurring event where
+    scope is moot, or a whole series whose dates stay. One that *moves* the
+    series does, because the new dates are those of one of its occurrences:
+    taken for the start of the series, they would erase the earlier ones.
     """
 
     from workspace.calendar.recurrence import occurrences_in_range
     from workspace.calendar.services.event_scope import names_occurrence
 
-    if scope == "all" or not (event.is_recurring or raw.strip()):
+    if scope == "all" and not moves:
+        return None
+    if not (event.is_recurring or raw.strip()):
         return None
     if not raw.strip():
+        change = " with a new start or end" if scope == "all" else ""
         raise ToolError(
-            f"original_start is required for scope={scope}. Take it from "
+            f"original_start is required for scope={scope}{change}. Take it from "
             "the occurrence's original_start in list_upcoming_events."
         )
     occurrence = parse_local_datetime(raw.strip(), user_tz)
@@ -743,7 +757,11 @@ whole series before choosing. Only the owner can edit, and events from an extern
 
         user_tz = get_user_timezone(user)
         original_start = _resolve_occurrence(
-            event, args.scope, args.original_start, user_tz
+            event,
+            args.scope,
+            args.original_start,
+            user_tz,
+            moves=bool(args.start.strip() or args.end.strip()),
         )
 
         data = {}

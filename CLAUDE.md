@@ -167,13 +167,13 @@ Any PR that touches what a user sees (templates, Tailwind/daisyUI classes, Alpin
 - **An issue handed over, even as a bare link or number, is a request to fix it**, all the way to a pull request whose body closes it (`Closes #<n>`). Only a message that asks something else about the issue (an opinion, a plan, a triage) stops short of it.
 - **Without an issue, it is a judgement call**: open one when the context makes it the logical end of the work (a finished fix or feature, ready to be reviewed), not for a question, a trial, or work the user is still shaping. When none is opened, say where the change stands.
 
-**Every pull request opened or pushed to is then followed, without the user asking.** The watch and the scheduled relaunch below are their standing request:
+**Every pull request opened or pushed to is then followed, without the user asking.** The watch and the later review request below are their standing request, whatever tool the session runs in: use what it has to watch, to schedule and to see what other sessions scheduled. What it cannot do, say so to the user rather than drop it silently.
 
-1. Watch it as soon as it is pushed: `watch_pull_request` where the session has it. A wake-up is there to be acted on: fix what CI or a review found, push, answer the thread.
-2. **CodeRabbit is often rate limited**: its summary comment, or its reply to a command, then says "Review limit reached" or "included review limit is currently reached", and in how many minutes the next review is available. Its check still completes, as neutral, so green checks do not mean it reviewed. Look for that message at each wake-up, and before saying the PR is ready.
-3. When it is there, schedule one relaunch in this same thread (`schedule_task`, type `once`) for two minutes after the time it gives, counted from when CodeRabbit wrote it: the end of its check on the head commit, or the creation of its reply. With no time given, one hour. A PR never has two relaunches pending.
-4. When the relaunch runs, read the PR again first. **Merged or closed: post nothing and stop.** Head commit already reviewed, or a review in progress: nothing to post either. Otherwise comment `@coderabbitai review`, that text alone, and if the answer is another limit, go back to step 3.
-5. Once the PR is merged or closed, delete the relaunch still pending.
+1. Watch it as soon as it is pushed, until it is merged or closed, and act on what comes: fix what CI or a review found, push, answer the thread.
+2. **CodeRabbit's reviews are limited, and the limit is respected.** Its comment says when it was reached and when the next review is available. Its check still completes, as neutral, so green checks do not mean it reviewed: look at the comment each time you come back to the PR, and before saying the PR is ready.
+3. The reviews are shared by every open PR, so each one waits its turn. Before asking again, look at when the next review is available, at the other open PRs still waiting for theirs, and at the requests already scheduled for them when the session can see them. Then schedule a single request, named after the PR so that others recognize it, about an hour after the last one ahead of it. Several hours of waiting is fine.
+4. When its turn comes, read the PR again first. **Merged, closed or already reviewed: post nothing.** No review available yet: post nothing, and take another turn. Otherwise comment `@coderabbitai review`, once, that text alone.
+5. Once the PR is merged or closed, delete the request still scheduled.
 
 ### Backward Compatibility
 

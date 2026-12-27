@@ -58,7 +58,7 @@ def purge_ai_tasks(self):
         return {"deleted": 0, "retention_days": retention_days}
 
     logger.info(
-        "AI task purge: deleted %d terminal tasks (retention %d days, images %d)",
+        "AI task purge: deleted %d terminal tasks (retention %d days, image retention %d days)",
         count,
         retention_days,
         IMAGE_RETENTION.days,

@@ -130,8 +130,15 @@ class TaskDetailView(TaskRowsMixin, RetrieveAPIView):
 class TaskContentView(TaskRowsMixin, GenericAPIView):
     @extend_schema(
         summary="Get the picture an image edit drew",
-        description="404 until the task is completed, and once it is purged.",
-        responses={(200, "image/png"): OpenApiTypes.BINARY},
+        description=(
+            "404 until the task is completed, and once it is purged. 403 with"
+            " a `reason` while the file it was drawn from is quarantined."
+        ),
+        responses={
+            (200, "image/png"): OpenApiTypes.BINARY,
+            403: OpenApiTypes.OBJECT,
+            404: OpenApiTypes.OBJECT,
+        },
     )
     def get(self, request, uuid):
         task = self.get_object()

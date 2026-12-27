@@ -19,6 +19,7 @@ from workspace.ai.services.edit_prompts import PromptRefinementError
 from workspace.ai.services.image import ImageGenerationError
 from workspace.ai.tasks.housekeeping import purge_ai_tasks
 from workspace.ai.tasks.images import image_edit
+from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.files.models import File, FileShare
 from workspace.files.queries import FilePermission
 from workspace.files.services.ai_edits import (
@@ -424,6 +425,21 @@ class AIEditPromptEndpointTests(AIEditCase):
             image_edit_blobs.delete_task_pictures(task_uuid)
         self.assertFalse(default_storage.exists(result))
 
+    def test_a_storage_that_cannot_be_listed_does_not_stop_the_purge(self):
+        with patch.object(default_storage, "scan", side_effect=OSError("boom")):
+            self.assertEqual(purge_ai_tasks()["deleted"], 0)
+
+    def test_a_vision_model_that_fails_fails_the_task(self):
+        self.refine.side_effect = PromptRefinementError("down")
+        task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        self.assertEqual(task["status"], "failed")
+        self.assertEqual(task["error"], "The prompt could not be reworded.")
+
+
+@override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
+class AIEditSweepTests(IsolatedMediaRootMixin, AIEditCase):
+    """The sweep walks the whole folder: it gets one of its own."""
+
     def test_the_purge_removes_the_pictures_no_task_holds(self):
         kept = self._done(self._post("ai-edit-prompt", prompt="x"))
         held = image_edit_blobs.result_name(kept["uuid"])
@@ -433,12 +449,6 @@ class AIEditPromptEndpointTests(AIEditCase):
         purge_ai_tasks()
         self.assertFalse(default_storage.exists(orphan))
         self.assertTrue(default_storage.exists(held))
-
-    def test_a_vision_model_that_fails_fails_the_task(self):
-        self.refine.side_effect = PromptRefinementError("down")
-        task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
-        self.assertEqual(task["status"], "failed")
-        self.assertEqual(task["error"], "The prompt could not be reworded.")
 
 
 @override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")

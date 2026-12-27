@@ -59,6 +59,9 @@ def sweep_orphans():
         entries = default_storage.scan(ROOT)
     except FileNotFoundError:
         return 0
+    except OSError:
+        logger.exception("AI pictures not listed for the sweep")
+        return 0
     # Listed before the rows are read: a row is written before its pictures.
     found = {
         task_uuid

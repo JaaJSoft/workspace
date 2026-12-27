@@ -25,7 +25,7 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
   const deadline = new AbortController();
   const ctx = loadScripts(SCRIPTS, {
     AbortController,
-    AbortSignal: { any: (signals) => AbortSignal.any(signals), timeout: () => deadline.signal },
+    AbortSignal: { any: (signals) => AbortSignal.any(signals), timeout: (ms) => { seen.deadline = ms; return deadline.signal; } },
     setTimeout: (done) => queueMicrotask(done),
     clearTimeout: () => {},
     FormData: class {
@@ -319,7 +319,7 @@ test('a read that gets no response is asked again, a few times', async () => {
 
 test('a task still running at the deadline is given up on', async () => {
   let left = 3;
-  const { component, deadline } = viewer({
+  const { component, deadline, seen } = viewer({
     refine: false,
     serve: (call) => {
       if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
@@ -330,6 +330,7 @@ test('a task still running at the deadline is given up on', async () => {
   });
   await generate(component, 'something');
 
+  assert.equal(seen.deadline, 10 * 60 * 1000);
   assert.equal(component.aiError, 'The image model took too long to answer.');
   assert.equal(component.aiStage, null);
 });

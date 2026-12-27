@@ -97,6 +97,17 @@ class LastOccurrenceEndTests(SimpleTestCase):
         rule = f"{DENSE};COUNT=10000000\nRRULE:FREQ=YEARLY;UNTIL=20260201T000000Z"
         self.assertIsNone(rr.last_occurrence_end(rule, self.dtstart))
 
+    def test_the_bound_is_not_before_the_end_the_expansion_gives(self):
+        # Paris skips an hour on 31 March 2030 at 01:00 UTC. An occurrence
+        # keeps its length across it, so it ends an hour later on the clock.
+        end = rr.last_occurrence_end(
+            "RRULE:FREQ=WEEKLY;COUNT=2",
+            datetime(2030, 3, 24, 0, tzinfo=UTC),
+            timedelta(hours=3),
+            ZoneInfo("Europe/Paris"),
+        )
+        self.assertEqual(end, datetime(2030, 3, 31, 3, tzinfo=UTC))
+
 
 class SimpleRoundTripTests(SimpleTestCase):
     def test_to_simple_round_trips(self):

@@ -346,6 +346,34 @@ class CalendarAiToolsTests(TestCase):
         self.assertFalse(payload["available"])
         self.assertEqual([e["title"] for e in payload["events"]], ["Sync, moved"])
 
+    def test_check_availability_sees_an_extra_date_before_the_series_starts(self):
+        cal = Calendar.objects.create(name="Work", owner=self.user)
+        first = datetime(2030, 1, 8, tzinfo=UTC)
+        extra = datetime(2030, 1, 1, tzinfo=UTC)
+        for all_day, at, lasts in (
+            (False, timedelta(hours=10), timedelta(hours=1)),
+            (True, timedelta(), timedelta(days=1)),
+        ):
+            with self.subTest(all_day=all_day):
+                series = Event(
+                    calendar=cal,
+                    owner=self.user,
+                    title="Sync",
+                    start=first + at,
+                    end=first + at + lasts,
+                    all_day=all_day,
+                )
+                rdate = (extra + at).strftime("%Y%m%dT%H%M%SZ")
+                apply_rule(series, f"RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:{rdate}")
+                series.save()
+
+                payload = self._availability(
+                    extra + timedelta(hours=10), extra + timedelta(hours=11)
+                )
+
+                self.assertEqual([e["title"] for e in payload["events"]], ["Sync"])
+                series.delete()
+
     def test_check_availability_rejects_an_unparseable_range(self):
         args = CheckAvailabilityParams(start="next tuesday", end="2026-03-21T10:00")
         with self.assertRaises(ToolError) as caught:

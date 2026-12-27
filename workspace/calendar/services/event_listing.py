@@ -236,8 +236,10 @@ class EventListing:
         series = list(
             with_details(
                 self._series().filter(
+                    # An RDATE may fall before the start of its series.
                     Q(all_day=False, start__lt=self.end)
-                    | Q(all_day=True, start__lt=end_label),
+                    | Q(all_day=True, start__lt=end_label)
+                    | Q(recurrence_rule__ficontains="RDATE"),
                     Q(recurrence_until__isnull=True)
                     | Q(recurrence_until__gte=min(self.start, first_label)),
                 )

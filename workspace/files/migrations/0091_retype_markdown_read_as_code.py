@@ -63,7 +63,7 @@ def retype_markdown(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("files", "0088_drop_repeated_indexes"),
+        ("files", "0090_unique_group_root_names"),
     ]
 
     operations = [

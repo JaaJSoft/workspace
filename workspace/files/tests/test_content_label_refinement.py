@@ -179,7 +179,7 @@ class RetypeMarkdownMigrationTest(TestCase):
 
     def _migrate(self):
         importlib.import_module(
-            "workspace.files.migrations.0089_retype_markdown_read_as_code"
+            "workspace.files.migrations.0091_retype_markdown_read_as_code"
         ).retype_markdown(apps, schema_editor_stub())
 
     def _typed(self, f):

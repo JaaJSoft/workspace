@@ -76,3 +76,25 @@ jobs:
           incremental: 'true'
           incremental_overlap_mode: 'inclusive_iou'
           incremental_overlap_threshold: '0.5'
+
+      # The bot's name says nothing of the tool, and the action has no input for
+      # it. At the end: the action knows its comments by how they begin.
+      - name: Sign the comments
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENTS: repos/${{ github.repository }}/pulls/comments
+          PULL_REQUEST: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          RUN_MARKER: <!-- ocr-${{ github.run_id }}-${{ github.run_attempt }}-
+          SIGNATURE: >-
+            <sub>Automatic review by
+            [OpenCodeReview](https://github.com/alibaba/open-code-review)
+            with `${{ vars.OCR_LLM_MODEL }}`, from the project's guidelines.
+            It can be wrong.</sub>
+        run: |
+          gh api --paginate "$PULL_REQUEST/comments" \
+            --jq '.[] | select(.body | startswith(env.RUN_MARKER)) | {id, body}' |
+            while read -r comment; do
+              jq '{body: "\(.body)\n\n---\n\(env.SIGNATURE)"}' <<<"$comment" |
+                gh api --method PATCH --silent --input - "$COMMENTS/$(jq .id <<<"$comment")"
+            done

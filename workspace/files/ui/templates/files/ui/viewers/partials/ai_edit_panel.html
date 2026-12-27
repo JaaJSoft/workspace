@@ -17,7 +17,10 @@
   class="shrink-0 w-full md:w-80 max-md:max-h-[60%] overflow-y-auto border-base-300 border-t md:border-t-0 md:border-l bg-base-100 flex flex-col gap-3 p-3 md:p-4"
   data-testid="ai-edit-panel"
 >
-  <form class="flex flex-col gap-3 max-md:order-last" @submit.prevent="aiGenerate()">
+  <form
+    class="flex flex-col gap-3 max-md:order-last"
+    @submit.prevent="aiGenerate()"
+  >
     <div
       class="flex gap-1.5 max-md:overflow-x-auto max-md:-mx-3 max-md:px-3 md:flex-wrap [scrollbar-width:none]"
       x-show="!aiPrompt && !aiVersions.length && !aiStage"
@@ -26,22 +29,30 @@
         type="button"
         class="btn btn-xs btn-soft font-normal shrink-0"
         @click="aiPrompt = '{{ people_suggestion|escapejs }}'"
-      >{% translate "Remove people" %}</button>
+      >
+        {% translate "Remove people" %}
+      </button>
       <button
         type="button"
         class="btn btn-xs btn-soft font-normal shrink-0"
         @click="aiPrompt = '{{ brighter_suggestion|escapejs }}'"
-      >{% translate "Brighten" %}</button>
+      >
+        {% translate "Brighten" %}
+      </button>
       <button
         type="button"
         class="btn btn-xs btn-soft font-normal shrink-0"
         @click="aiPrompt = '{{ sunset_suggestion|escapejs }}'"
-      >{% translate "Sunset light" %}</button>
+      >
+        {% translate "Sunset light" %}
+      </button>
       <button
         type="button"
         class="btn btn-xs btn-soft font-normal shrink-0"
         @click="aiPrompt = '{{ background_suggestion|escapejs }}'"
-      >{% translate "White background" %}</button>
+      >
+        {% translate "White background" %}
+      </button>
     </div>
 
     {# 16px on a phone: iOS zooms the page into any smaller field. #}
@@ -132,7 +143,9 @@
           :class="{ 'ring-2 ring-module': aiShownId === null }"
           :aria-pressed="aiShownId === null ? 'true' : 'false'"
           @click="aiShow(null)"
-        >{% translate "Original" %}</button>
+        >
+          {% translate "Original" %}
+        </button>
         <template x-for="(version, index) in aiVersions" :key="version.id">
           <button
             type="button"
@@ -143,7 +156,12 @@
             :title="version.prompt"
             @click="aiShow(version.id)"
           >
-            <img :src="version.url" alt="" class="w-full h-full object-cover" draggable="false" />
+            <img
+              :src="version.url"
+              alt=""
+              class="w-full h-full object-cover"
+              draggable="false"
+            />
             <span
               x-show="version.saved"
               class="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-success text-success-content flex items-center justify-center"
@@ -162,7 +180,10 @@
               data-testid="ai-edit-sent"
             >
               <summary class="cursor-pointer">{% translate "Improved prompt" %}</summary>
-              <p class="mt-1 whitespace-pre-line wrap-break-word" x-text="aiShown().sent"></p>
+              <p
+                class="mt-1 whitespace-pre-line wrap-break-word"
+                x-text="aiShown().sent"
+              ></p>
             </details>
           </div>
           <button

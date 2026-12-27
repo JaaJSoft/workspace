@@ -854,7 +854,7 @@ class ImageFailureGuidanceTests(TestCase):
         self.assertFalse(failure.retryable)
 
 
-@override_settings(AI_IMAGE_RETRY_DELAY=0, AI_IMAGE_BASE_URL="http://ollama:11434/v1")
+@override_settings(AI_IMAGE_RETRY_DELAY=0)
 class EditImageToolTest(TestCase):
     """Unit tests for the edit_image tool."""
 
@@ -887,8 +887,7 @@ class EditImageToolTest(TestCase):
         return att
 
     @patch("workspace.ai.services.image.get_image_client")
-    def test_edit_image_openai_success(self, mock_get_client):
-        """OpenAI images.edit works on first try."""
+    def test_edit_image_success(self, mock_get_client):
         self._attach_image()
         mock_client = MagicMock()
         mock_response = MagicMock()
@@ -912,36 +911,6 @@ class EditImageToolTest(TestCase):
         self.assertEqual(self.context["images"][0]["prompt"], "make it blue")
         mock_client.images.edit.assert_called_once()
 
-    @override_settings(
-        AI_IMAGE_MODEL="test-model",
-        AI_IMAGE_BASE_URL="http://localhost:11434/v1/",
-        AI_TIMEOUT=30,
-    )
-    @patch("workspace.ai.services.image.get_image_client")
-    def test_edit_image_ollama_fallback(self, mock_get_client):
-        """Falls back to Ollama native API when OpenAI endpoint fails."""
-        self._attach_image()
-        mock_client = MagicMock()
-        mock_client.images.edit.side_effect = Exception("400 Bad Request")
-        mock_get_client.return_value = mock_client
-
-        with patch(
-            "workspace.ai.services.image._edit_via_ollama",
-            return_value=b"\x89PNG ollama",
-        ) as mock_ollama:
-            result = self.provider.edit_image(
-                tool_context(
-                    user=self.user,
-                    conversation_id=str(self.conv.uuid),
-                    context=self.context,
-                ),
-                EditImageParams(prompt="make it red"),
-            )
-
-        self.assertIn("successfully", result)
-        self.assertEqual(len(self.context["images"]), 1)
-        mock_ollama.assert_called_once()
-
     def test_edit_image_empty_prompt(self):
         with self.assertRaises(ToolError) as caught:
             self.provider.edit_image(
@@ -963,20 +932,13 @@ class EditImageToolTest(TestCase):
         self.assertIn("no image found", caught.exception.reason)
 
     @patch("workspace.ai.services.image.get_image_client")
-    def test_edit_image_both_backends_fail(self, mock_get_client):
-        """Returns error when both OpenAI and Ollama fail."""
+    def test_edit_image_failure_gives_its_reason(self, mock_get_client):
         self._attach_image()
         mock_client = MagicMock()
-        mock_client.images.edit.side_effect = Exception("OpenAI failed")
+        mock_client.images.edit.side_effect = Exception("upstream down")
         mock_get_client.return_value = mock_client
 
-        with (
-            patch(
-                "workspace.ai.services.image._edit_via_ollama",
-                side_effect=Exception("Ollama failed"),
-            ),
-            self.assertRaises(ToolError) as caught,
-        ):
+        with self.assertRaises(ToolError) as caught:
             self.provider.edit_image(
                 tool_context(
                     user=self.user,
@@ -986,23 +948,17 @@ class EditImageToolTest(TestCase):
                 EditImageParams(prompt="make it blue"),
             )
 
-        self.assertIn("OpenAI failed", caught.exception.reason)
+        self.assertIn("upstream down", caught.exception.reason)
         self.assertNotIn("images", self.context)
 
     @patch("workspace.ai.services.image.get_image_client")
     def test_edit_image_error_tells_the_model_to_call_again(self, mock_get_client):
         self._attach_image()
         mock_client = MagicMock()
-        mock_client.images.edit.side_effect = Exception("OpenAI failed")
+        mock_client.images.edit.side_effect = Exception("upstream down")
         mock_get_client.return_value = mock_client
 
-        with (
-            patch(
-                "workspace.ai.services.image._edit_via_ollama",
-                side_effect=Exception("Ollama failed"),
-            ),
-            self.assertRaises(ToolError) as caught,
-        ):
+        with self.assertRaises(ToolError) as caught:
             self.provider.edit_image(
                 tool_context(
                     user=self.user,
@@ -1033,13 +989,7 @@ class EditImageToolTest(TestCase):
         mock_client.images.edit.return_value = mock_response
         mock_get_client.return_value = mock_client
 
-        with (
-            patch(
-                "workspace.ai.services.image._edit_via_ollama",
-                side_effect=Exception("Ollama failed"),
-            ),
-            self.assertRaises(ToolError) as caught,
-        ):
+        with self.assertRaises(ToolError) as caught:
             self.provider.edit_image(
                 tool_context(
                     user=self.user,

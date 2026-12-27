@@ -6,7 +6,7 @@ from .celery import CELERY_TASK_SOFT_TIME_LIMIT
 from .env import env_list
 
 AI_API_KEY = os.getenv("AI_API_KEY", "")
-AI_BASE_URL = os.getenv("AI_BASE_URL") or None  # For Ollama, LM Studio, etc.
+AI_BASE_URL = os.getenv("AI_BASE_URL") or None  # For LM Studio, vLLM, etc.
 AI_MODEL = os.getenv("AI_MODEL", "gpt-5")
 AI_SMALL_MODEL = (
     os.getenv("AI_SMALL_MODEL", "") or None

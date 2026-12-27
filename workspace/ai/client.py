@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from django.conf import settings
 
@@ -9,15 +8,6 @@ from django.conf import settings
 # worker, which imports this module through the task modules, rarely calls it.
 if TYPE_CHECKING:
     from openai import OpenAI
-
-
-def is_openai(base_url: str | None) -> bool:
-    """Whether *base_url* is OpenAI's own API, hosted by it or by Azure: what
-    the SDK calls when it is given none."""
-    if not base_url:
-        return True
-    host = urlsplit(base_url).hostname or ""
-    return host == "api.openai.com" or host.endswith(".openai.azure.com")
 
 
 def get_image_client() -> OpenAI | None:

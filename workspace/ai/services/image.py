@@ -11,7 +11,7 @@ from django.conf import settings
 
 from workspace.common.logging import scrub
 
-from ..client import get_image_client, is_openai
+from ..client import get_image_client
 
 logger = logging.getLogger(__name__)
 
@@ -24,9 +24,6 @@ MAX_EDIT_SOURCE_BYTES = 20 * 1024 * 1024
 # too early, rate limit. Anything else below 500 is a rejection that would
 # repeat identically (bad prompt, bad key, unknown model).
 RETRYABLE_STATUSES = frozenset({408, 409, 425, 429})
-
-# What a backend answers on an endpoint it does not have.
-NO_ENDPOINT_STATUSES = frozenset({404, 405, 501})
 
 
 class ImageGenerationError(RuntimeError):
@@ -118,8 +115,7 @@ def ai_edit_image(source_data: bytes, prompt: str, size: str = DEFAULT_SIZE) -> 
 
     Raises:
         ValueError: If *prompt* is empty or AI is not configured.
-        ImageGenerationError: If every attempt failed, on the OpenAI endpoint
-            and, where the backend is not OpenAI, on Ollama's own.
+        ImageGenerationError: If every attempt failed.
     """
     if not prompt or not prompt.strip():
         raise ValueError("prompt is required")
@@ -140,41 +136,26 @@ def ai_edit_image(source_data: bytes, prompt: str, size: str = DEFAULT_SIZE) -> 
     def attempt():
         image_file = io.BytesIO(source_data)
         image_file.name = "image.png"
-        try:
-            image_data = _edit_via_openai(client, image_file, prompt, size)
-        except Exception as exc:
-            if is_openai(settings.AI_IMAGE_BASE_URL or settings.AI_BASE_URL):
-                raise
-            openai_error = exc
-        else:
-            logger.info(
-                "Image edited via OpenAI endpoint: model=%s bytes=%d",
-                settings.AI_IMAGE_MODEL,
-                len(image_data),
-            )
-            return image_data
-
-        logger.info(
-            "OpenAI images.edit failed (%s), falling back to Ollama native API",
-            scrub(str(openai_error)),
+        response = client.images.edit(
+            model=settings.AI_IMAGE_MODEL,
+            image=image_file,
+            prompt=prompt,
+            size=size,
+            n=1,
+            response_format="b64_json",
         )
-        try:
-            image_data = _edit_via_ollama(source_data, prompt)
-        except Exception as exc:
-            logger.info("Ollama native API failed too: %s", scrub(str(exc)))
-            # The fallback's error tells what happened only where it is the
-            # one endpoint the backend has.
-            if _lacks_endpoint(openai_error) and not _lacks_endpoint(exc):
-                raise
-            raise openai_error from None
-        logger.info(
-            "Image edited via Ollama native API: model=%s bytes=%d",
-            settings.AI_IMAGE_MODEL,
-            len(image_data),
-        )
-        return image_data
+        return _decode_first_image(response)
 
-    return _run_with_retry(attempt, "edit", prompt)
+    image_data = _run_with_retry(attempt, "edit", prompt)
+
+    logger.info(
+        "Image edited: model=%s size=%s bytes=%d prompt=%.80s",
+        settings.AI_IMAGE_MODEL,
+        size,
+        len(image_data),
+        scrub(prompt),
+    )
+    return image_data
 
 
 def normalize_size(size):
@@ -206,16 +187,9 @@ def _decode_first_image(response) -> bytes:
 
 def _backend_status(exc: BaseException) -> int | None:
     """The HTTP status the backend answered with, None when it answered none."""
-    import httpx2
     from openai import APIStatusError
 
-    if isinstance(exc, (APIStatusError, httpx2.HTTPStatusError)):
-        return exc.response.status_code
-    return None
-
-
-def _lacks_endpoint(exc: BaseException) -> bool:
-    return _backend_status(exc) in NO_ENDPOINT_STATUSES
+    return exc.status_code if isinstance(exc, APIStatusError) else None
 
 
 def _is_retryable(status: int | None) -> bool:
@@ -292,47 +266,3 @@ def _run_with_retry(operation, op: str, prompt: str) -> bytes:
     raise ImageGenerationError(
         str(failure), attempts=attempt, rejected=rejected, status=status
     ) from failure
-
-
-def _edit_via_openai(client, image_file, prompt, size):
-    """Try editing via the OpenAI-compatible /v1/images/edits endpoint."""
-    response = client.images.edit(
-        model=settings.AI_IMAGE_MODEL,
-        image=image_file,
-        prompt=prompt,
-        size=size,
-        n=1,
-        response_format="b64_json",
-    )
-    image_data = _decode_first_image(response)
-    if not image_data:
-        raise RuntimeError("OpenAI images.edit returned no image")
-    return image_data
-
-
-def _edit_via_ollama(source_data, prompt):
-    """Fallback: use Ollama native /api/generate with images param (img2img)."""
-    import httpx2
-
-    base_url = (settings.AI_IMAGE_BASE_URL or settings.AI_BASE_URL or "").rstrip("/")
-    if base_url.endswith("/v1"):
-        base_url = base_url[:-3]
-    resp = httpx2.post(
-        f"{base_url}/api/generate",
-        json={
-            "model": settings.AI_IMAGE_MODEL,
-            "prompt": prompt,
-            "images": [base64.b64encode(source_data).decode()],
-            "stream": False,
-        },
-        timeout=settings.AI_TIMEOUT,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    # Ollama returns 'image' (singular) for img2img
-    result_b64 = data.get("image") or ""
-    if not result_b64:
-        raise RuntimeError(
-            f"no image returned from Ollama - response keys: {list(data.keys())}"
-        )
-    return base64.b64decode(result_b64)

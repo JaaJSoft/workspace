@@ -113,7 +113,6 @@ class ImageRequestMetricsTests(TestCase):
 
     @patch("workspace.ai.services.image.get_image_client")
     def test_successful_edit_increments_ok_counter(self, mock_get_client):
-        # Mock the OpenAI-compatible endpoint to succeed on the first try.
         import base64
 
         from workspace.ai.services.image import ai_edit_image
@@ -132,20 +131,13 @@ class ImageRequestMetricsTests(TestCase):
         self.assertEqual(result, b"edited")
         self.assertEqual(_sample("ai_image_requests_total", labels) - before, 1)
 
-    @patch("workspace.ai.services.image._edit_via_ollama")
     @patch("workspace.ai.services.image.get_image_client")
-    def test_edit_error_increments_error_counter_after_both_backends_fail(
-        self,
-        mock_get_client,
-        mock_ollama,
-    ):
+    def test_failed_edit_increments_error_counter(self, mock_get_client):
         from workspace.ai.services.image import ai_edit_image
 
-        # OpenAI path raises, Ollama fallback also raises → final RuntimeError.
         client = MagicMock()
-        client.images.edit.side_effect = RuntimeError("openai down")
+        client.images.edit.side_effect = RuntimeError("upstream down")
         mock_get_client.return_value = client
-        mock_ollama.side_effect = RuntimeError("ollama down")
 
         labels = {"model": "dall-e-3", "op": "edit", "status": "error"}
         before = _sample("ai_image_requests_total", labels)

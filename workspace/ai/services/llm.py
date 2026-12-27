@@ -10,6 +10,7 @@ of backend the settings describe.
 import logging
 import time
 from dataclasses import dataclass, replace
+from urllib.parse import urlsplit
 
 import pydantic_ai
 from django.conf import settings
@@ -26,7 +27,6 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
-from workspace.ai.client import is_openai
 from workspace.ai.metrics import AI_REQUEST_DURATION, AI_TOKENS
 from workspace.ai.services.reasoning import REASONING_TOKENS
 from workspace.ai.services.reply_text import (
@@ -43,6 +43,12 @@ pydantic_ai.BANNER_ENABLED = False
 
 # Characters of one text kept in a stored conversation.
 _STORED_TEXT_MAX_CHARS = 50_000
+
+
+def _is_openai(base_url: str) -> bool:
+    """Whether *base_url* is OpenAI's own API, hosted by it or by Azure."""
+    host = urlsplit(base_url).hostname or ""
+    return host == "api.openai.com" or host.endswith(".openai.azure.com")
 
 
 def _compatible_profile(model_name: str):
@@ -62,8 +68,8 @@ def _compatible_profile(model_name: str):
             supports_json_schema_output=True,
             supports_json_object_output=True,
             supports_inline_system_prompts=True,
-            # Ollama ignores `max_completion_tokens` without a word and
-            # answers uncapped; every such service reads `max_tokens`.
+            # Every such service reads `max_tokens`; one that does not know
+            # `max_completion_tokens` answers uncapped without a word.
             openai_chat_supports_max_completion_tokens=False,
             # Handed its reasoning back, gpt-oss writes its next tool
             # call into its reasoning, where nothing runs it.
@@ -81,7 +87,7 @@ def get_model(name: str | None = None) -> Model:
     if not settings.AI_API_KEY:
         raise RuntimeError("AI is not configured (AI_API_KEY missing)")
     base_url = settings.AI_BASE_URL
-    if is_openai(base_url):
+    if not base_url or _is_openai(base_url):
         provider = OpenAIProvider(base_url=base_url, api_key=settings.AI_API_KEY)
     else:
         provider = OpenAICompatibleProvider(

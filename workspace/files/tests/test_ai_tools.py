@@ -23,6 +23,7 @@ from workspace.files.ai_tools import (
 )
 from workspace.files.models import File, FileScan, FileShare
 from workspace.files.services import tree
+from workspace.files.services.content_reading import read_image_content
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.shortcuts import create_shortcut
 from workspace.files.services.trash import trash_item
@@ -225,6 +226,19 @@ class ReadFileToolTests(TestCase):
             result = self._read("photo.dng", "image/x-adobe-dng", dng_bytes())
 
         self.assertEqual(result.content[0].media_type, "image/jpeg")
+
+    def test_an_svg_is_not_read_as_far_as_a_photo_to_convert(self):
+        # It is refused past a megabyte: the rest would be read for nothing.
+        svg = File(
+            name="plan.svg",
+            node_type=File.NodeType.FILE,
+            mime_type="image/svg+xml",
+            content=ContentFile(b"<svg>" + b" " * 200, name="plan.svg"),
+        )
+        with patch("workspace.files.services.content_reading.IMAGE_MAX_BYTES", 100):
+            raw, _ = read_image_content(svg)
+
+        self.assertEqual(len(raw), 100)
 
     def test_an_svg_that_cannot_be_drawn_is_a_failure_of_the_call_alone(self):
         with self.assertRaises(ToolError) as caught:

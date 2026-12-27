@@ -14,6 +14,12 @@ function chatEditedMicros(instant) {
 }
 
 window.chatMessagesMixin = function chatMessagesMixin() {
+  const joinTexts = (...texts) => texts.map((text) => (text || '').trim()).filter(Boolean).join('\n\n');
+  // The local pictures of files on their way: they show in the pending
+  // bubble, then in the composer again when the message fails.
+  const releasePreviews = (files) => {
+    for (const f of files) if (f._preview) URL.revokeObjectURL(f._preview);
+  };
   // How long the view keeps following the end of the list once it stops
   // growing, and how far above the end a scroll has to land to mean the
   // reader has left it.
@@ -470,6 +476,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       const wsFiles = [...(this.pendingPickedFiles || [])];
       if ((!body && files.length === 0 && wsFiles.length === 0) || !this.activeConversation) return;
 
+      const convUuid = this.activeConversation.uuid;
       const replyToUuid = this._replyTarget();
       const replyInfo = this.replyingTo ? { ...this.replyingTo } : null;
 
@@ -477,7 +484,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       this.pendingFiles = [];
       this.pendingPickedFiles = [];
       this._lastTypingSent = 0;
-      this._clearDraft();
+      this._clearDraft(this._draftId(convUuid));
       this.cancelReply();
 
       // ── Optimistic UI: inject temporary message immediately ──
@@ -492,84 +499,106 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       }
       this.$nextTick(() => this.scrollToBottom());
 
-      // Revoke object URLs after optimistic bubble is injected
-      for (const f of files) {
-        if (f._preview) URL.revokeObjectURL(f._preview);
+      let payload;
+      if (files.length > 0) {
+        payload = new FormData();
+        payload.append('body', body);
+        if (replyToUuid) payload.append('reply_to', replyToUuid);
+        for (const [name, value] of Object.entries(reasoning)) payload.append(name, value);
+        for (const f of files) payload.append('file', f);
+        for (const wf of wsFiles) payload.append('files', wf.uuid);
+      } else {
+        payload = { body, ...reasoning };
+        if (replyToUuid) payload.reply_to = replyToUuid;
+        if (wsFiles.length > 0) payload.files = wsFiles.map(f => f.uuid);
       }
 
-      try {
-        let resp;
-        if (files.length > 0) {
-          const formData = new FormData();
-          formData.append('body', body);
-          if (replyToUuid) formData.append('reply_to', replyToUuid);
-          for (const [name, value] of Object.entries(reasoning)) formData.append(name, value);
-          for (const f of files) {
-            formData.append('file', f);
+      const resp = await this._postMessage(convUuid, payload);
+      if (resp?.ok) {
+        await this._messageSent(convUuid, tempId);
+        releasePreviews(files);
+        // If bot already replied during the round-trip, hide typing immediately
+        if (isBotConv && this._conversationOpen(convUuid)) {
+          const groups = document.getElementById(this._messagesContainerId())?.querySelectorAll('.msg-group');
+          const lastGroup = groups?.[groups.length - 1];
+          if (lastGroup && lastGroup.classList.contains('msg-group-start')) {
+            this.botTyping = false;
+            this.clearBotStep?.();
           }
-          for (const wf of wsFiles) {
-            formData.append('files', wf.uuid);
-          }
-          resp = await fetch(
-            `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages`,
-            {
-              method: 'POST',
-              headers: { 'X-CSRFToken': getCSRFToken() },
-              credentials: 'same-origin',
-              body: formData,
-            }
-          );
-        } else {
-          const payload = { body, ...reasoning };
-          if (replyToUuid) payload.reply_to = replyToUuid;
-          if (wsFiles.length > 0) payload.files = wsFiles.map(f => f.uuid);
-          resp = await fetch(
-            `/api/v1/chat/conversations/${this.activeConversation.uuid}/messages`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': getCSRFToken(),
-              },
-              credentials: 'same-origin',
-              body: JSON.stringify(payload),
-            }
-          );
         }
+        return;
+      }
 
-        if (resp.ok) {
-          // Re-render this conversation's sidebar row (and bubble it to the
-          // top), without waiting for the stream to say so.
-          this.refreshConversationItems([this.activeConversation.uuid]);
-          await this._showSent(tempId);
-          // If bot already replied during the round-trip, hide typing immediately
-          if (isBotConv) {
-            const groups = document.getElementById(this._messagesContainerId())?.querySelectorAll('.msg-group');
-            const lastGroup = groups?.[groups.length - 1];
-            if (lastGroup && lastGroup.classList.contains('msg-group-start')) {
-              this.botTyping = false;
-              this.clearBotStep?.();
-            }
-          }
-          this.$nextTick(() => this.scrollToBottom());
-        } else {
-          // Remove optimistic message and restore input on error
-          this._removeOptimisticMessage(tempId);
-          this.messageBody = body;
-          this.pendingFiles = files;
-          this.pendingPickedFiles = wsFiles;
-          this.botTyping = false;
-          this.clearBotStep?.();
-        }
+      this._dropPending(convUuid, tempId);
+      if (this._conversationOpen(convUuid) && !this._surfaceGone()) {
+        this._restoreUnsent({ body, files, wsFiles, replyInfo });
+      } else {
+        const draftId = this._draftId(convUuid);
+        this._writeDraft(draftId, joinTexts(body, this._restoreDraft(draftId)));
+        releasePreviews(files);
+      }
+      window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to send the message.')));
+    },
+
+    // The user may open another conversation while a message is on its way:
+    // what its answer changes on screen is only for the one it was sent to.
+    _conversationOpen(convUuid) {
+      return this.activeConversation?.uuid === convUuid;
+    },
+
+    // Where the text of this surface is kept when it cannot stay in its
+    // composer (the thread panel has its own).
+    _draftId(convUuid) { return convUuid; },
+
+    // payload: a FormData when there are bytes to upload, an object
+    // otherwise. Resolves to the response, or null when none came back.
+    async _postMessage(convUuid, payload) {
+      const upload = payload instanceof FormData;
+      const headers = { 'X-CSRFToken': getCSRFToken() };
+      if (!upload) headers['Content-Type'] = 'application/json';
+      try {
+        return await fetch(`/api/v1/chat/conversations/${convUuid}/messages`, {
+          method: 'POST',
+          headers,
+          credentials: 'same-origin',
+          body: upload ? payload : JSON.stringify(payload),
+        });
       } catch (e) {
         console.error('Failed to send message', e);
-        this._removeOptimisticMessage(tempId);
-        this.messageBody = body;
-        this.pendingFiles = files;
-        this.pendingPickedFiles = wsFiles;
-        this.botTyping = false;
-        this.clearBotStep?.();
+        return null;
       }
+    },
+
+    async _messageSent(convUuid, tempId) {
+      // The sender is excluded from the SSE broadcast, so the send path
+      // refreshes its own sidebar row (and bubbles it to the top).
+      this.refreshConversationItems([convUuid]);
+      if (!this._conversationOpen(convUuid)) return;
+      await this._showSent(tempId);
+      if (this._conversationOpen(convUuid)) this.$nextTick(() => this.scrollToBottom());
+    },
+
+    // Takes back what was shown while a message that failed was on its way.
+    _dropPending(convUuid, tempId) {
+      this._removeOptimisticMessage(tempId);
+      if (!this._conversationOpen(convUuid)) return;
+      this.botTyping = false;
+      this.clearBotStep?.();
+    },
+
+    // Puts a message that failed back in the composer, ahead of what was
+    // written there meanwhile. An edit begun meanwhile is given up: its
+    // message is still in the conversation, the unsent text is nowhere else.
+    _restoreUnsent({ body, files, wsFiles, replyInfo }) {
+      if (this.editingMessageUuid) this.cancelEdit();
+      this.messageBody = joinTexts(body, this.messageBody);
+      this.pendingFiles = [...files, ...this.pendingFiles];
+      const picked = new Set(wsFiles.map((f) => f.uuid));
+      this.pendingPickedFiles = [
+        ...wsFiles,
+        ...(this.pendingPickedFiles || []).filter((f) => !picked.has(f.uuid)),
+      ];
+      this.replyingTo = this.replyingTo || replyInfo;
     },
 
     // A voice recording is sent on its own: the API pairs `duration` with a
@@ -602,36 +631,15 @@ window.chatMessagesMixin = function chatMessagesMixin() {
         for (const [name, value] of Object.entries(window.chatReasoningFields())) formData.append(name, value);
       }
 
-      try {
-        const resp = await fetch(
-          `/api/v1/chat/conversations/${convUuid}/messages`,
-          {
-            method: 'POST',
-            headers: { 'X-CSRFToken': getCSRFToken() },
-            credentials: 'same-origin',
-            body: formData,
-          }
-        );
-        if (resp.ok) {
-          // The sender is excluded from the SSE broadcast, so the send path
-          // refreshes its own sidebar row.
-          this.refreshConversationItems([convUuid]);
-          await this._showSent(tempId);
-          this.$nextTick(() => this.scrollToBottom());
-          return true;
-        }
-        this._removeOptimisticMessage(tempId);
-        this.botTyping = false;
-        this.clearBotStep?.();
-        window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to send the voice message.')));
-        return false;
-      } catch (e) {
-        this._removeOptimisticMessage(tempId);
-        this.botTyping = false;
-        this.clearBotStep?.();
-        window.AppAlert.error(gettext('Failed to send the voice message.'));
-        return false;
+      const resp = await this._postMessage(convUuid, formData);
+      if (resp?.ok) {
+        await this._messageSent(convUuid, tempId);
+        return true;
       }
+      this._dropPending(convUuid, tempId);
+      if (this._conversationOpen(convUuid)) this.replyingTo = this.replyingTo || replyInfo;
+      window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to send the voice message.')));
+      return false;
     },
 
     _getCurrentUser() {

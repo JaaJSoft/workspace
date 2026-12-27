@@ -8,7 +8,12 @@ from rest_framework import serializers
 
 from workspace.ai.models import AgentGoal, ScheduledMessage
 from workspace.ai.services.reasoning import ReasoningEffort
-from workspace.common.serializers import ApiModelSerializer, InstantField, unreachable
+from workspace.common.serializers import (
+    ApiModelSerializer,
+    InstantField,
+    MultilineField,
+    unreachable,
+)
 from workspace.projects.serializers import TaskReferencesHtmlField
 from workspace.users.serializers import GroupSummarySerializer, UserSummarySerializer
 
@@ -419,7 +424,7 @@ class AsksAssistantSerializer(serializers.Serializer):
 
 
 class MessageCreateSerializer(AsksAssistantSerializer):
-    body = serializers.CharField(
+    body = MultilineField(
         required=False,
         default="",
         allow_blank=True,
@@ -448,7 +453,7 @@ class MessageCreateSerializer(AsksAssistantSerializer):
 
 
 class MessageEditSerializer(serializers.Serializer):
-    body = serializers.CharField(max_length=settings.CHAT_MESSAGE_MAX_LENGTH)
+    body = MultilineField(max_length=settings.CHAT_MESSAGE_MAX_LENGTH)
 
 
 class ReaderSerializer(serializers.Serializer):

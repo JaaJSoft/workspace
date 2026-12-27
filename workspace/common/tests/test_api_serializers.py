@@ -14,6 +14,7 @@ from workspace.common.serializers import (
     ApiModelSerializer,
     CallerOrIdField,
     InstantField,
+    MultilineField,
     SummaryField,
     UuidListSerializer,
     ValuesField,
@@ -21,6 +22,17 @@ from workspace.common.serializers import (
 
 TOKYO = ZoneInfo("Asia/Tokyo")
 NOON_UTC = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+
+
+class MultilineFieldTests(SimpleTestCase):
+    def test_crlf_is_read_as_lf_before_the_length_is_checked(self):
+        field = MultilineField(max_length=3)
+        self.assertEqual(field.run_validation("a\r\nb"), "a\nb")
+        with self.assertRaises(serializers.ValidationError):
+            field.run_validation("a\r\nbc")
+
+    def test_other_text_is_left_as_it_is(self):
+        self.assertEqual(MultilineField().run_validation("a\nb\\r\\n"), "a\nb\\r\\n")
 
 
 class InstantFieldTests(SimpleTestCase):

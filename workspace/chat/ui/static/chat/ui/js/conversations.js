@@ -352,8 +352,11 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     // ── Drafts ───────────────────────────────────────────────
     _saveDraft() {
       if (!this.activeConversation) return;
-      const key = `chat_draft_${this.activeConversation.uuid}`;
-      const body = this.messageBody.trim();
+      this._writeDraft(this.activeConversation.uuid, this.messageBody.trim());
+    },
+
+    _writeDraft(id, body) {
+      const key = `chat_draft_${id}`;
       if (body) {
         localStorage.setItem(key, body);
       } else {

@@ -37,6 +37,18 @@ class InstantField(serializers.DateTimeField):
         return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+class MultilineField(serializers.CharField):
+    """A text of several lines, read with LF line endings.
+
+    A browser's multipart encoding writes every line break of a text field as
+    CRLF. Read before the validators run, so ``max_length`` counts the
+    characters the person typed.
+    """
+
+    def to_internal_value(self, data):
+        return super().to_internal_value(data).replace("\r\n", "\n")
+
+
 # No docstring: the schema would print it as the description of every resource.
 class ApiModelSerializer(serializers.ModelSerializer):
     serializer_field_mapping = {

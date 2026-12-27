@@ -424,6 +424,10 @@ msgid "Message deleted"
 msgstr "Message supprimé"
 
 #: ui/static/chat/ui/js/messages.js
+msgid "Failed to send the message."
+msgstr "Impossible d’envoyer le message."
+
+#: ui/static/chat/ui/js/messages.js
 msgid "Failed to send the voice message."
 msgstr "Impossible d’envoyer le message vocal."
 

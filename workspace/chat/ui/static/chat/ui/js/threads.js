@@ -148,6 +148,9 @@ window.chatThreadPanel = function chatThreadPanel(rootUuid, focusUuid = null) {
     // Writing in the panel with nothing quoted answers the thread itself.
     _replyTarget() { return this.replyingTo?.uuid || this.threadRootUuid; },
 
+    // Apart from the conversation's draft, which is posted outside the thread.
+    _draftId() { return `thread_${this.threadRootUuid}`; },
+
     // Set by destroy(). Responses in flight die with the panel's DOM
     // (alpine-ajax skips targets that left the document), but this component
     // can still be resumed by an awaited chain after teardown - opening
@@ -196,6 +199,10 @@ window.chatThreadPanel = function chatThreadPanel(rootUuid, focusUuid = null) {
 
     async init() {
       this.initRecorder?.();
+      // A reply that failed after the panel was closed on it. Taken out of
+      // the storage: from here on the composer holds it.
+      this.messageBody = this._restoreDraft?.(this._draftId()) || '';
+      this._clearDraft?.(this._draftId());
       // Take focus so the panel's own Escape binding is reachable from the
       // keyboard, which matters most on mobile where it covers the page.
       this.$nextTick(() => this.$el?.focus?.());

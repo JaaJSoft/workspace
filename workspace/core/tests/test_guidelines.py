@@ -11,38 +11,19 @@ import re
 from glob import iglob
 from pathlib import Path
 
-import yaml
 from django.conf import settings
 from django.test import SimpleTestCase
+
+from workspace.core.tests.test_review_rules import review_rules
 
 ROOT = Path(settings.BASE_DIR)
 GUIDELINES = ROOT / "CLAUDE.md"
 RULES = ROOT / ".claude" / "rules"
 SKILLS = ROOT / ".claude" / "skills"
 
-BRACES = re.compile(r"\{([^{}]*)\}")
 RULE_NAME = re.compile(
     r"`(?:\.claude/rules/)?((?:backend|frontend|project)/[\w-]+\.md)`"
 )
-
-
-def _paths(rule):
-    _, front_matter, _ = rule.read_text(encoding="utf-8").split("---\n", 2)
-    return yaml.safe_load(front_matter)["paths"]
-
-
-def _alternatives(pattern):
-    """The patterns ``a/{b,c}.py`` stands for: ``a/b.py`` and ``a/c.py``."""
-    braces = BRACES.search(pattern)
-    if not braces:
-        return [pattern]
-    return [
-        expanded
-        for choice in braces[1].split(",")
-        for expanded in _alternatives(
-            pattern[: braces.start()] + choice + pattern[braces.end() :]
-        )
-    ]
 
 
 def _matches_something(pattern):
@@ -55,8 +36,8 @@ def _patterns():
     return [
         (rule.relative_to(RULES).as_posix(), pattern)
         for rule in sorted(RULES.rglob("*.md"))
-        for named in _paths(rule)
-        for pattern in _alternatives(named)
+        for named in review_rules.split_rule(rule.read_text(encoding="utf-8"))[0]
+        for pattern in review_rules.alternatives(named)
     ]
 
 

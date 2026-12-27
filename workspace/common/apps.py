@@ -13,6 +13,7 @@ class CommonConfig(AppConfig):
         from workspace.common.bulk_update import bind_bulk_update
         from workspace.common.db.checks import check_sqlite_planner
         from workspace.common.folding import register_sqlite_fold
+        from workspace.common.gevent_asyncio import isolate_asyncio_per_greenlet
         from workspace.common.in_lists import bind_long_lists
         from workspace.common.search.checks import check_sqlite_fts_support
         from workspace.common.search.schema import rebuild_sqlite_fts_indexes
@@ -27,6 +28,7 @@ class CommonConfig(AppConfig):
         bind_long_lists()
         bind_bulk_update()
         bind_relation_messages()
+        isolate_asyncio_per_greenlet()
 
         # Before any query: a connection opened without sqlite-vec keeps
         # serving vector search from the numpy fallback.

@@ -59,8 +59,17 @@ def neighbour():
     return query()
 
 
+# Resolving a name hands over to another greenlet in the middle of a task.
+async def resolve():
+    await asyncio.get_running_loop().getaddrinfo("localhost", 80)
+    return "resolved"
+
+
 jobs = [gevent.spawn(ask), gevent.spawn(ask), gevent.spawn(neighbour)]
 gevent.joinall(jobs)
+resolvers = [gevent.spawn(asyncio.run, resolve()) for _ in range(3)]
+gevent.joinall(resolvers, timeout=10)
+jobs += resolvers
 print(json.dumps([job.value or repr(job.exception) for job in jobs]))
 """
 
@@ -78,5 +87,5 @@ class GeventAsyncioTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             json.loads(result.stdout.strip().splitlines()[-1]),
-            ["done", "done", "queried"],
+            ["done", "done", "queried", "resolved", "resolved", "resolved"],
         )

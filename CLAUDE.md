@@ -175,6 +175,8 @@ Any PR that touches what a user sees (templates, Tailwind/daisyUI classes, Alpin
 4. When its turn comes, read the PR again first. **Merged, closed or already reviewed: post nothing.** No review available yet: post nothing, and take another turn. Otherwise comment `@coderabbitai review`, once, that text alone.
 5. Once the PR is merged or closed, delete the request still scheduled.
 
+The `Code review` workflow also comments on each push, from these guidelines and on a self-hosted model (`project/ci.md`). Check each of its findings against the code before acting on it, and answer the ones that are wrong. It is not a required check: when it fails because the model could not be reached, say so and go on.
+
 ### Backward Compatibility
 
 By default, do not preserve backward compatibility. In doubt, ask the user.

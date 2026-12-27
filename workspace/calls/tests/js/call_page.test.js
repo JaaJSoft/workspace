@@ -111,6 +111,15 @@ async function enter(options) {
 
 const names = (page) => Array.from(page.participants, ({ uuid }) => uuid);
 
+// A camera or a screen its person takes their time to hand over: `open` is
+// what the browser is asked, `handOver` is their answer.
+function slowCapture() {
+  const track = new FakeTrack('video');
+  let handOver;
+  const handed = new Promise((resolve) => { handOver = () => resolve(new FakeStream([track])); });
+  return { track, open: () => handed, handOver };
+}
+
 // ── Coming in ────────────────────────────────────────────
 
 test('coming in connects to everyone there, each pair with one end leading', async () => {
@@ -468,20 +477,32 @@ test('a screen no longer shared from the bar of the browser is hidden', async ()
 });
 
 test('a camera handed over once the call was left is let go at once', async () => {
-  let handOver;
-  const camera = new FakeTrack('video');
-  const { page, seen } = await enter({
-    devices: { camera: () => new Promise((resolve) => { handOver = () => resolve(new FakeStream([camera])); }) },
-  });
+  const camera = slowCapture();
+  const { page, seen } = await enter({ devices: { camera: camera.open } });
 
   const turningOn = page.toggleVideo('video');
   page.leave();
-  handOver();
+  camera.handOver();
   await turningOn;
 
-  assert.equal(camera.stopped, true);
+  assert.equal(camera.track.stopped, true);
   assert.equal(page.media.video, false);
   assert.deepStrictEqual(seen.mesh.at(-1), ['close']);
+});
+
+test('a screen is shared although the camera was turned off while it was chosen', async () => {
+  const screen = slowCapture();
+  const { page, seen } = await enter({ devices: { screen: screen.open } });
+  await page.toggleVideo('video');
+
+  const sharing = page.toggleVideo('screen');
+  await page.toggleVideo('video');
+  screen.handOver();
+  await sharing;
+
+  assert.equal(screen.track.stopped, false);
+  assert.deepStrictEqual(seen.mesh.at(-1), ['showVideo', screen.track]);
+  assert.deepStrictEqual({ ...page.media }, { audio: true, video: false, screen: true });
 });
 
 test('a camera that is refused says so, a list of screens that is closed does not', async () => {

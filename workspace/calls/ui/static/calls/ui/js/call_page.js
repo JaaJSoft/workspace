@@ -259,11 +259,11 @@
       // `kind` is 'video' for the camera, or 'screen'. One takes the place of
       // the other.
       async toggleVideo(kind) {
-        const request = captures.start();
         if (this.media[kind]) {
           this._showVideo(null, null);
           return;
         }
+        const request = captures.start();
         let stream;
         try {
           stream = kind === 'screen'

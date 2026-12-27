@@ -534,6 +534,40 @@ class CalendarWriteToolsTests(TestCase):
         master.refresh_from_db()
         self.assertEqual(master.title, "Weekly sync")
 
+    def test_moving_a_series_from_a_later_occurrence_keeps_the_earlier_ones(self):
+        master = self._weekly()
+        first = master.start
+        third = first + timedelta(weeks=2)
+
+        self._update(
+            event_id=master.uuid,
+            scope="all",
+            original_start=third.isoformat(),
+            start=(third + timedelta(hours=1)).isoformat(),
+            confirm=True,
+        )
+
+        master.refresh_from_db()
+        self.assertEqual(master.start, first + timedelta(hours=1))
+        self.assertEqual(master.end, first + timedelta(hours=2))
+
+    def test_moving_a_series_needs_the_occurrence_its_dates_are_about(self):
+        master = self._weekly()
+        third = master.start + timedelta(weeks=2)
+
+        with self.assertRaises(ToolError) as caught:
+            self._update(
+                event_id=master.uuid,
+                scope="all",
+                start=(third + timedelta(hours=1)).isoformat(),
+                confirm=True,
+            )
+
+        self.assertIn("original_start is required", caught.exception.reason)
+        start = master.start
+        master.refresh_from_db()
+        self.assertEqual(master.start, start)
+
     def test_moving_one_occurrence_keeps_the_series_duration(self):
         master = self._weekly()
         occurrence = master.start + timedelta(weeks=1)

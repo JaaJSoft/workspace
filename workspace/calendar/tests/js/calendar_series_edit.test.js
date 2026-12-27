@@ -1,0 +1,138 @@
+'use strict';
+
+// Editing a whole series from one of its occurrences: the form holds the dates
+// of that occurrence, so the request names it, and the panel stays on it.
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { loadScripts } = require('../../../common/tests/js/loader');
+const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
+
+const SERIES = '0190a2b4-0000-7000-8000-00000000000a';
+const SLOT = '2026-07-15T09:00:00Z';
+const WEEKLY = { frequency: 'weekly', interval: 1, until: null };
+
+const occurrence = (over = {}) => ({
+  uuid: SERIES,
+  title: 'Standup',
+  start: SLOT,
+  end: '2026-07-15T10:00:00Z',
+  is_all_day: false,
+  is_recurring: true,
+  is_exception: false,
+  original_start: SLOT,
+  recurrence_rule: 'RRULE:FREQ=WEEKLY',
+  recurrence_simple: WEEKLY,
+  owner: { id: 1 },
+  members: [],
+  guests: [],
+  ...over,
+});
+
+// What the API answers for the series itself: its first occurrence's dates.
+const series = (over = {}) => occurrence({
+  start: '2026-07-01T09:00:00Z',
+  end: '2026-07-01T10:00:00Z',
+  original_start: null,
+  ...over,
+});
+
+function makeApp({ opened, part, saved = series(), form = {} }) {
+  const requests = [];
+  const mixinStub = () => ({});
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/common/static/ui/js/zoned_formatter.js',
+    'workspace/calendar/ui/static/calendar/ui/js/calendar.js',
+    'workspace/calendar/ui/static/calendar/ui/js/calendar_events.js',
+  ], {
+    document: { getElementById: () => null, body: { dataset: { userId: '1' } } },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    sidebarPreference: sidebarPreferenceStub(),
+    matchMedia: () => ({ matches: false, addEventListener: () => {}, addListener: () => {} }),
+    calendarCalendarsMixin: mixinStub,
+    calendarTasksMixin: mixinStub,
+    calendarRecurrenceMixin: mixinStub,
+    calendarPollsMixin: mixinStub,
+    getCSRFToken: () => 'token',
+    URLSearchParams,
+    AppAlert: { error: (message) => { throw new Error(message); } },
+    fetch: async (url, options = {}) => {
+      requests.push({ method: options.method || 'GET', url: new URL(url, 'https://workspace.test') });
+      return { ok: true, status: 200, json: async () => saved };
+    },
+  });
+  ctx.getUserTimeZone = () => 'UTC';
+  ctx.wallClockToIso = (value) => `${value}:00Z`;
+  ctx.isoToWallClock = (value) => value.slice(0, 16);
+  const app = Object.assign(ctx.calendarApp(), ctx.calendarEventsMixin());
+  const reopened = [];
+  Object.assign(app, {
+    calendar: { refetchEvents() {} },
+    refetchAgenda() {},
+    buildRecurrenceRule: () => 'RRULE:FREQ=WEEKLY',
+    openScopeDialog: async () => part,
+  });
+  app.openViewPanel(opened, true);
+  app.openEventById = async (...args) => { reopened.push(args); };
+  app.modalMode = 'edit';
+  app.showModal = true;
+  Object.assign(app.form, form);
+  return { app, requests, reopened };
+}
+
+test('a whole series edited from an occurrence names that occurrence', async () => {
+  const { app, requests, reopened } = makeApp({ opened: occurrence(), part: 'all', form: { title: 'Renamed' } });
+
+  await app.saveEvent();
+
+  assert.equal(requests[0].method, 'PATCH');
+  assert.equal(requests[0].url.searchParams.get('occurrences'), 'all');
+  assert.equal(requests[0].url.searchParams.get('original_start'), SLOT);
+  assert.deepEqual(reopened, [[SERIES, true, '2026-07-15T09:00:00Z']]);
+});
+
+test('the panel follows the occurrence the edit moved', async () => {
+  const moved = makeApp({
+    opened: occurrence(), part: 'all', form: { start: '2026-07-15T11:00', end: '2026-07-15T12:00' },
+  });
+  await moved.app.saveEvent();
+  assert.deepEqual(moved.reopened, [[SERIES, true, '2026-07-15T11:00:00Z']]);
+
+  const allDay = makeApp({
+    opened: occurrence(), part: 'all', form: { start: '2026-07-16', end: '2026-07-16', all_day: true },
+  });
+  await allDay.app.saveEvent();
+  assert.deepEqual(allDay.reopened, [[SERIES, true, '2026-07-16T00:00:00Z']]);
+});
+
+test('an occurrence changed on its own is found again by its slot, not its dates', async () => {
+  const { app, reopened } = makeApp({
+    opened: occurrence({ is_exception: true, start: '2026-07-16T14:00:00Z', end: '2026-07-16T15:00:00Z' }),
+    part: 'all',
+  });
+
+  await app.saveEvent();
+
+  assert.deepEqual(reopened, [[SERIES, true, SLOT]]);
+});
+
+test('another rule shows the series: the occurrence may be gone', async () => {
+  const saved = series({ recurrence_simple: { ...WEEKLY, frequency: 'monthly' } });
+  const { app, reopened } = makeApp({ opened: occurrence(), part: 'all', saved });
+
+  await app.saveEvent();
+
+  assert.deepEqual(reopened, []);
+  assert.equal(app.form.start, '2026-07-01T09:00');
+});
+
+test('a series opened by its own link names no occurrence', async () => {
+  const { app, requests, reopened } = makeApp({ opened: series(), part: 'all' });
+
+  await app.saveEvent();
+
+  assert.equal(requests[0].url.searchParams.has('original_start'), false);
+  assert.deepEqual(reopened, []);
+});

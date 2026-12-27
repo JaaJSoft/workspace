@@ -181,7 +181,11 @@ class OccurrenceMixin:
         summary="Update an event, or part of a recurring one",
         description=(
             "Answers the event written: the occurrence for `this`, the "
-            "series that now starts there for `future`."
+            "series that now starts there for `future`, the series for "
+            "`all`. With `original_start`, the `start` and `end` sent are "
+            "those of that occurrence: `all` then moves the whole series as "
+            "far as they move it. Without it, `all` takes them as the dates "
+            "of the series itself, which starts there."
         ),
         parameters=[SeriesWriteQuerySerializer],
         request=EventWriteSerializer,

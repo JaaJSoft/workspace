@@ -160,6 +160,22 @@ class MessageApiTests(ChatTestMixin, APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Message.objects.get().body, body)
 
+    def test_line_breaks_sent_with_a_file_count_and_are_stored_as_one_character(
+        self, _push
+    ):
+        """A browser writes them as CRLF in a multipart body."""
+        half = settings.CHAT_MESSAGE_MAX_LENGTH // 2
+        body = "x\n" * (half - 1) + "xx"
+        self.assertEqual(len(body), settings.CHAT_MESSAGE_MAX_LENGTH)
+        upload = SimpleUploadedFile("note.txt", b"hello", content_type="text/plain")
+        resp = self.client.post(
+            self.messages_url(),
+            {"body": body.replace("\n", "\r\n"), "file": upload},
+            format="multipart",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Message.objects.get().body, body)
+
     def test_more_files_than_a_message_takes_are_refused_under_files(self, _push):
         uploads = [
             SimpleUploadedFile(f"note{i}.txt", b"hello", content_type="text/plain")

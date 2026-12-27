@@ -19,6 +19,9 @@ function buildApp({ ok, duringPost = () => {}, withBot = false }) {
     getCSRFToken: () => 'csrf-token',
     chatReasoningFields: () => ({ reasoning_effort: 'high' }),
     FormData,
+    document: { getElementById: () => null },
+    AppAlert: { error() {} },
+    apiErrorFrom: async (response, fallback) => fallback,
     fetch: async (url, options) => {
       bodies.push(options.body);
       duringPost(app);

@@ -48,6 +48,19 @@ class TopicTests(SimpleTestCase):
         entries = review_rules.rules_for(["workspace/chat/models.py"])["rules"]
         self.assertTrue(entries[0]["merge_system_rule"])
 
+    def test_the_files_the_reviewer_is_not_shown_are_named(self):
+        catalog = "workspace/mail/locale/fr/LC_MESSAGES/djangojs"
+        bundle = "workspace/files/ui/static/files/ui/js/vendor/monaco/editor.js"
+        code = "workspace/mail/queries.py"
+        rule = _rule([f"{catalog}.po", f"{catalog}.mo", bundle, code], "**/*.po")
+        self.assertIn(f"\n- {catalog}.mo\n- {bundle}", rule)
+        self.assertNotIn(f"- {catalog}.po", rule)
+        self.assertNotIn(f"- {code}", rule)
+
+    def test_nothing_is_said_when_the_reviewer_sees_every_file(self):
+        rule = _rule(["workspace/mail/queries.py"], "**/*.py")
+        self.assertNotIn(review_rules.UNSEEN, rule)
+
     def test_the_tests_are_reviewed_with_the_code(self):
         included = review_rules.rules_for([])["include"]
         for name in [

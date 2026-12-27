@@ -484,6 +484,7 @@ def known_absent(rule, slots):
         else:
             return awaited
     except TypeError, ValueError, LookupError, OverflowError:
+        # Unwalkable from there on: only what comes before is settled.
         pass
     if reached is None:
         return set()

@@ -50,12 +50,17 @@ def edit_comment(comment, body, *, actor):
     if body == comment.body:
         return comment
     old_body = comment.body
-    comment.body = body
-    comment.edited_at = timezone.now()
-    comment.save(update_fields=["body", "edited_at"])
     task = comment.task
-    notify_comment_edited(task, actor, old_body, comment.body)
-    announce(CommentUpdated, task.project, actor=actor, uuid=comment.pk, task=task.pk)
+    # One write with what it tells: kept without it, the text would make the
+    # retry a no-op, and nobody would hear of the edit.
+    with transaction.atomic():
+        comment.body = body
+        comment.edited_at = timezone.now()
+        comment.save(update_fields=["body", "edited_at"])
+        notify_comment_edited(task, actor, old_body, comment.body)
+        announce(
+            CommentUpdated, task.project, actor=actor, uuid=comment.pk, task=task.pk
+        )
     return comment
 
 

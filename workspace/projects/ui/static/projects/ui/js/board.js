@@ -191,6 +191,13 @@ function taskFilterUrl(href, filters) {
   return url.pathname + url.search;
 }
 
+const PROJECT_VIEWS = ['board', 'backlog', 'tasks', 'timeline', 'analytics', 'settings'];
+
+// The view a project URL names; the bare project URL is its overview.
+function viewFromPath(path) {
+  return PROJECT_VIEWS.find((view) => path.endsWith('/' + view)) || 'overview';
+}
+
 // Swap targets that replace #task-collection, see collectionLoading.
 const COLLECTION_SWAP_TARGETS = ['task-collection', 'project-content'];
 
@@ -475,8 +482,13 @@ function projectBoard(config) {
   // The dragged card and the slot it left, to put it back when the drag is
   // cancelled. Kept out of the component: Alpine has nothing to track here.
   let dragOrigin = null;
-  // The slots left by the moves the server did not take, until undone.
+  // The moves the server did not take, until undone, and for each card the
+  // number of the last move it did take: that one settles the earlier ones.
   const unsavedMoves = [];
+  const savedMoves = new WeakMap();
+  let moveCount = 0;
+  // The island the statuses were last read from, see syncStatuses().
+  let statusesIsland = null;
   return {
     currentView: config.view || 'board',
     ...window.sidebarPreference.drawerMixin('projects'),
@@ -492,7 +504,6 @@ function projectBoard(config) {
     _taskDialogOpenings: window.latestOnly(),
     // Each drop's refresh would render the server's order as of that
     // reorder, over the optimistic DOM of any drop made since.
-    _reorders: window.latestOnly(),
     statuses: [],
     members: [],
     labels: [],
@@ -612,6 +623,18 @@ function projectBoard(config) {
           if (!this._collectionSwapPending()) this.collectionLoading = false;
         });
       });
+      // A request that got no answer fires no event at all: alpine-ajax
+      // only releases its target, still on the page. A swap that lands
+      // releases a target it has already replaced.
+      new MutationObserver((records) => {
+        const abandoned = records.some(
+          ({ target }) =>
+            target.isConnected &&
+            COLLECTION_SWAP_TARGETS.includes(target.id) &&
+            !target.hasAttribute('aria-busy')
+        );
+        if (abandoned && !this._collectionSwapPending()) this._onSwapAbandoned();
+      }).observe(document.body, { subtree: true, attributeFilter: ['aria-busy'] });
       // The fragment that landed is bound: #task-collection announces
       // itself after a filter swap, #project-content after a content swap
       // (an overview or settings fragment has no collection to do it).
@@ -723,7 +746,17 @@ function projectBoard(config) {
     // lists of the task dialog and of the panel are outside that content.
     syncStatuses() {
       const island = document.getElementById('statuses-data');
-      if (island) this.statuses = JSON.parse(island.textContent);
+      // A filter swap leaves the island in place: read again, it would undo
+      // what the panel or the settings have brought since.
+      if (!island || island === statusesIsland) return;
+      statusesIsland = island;
+      this.statuses = JSON.parse(island.textContent);
+    },
+
+    // The content on screen stays: so does the view the drawer shows.
+    _onSwapAbandoned() {
+      this.collectionLoading = false;
+      this.currentView = viewFromPath(window.location.pathname);
     },
 
     _collectionSwapPending() {
@@ -867,7 +900,7 @@ function projectBoard(config) {
     },
 
     async saveOrder(statusUuid, order, landed = null, origin = null) {
-      const reorder = this._reorders.start();
+      const move = { ...origin, number: ++moveCount };
       this._ordersInFlight += 1;
       let refusal = null;
       try {
@@ -887,12 +920,19 @@ function projectBoard(config) {
       this._ordersInFlight -= 1;
       if (refusal) {
         if (window.AppAlert) AppAlert.error(refusal);
-        if (origin) unsavedMoves.push(origin);
+        if (origin) unsavedMoves.push(move);
+      } else if (origin) {
+        savedMoves.set(move.card, Math.max(move.number, savedMoves.get(move.card) || 0));
       }
-      if (!reorder.isCurrent()) return;
+      // Moves answer in any order: what to undo is known once all have.
+      if (this._ordersInFlight) return;
       // Last move first, each into the slot it left. The refresh shows the
       // server's order, but offline it never lands.
-      while (unsavedMoves.length) this._restoreDragged(unsavedMoves.pop());
+      unsavedMoves
+        .splice(0)
+        .filter(({ card, number }) => number > (savedMoves.get(card) || 0))
+        .sort((a, b) => b.number - a.number)
+        .forEach((unsaved) => this._restoreDragged(unsaved));
       this.refresh();
     },
 
@@ -930,11 +970,8 @@ function projectBoard(config) {
         })
       )
         .then(() => afterMount(restoreScroll))
-        // A request that got no answer only rejects: no ajax:error comes to
-        // drop the veil. Another swap may still be loading under it.
-        .catch(() => {
-          if (!this._collectionSwapPending()) this.collectionLoading = false;
-        });
+        // The content on screen stays, see _onSwapAbandoned().
+        .catch(() => {});
     },
 
     refresh() {
@@ -1650,20 +1687,7 @@ function projectBoard(config) {
         );
       }
       this.filters = taskFiltersFromUrl(window.location.href);
-      const path = window.location.pathname;
-      this.currentView = path.endsWith('/backlog')
-        ? 'backlog'
-        : path.endsWith('/tasks')
-          ? 'tasks'
-          : path.endsWith('/board')
-            ? 'board'
-            : path.endsWith('/settings')
-              ? 'settings'
-              : path.endsWith('/timeline')
-                ? 'timeline'
-                : path.endsWith('/analytics')
-                  ? 'analytics'
-                  : 'overview';
+      this.currentView = viewFromPath(window.location.pathname);
       const task = new URL(window.location.href).searchParams.get('task');
       if (!window.isValidUuid(task)) {
         this.panelTaskUuid = null;

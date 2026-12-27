@@ -106,9 +106,9 @@ window.attachmentInputMixin = function attachmentInputMixin(opts = {}) {
       for (const f of files) {
         if (f._preview) URL.revokeObjectURL(f._preview);
       }
-      const picked = new Set(pickedFiles.map((f) => f.uuid));
       this.pendingFiles = this.pendingFiles.filter((f) => !files.includes(f));
-      this.pendingPickedFiles = this.pendingPickedFiles.filter((f) => !picked.has(f.uuid));
+      // By entry, not by uuid: the same file may have been picked again since.
+      this.pendingPickedFiles = this.pendingPickedFiles.filter((f) => !pickedFiles.includes(f));
     },
 
     appendAttachmentsTo(formData, filesKey = 'files', uuidsKey = 'file_uuids') {

@@ -2,6 +2,7 @@
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from workspace.common.services.mentions import mentioned_users, newly_mentioned_users
@@ -102,6 +103,24 @@ def notify_comment_added(file_obj, actor, body, *, audience=None):
                 url=_file_url(file_obj),
                 actor=actor,
             )
+
+
+def edit_comment(comment, body, *, actor, audience=None):
+    """Replace the text of *comment*, and notify whoever it now mentions.
+
+    The same text is not an edit: nothing is marked, nor notified.
+    """
+    if body == comment.body:
+        return comment
+    old_body = comment.body
+    # One write with what it tells: kept without it, the text would make the
+    # retry a no-op, and nobody would hear of the mention.
+    with transaction.atomic():
+        comment.body = body
+        comment.edited_at = timezone.now()
+        comment.save(update_fields=["body", "edited_at"])
+        notify_comment_edited(comment.file, actor, old_body, body, audience=audience)
+    return comment
 
 
 def notify_comment_edited(file_obj, actor, old_body, new_body, *, audience=None):

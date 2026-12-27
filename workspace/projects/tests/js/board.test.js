@@ -531,6 +531,63 @@ test('two moves of a card lost together bring it back to its first slot', async 
   await dropRefused(offline, [['a', 's2'], ['a', 's3']]);
 });
 
+// [whether the server takes each move of the card, s1 to s2 then s2 to s3,
+//  the order it answers in, the column the card ends in]
+const OVERLAPPING_MOVES = [
+  [[false, true], [0, 1], 's3'],
+  [[false, true], [1, 0], 's3'],
+  [[true, false], [0, 1], 's2'],
+  [[true, false], [1, 0], 's2'],
+  [[false, false], [1, 0], 's1'],
+];
+
+for (const [taken, answers, column] of OVERLAPPING_MOVES) {
+  test(`moves taken: ${taken}, answered in order ${answers}: the card ends in ${column}`, async () => {
+    const { cards, zones, order } = fakeColumns({ s1: ['a'], s2: [], s3: [] });
+    const pending = [];
+    ctx.AppAlert = { error: () => {} };
+    ctx.fetch = () =>
+      new Promise((resolve) => {
+        const ok = taken[pending.length];
+        pending.push(() => resolve({ ok, status: ok ? 200 : 403, json: async () => ({}) }));
+      });
+    const board = panelBoard();
+    let refreshes = 0;
+    board.refresh = () => refreshes++;
+    const saves = ['s2', 's3'].map((status) => {
+      board.onDragStart(dragEvent(cards.a, 0), 'a');
+      return board.onDrop(dragEvent(zones[status], 0), status);
+    });
+    for (const index of answers) {
+      pending[index]();
+      await saves[index];
+    }
+    assert.deepStrictEqual(order(column), ['a']);
+    assert.equal(refreshes, 1);
+  });
+}
+
+test('syncStatuses reads an island once, and the next one', () => {
+  const board = panelBoard();
+  const island = (name) => ({ textContent: JSON.stringify([{ uuid: 's1', name }]) });
+  const names = () => Array.from(board.statuses, (s) => s.name);
+  const getElementById = ctx.document.getElementById;
+  try {
+    let current = island('To do');
+    ctx.document.getElementById = () => current;
+    board.syncStatuses();
+    assert.deepStrictEqual(names(), ['To do']);
+    board.statuses = [{ uuid: 's1', name: 'Next' }];
+    board.syncStatuses();
+    assert.deepStrictEqual(names(), ['Next']);
+    current = island('Later');
+    board.syncStatuses();
+    assert.deepStrictEqual(names(), ['Later']);
+  } finally {
+    ctx.document.getElementById = getElementById;
+  }
+});
+
 test('dropping a card back on its own slot saves nothing', async () => {
   const { cards, zones } = fakeColumns({ s1: ['a', 'b'] });
   const board = panelBoard();

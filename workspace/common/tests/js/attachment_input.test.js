@@ -212,3 +212,12 @@ test('dropAttachments leaves what was staged since', () => {
   assert.deepEqual(Array.from(comp.pendingFiles, (f) => f.name), ['b.txt']);
   assert.deepEqual(Array.from(comp.pendingPickedFiles, (f) => f.uuid), ['w2']);
 });
+
+test('dropAttachments leaves a file picked again since', () => {
+  const { comp } = make();
+  comp.pendingPickedFiles.push({ uuid: 'w1' });
+  const sent = comp.stagedAttachments();
+  comp.pendingPickedFiles = [{ uuid: 'w1' }];
+  comp.dropAttachments(sent);
+  assert.deepEqual(Array.from(comp.pendingPickedFiles, (f) => f.uuid), ['w1']);
+});

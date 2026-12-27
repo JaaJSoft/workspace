@@ -219,6 +219,23 @@ class TaskCommentApiTests(ProjectTestMixin, APITestCase):
                 self.assertIsNone(comment.edited_at)
                 announce.assert_not_called()
 
+    def test_an_edit_whose_mentions_fail_is_not_kept(self):
+        comment = self._create_comment(self.member, body="before")
+        self.client.force_authenticate(self.member)
+        url = f"/api/v1/projects/comments/{comment.uuid}"
+        service = "workspace.projects.services.comments"
+        with (
+            patch(f"{service}.notify_comment_edited", side_effect=RuntimeError),
+            self.assertRaises(RuntimeError),
+        ):
+            self.client.patch(url, {"body": "after"}, format="json")
+        comment.refresh_from_db()
+        self.assertEqual(comment.body, "before")
+
+        with patch(f"{service}.announce") as announce:
+            self.client.patch(url, {"body": "after"}, format="json")
+        announce.assert_called_once()
+
     def test_non_author_cannot_edit(self):
         comment = self._create_comment(self.member)
         self.client.force_authenticate(self.admin)

@@ -25,6 +25,13 @@ async function settingsRequest(component, url, options) {
   }
 }
 
+// Puts the stored date back in an input whose change was refused: its binding
+// writes it when the stored date changes, and it did not. A date typed since
+// is left to its own request.
+function restoreDateInput(input, typed, stored) {
+  if (input.value === typed) input.value = stored || '';
+}
+
 // Loads a section's rows. `loaded` stays false when they could not be read:
 // an empty section then means "unknown", not "none".
 async function loadSettingsItems(component, url, failure) {
@@ -898,7 +905,7 @@ function projectEpics(config) {
       if (this.editing !== epic.uuid) return;
       const name = this.editName.trim();
       if (!name || name === epic.name) {
-        this.closeEdit(epic);
+        this.closeEdit(epic, 'editing');
         return;
       }
       try {
@@ -908,17 +915,17 @@ function projectEpics(config) {
           body: JSON.stringify({ name: name }),
         });
         epic.name = name;
-        this.closeEdit(epic);
+        this.closeEdit(epic, 'editing');
       } catch (e) {
         this.error = e.message;
       }
     },
 
-    // Closes the editors of this epic only: another row's may have been
-    // opened since. The rows then take the order held back meanwhile.
-    closeEdit(epic) {
-      if (this.editing === epic.uuid) this.editing = null;
-      if (this.editingDesc === epic.uuid) this.editingDesc = null;
+    // Closes one editor ('editing' for the name, 'editingDesc') of this epic
+    // only: another may have been opened since. The rows then take the order
+    // held back meanwhile.
+    closeEdit(epic, editor) {
+      if (this[editor] === epic.uuid) this[editor] = null;
       this.sortEpics();
       this.syncBoardEpics();
     },
@@ -932,7 +939,7 @@ function projectEpics(config) {
       if (this.editingDesc !== epic.uuid) return;
       const description = this.descDraft.trim();
       if (description === (epic.description || '')) {
-        this.closeEdit(epic);
+        this.closeEdit(epic, 'editingDesc');
         return;
       }
       try {
@@ -944,7 +951,7 @@ function projectEpics(config) {
         epic.description = description;
         // Only a successful save closes the editor: on failure the open
         // textarea is what keeps the user's draft from being lost.
-        this.closeEdit(epic);
+        this.closeEdit(epic, 'editingDesc');
       } catch (e) {
         this.error = e.message;
       }
@@ -995,9 +1002,7 @@ function projectEpics(config) {
         this.syncBoardEpics();
       } catch (e) {
         this.error = e.message;
-        // The binding writes the input when the stored date changes, and it
-        // did not. A date typed since is left to its own request.
-        if (input.value === typed) input.value = epic.target_date || '';
+        restoreDateInput(input, typed, epic.target_date);
       }
     },
 
@@ -1226,19 +1231,18 @@ function projectSprints(config) {
       }
     },
 
-    async setDate(sprint, field, value) {
+    async setDate(sprint, field, input) {
+      const typed = input.value;
       try {
         await this.request(projectRowUrl('sprints', sprint.uuid), {
           method: 'PATCH',
           headers: settingsHeaders(),
-          body: JSON.stringify({ [field]: value || null }),
+          body: JSON.stringify({ [field]: typed || null }),
         });
-        sprint[field] = value || null;
+        sprint[field] = typed || null;
       } catch (e) {
         this.error = e.message;
-        // Refetch from server truth: the rejected date input would
-        // otherwise keep displaying the refused value.
-        await this.load();
+        restoreDateInput(input, typed, sprint[field]);
       }
     },
 

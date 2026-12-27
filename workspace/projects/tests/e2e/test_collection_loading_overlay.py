@@ -12,6 +12,7 @@ panel) must leave the overlay alone.
 
 from __future__ import annotations
 
+import re
 import time
 
 from playwright.sync_api import expect
@@ -109,6 +110,36 @@ class CollectionLoadingOverlayTests(PlaywrightTestCase):
         held[0].fulfill(status=500, body="boom")
         expect(overlay).to_be_hidden()
         expect(self.page.locator("[data-task-uuid]")).to_have_count(1)
+
+    def test_overlay_clears_when_a_filter_request_gets_no_answer(self):
+        overlay = self._open_board()
+
+        held = self._hold_fragment_requests("**/board*")
+        self._search("brief")
+        self._wait_for(held)
+        expect(overlay).to_be_visible()
+
+        held[0].abort()
+        expect(overlay).to_be_hidden()
+        expect(self.page.locator("[data-task-uuid]")).to_have_count(1)
+
+    def test_a_view_that_gets_no_answer_leaves_the_board_as_it_was(self):
+        overlay = self._open_board()
+        board_link = self.page.locator(r'a[x-target\.push][href$="/board"]')
+        backlog_link = self.page.locator(r'a[x-target\.push][href$="/backlog"]')
+        active = re.compile(r"(^| )text-module( |$)")
+        expect(board_link).to_have_class(active)
+
+        held = self._hold_fragment_requests("**/backlog*")
+        backlog_link.click()
+        self._wait_for(held)
+        expect(overlay).to_be_visible()
+
+        held[0].abort()
+        expect(overlay).to_be_hidden()
+        self.assertTrue(self.page.url.endswith("/board"))
+        expect(board_link).to_have_class(active)
+        expect(backlog_link).not_to_have_class(active)
 
     def test_overlay_covers_a_view_navigation_then_clears(self):
         # A drawer link swaps the whole #project-content, collection

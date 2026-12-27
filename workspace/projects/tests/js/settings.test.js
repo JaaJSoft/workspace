@@ -1118,6 +1118,44 @@ test('epics wait for the open editor to close before they are sorted again', asy
   c.editName = 'Zulu';
   await c.saveEdit(alpha);
   assert.deepStrictEqual(Array.from(c.items, (e) => e.name), ['Zulu', 'Beta']);
-  c.closeEdit(beta);
+  c.closeEdit(beta, 'editing');
   assert.deepStrictEqual(Array.from(c.items, (e) => e.name), ['Beta', 'Zulu']);
+});
+
+// [the first editor: its opening, its save, its draft, then the one opened meanwhile]
+const EPIC_EDITORS = [
+  ['startEdit', 'saveEdit', 'editName', 'startDescEdit', 'editingDesc', 'descDraft'],
+  ['startDescEdit', 'saveDescEdit', 'descDraft', 'startEdit', 'editing', 'editName'],
+];
+
+for (const [start, save, draft, startOther, otherEditor, otherDraft] of EPIC_EDITORS) {
+  test(`projectEpics.${save} leaves the other editor of the same epic open`, async () => {
+    const c = ctx().projectEpics({ apiBase: '/x' });
+    let answer;
+    c.request = () => new Promise((resolve) => (answer = resolve));
+    const epic = { uuid: 'a', name: 'Launch', description: 'Soon' };
+    c[start](epic);
+    c[draft] = 'Changed';
+    const saving = c[save](epic);
+    c[startOther](epic);
+    c[otherDraft] = 'half-ty';
+    answer();
+    await saving;
+    assert.equal(c[otherEditor], 'a');
+    assert.equal(c[otherDraft], 'half-ty');
+  });
+}
+
+test('a refused sprint date gives the input its stored date back', async () => {
+  for (const field of ['start_date', 'end_date']) {
+    const c = ctx().projectSprints({ apiBase: '/x' });
+    c.request = async () => { throw new Error('Request failed.'); };
+    const sprint = { uuid: 's1', start_date: '2026-10-01', end_date: '2026-10-14' };
+    const stored = sprint[field];
+    const input = { value: '2026-12-25' };
+    await c.setDate(sprint, field, input);
+    assert.equal(input.value, stored);
+    assert.equal(sprint[field], stored);
+    assert.equal(c.error, 'Request failed.');
+  }
 });

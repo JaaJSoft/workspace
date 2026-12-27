@@ -638,7 +638,7 @@
                   x-model="editName"
                   maxlength="100"
                   @keydown.enter.prevent="saveEdit(epic)"
-                  @keydown.escape="editName = epic.name; closeEdit(epic)"
+                  @keydown.escape="editName = epic.name; closeEdit(epic, 'editing')"
                   @blur="saveEdit(epic)"
                   x-init="$el.focus()"
                 />
@@ -746,7 +746,7 @@
                 class="textarea textarea-sm text-xs w-full"
                 rows="2"
                 x-model="descDraft"
-                @keydown.escape="descDraft = epic.description || ''; closeEdit(epic)"
+                @keydown.escape="descDraft = epic.description || ''; closeEdit(epic, 'editingDesc')"
                 @blur="saveDescEdit(epic)"
                 x-init="$el.focus()"
               ></textarea>

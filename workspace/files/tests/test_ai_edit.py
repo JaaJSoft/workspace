@@ -140,6 +140,11 @@ class AIEditCase(APITestCase):
             f"/api/v1/files/{self.file.uuid}/{path}", fields, format="multipart"
         )
 
+    def _done(self, response):
+        """The task an accepted request started, once its worker ran."""
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        return self.client.get(f"/api/v1/ai/tasks/{response.json()['uuid']}").json()
+
 
 @override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
 class AIEditEndpointTests(AIEditCase):
@@ -153,11 +158,6 @@ class AIEditEndpointTests(AIEditCase):
 
     def _edit(self, **fields):
         return self._post("ai-edit", **fields)
-
-    def _done(self, response):
-        """The task an accepted request started, once its worker ran."""
-        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        return self.client.get(f"/api/v1/ai/tasks/{response.json()['uuid']}").json()
 
     def _picture_of(self, task):
         response = self.client.get(task["content_url"])
@@ -346,10 +346,6 @@ class AIEditPromptEndpointTests(AIEditCase):
         self.refine = patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _done(self, response):
-        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        return self.client.get(f"/api/v1/ai/tasks/{response.json()['uuid']}").json()
-
     def test_the_prompt_comes_back_reworded(self):
         task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
         self.assertEqual(task["result"], "Remove the man in red.")
@@ -363,6 +359,15 @@ class AIEditPromptEndpointTests(AIEditCase):
             file=SimpleUploadedFile("edit.png", picture_bytes(size=(50, 50))),
         )
         self.assertEqual(opened(self.refine.call_args[0][0]).size, (50, 50))
+
+    def test_the_picture_of_a_task_that_never_ran_goes_with_its_row(self):
+        with patch("workspace.ai.tasks.images.image_edit.delay"):
+            task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        name = image_edit_blobs.source_name(task["uuid"])
+        self.assertTrue(default_storage.exists(name))
+        with self.captureOnCommitCallbacks(execute=True):
+            AITask.objects.get(pk=task["uuid"]).delete()
+        self.assertFalse(default_storage.exists(name))
 
     def test_a_vision_model_that_fails_fails_the_task(self):
         self.refine.side_effect = PromptRefinementError("down")

@@ -33,6 +33,10 @@ msgstr ""
 "Votre demande n’a pas pu être améliorée : elle a été utilisée telle quelle."
 
 #: ui/static/files/ui/js/ai_image_edit.js
+msgid "The image model took too long to answer."
+msgstr "Le modèle d’image a mis trop de temps à répondre."
+
+#: ui/static/files/ui/js/ai_image_edit.js
 msgid "The image could not be edited."
 msgstr "L’image n’a pas pu être retouchée."
 

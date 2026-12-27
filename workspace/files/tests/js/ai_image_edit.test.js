@@ -73,7 +73,7 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
   component.zoomLevel = 1;
   component.$nextTick = () => {};
   component.aiOpen = true;
-  return { component, calls, reads, seen };
+  return { component, calls, reads, pictures, seen };
 }
 
 function drawing(call) {
@@ -274,5 +274,52 @@ test('a task still under way is read until it ends', async () => {
 
   assert.deepStrictEqual(Array.from(reads), ['/api/v1/ai/tasks/t', '/api/v1/ai/tasks/t']);
   assert.equal(component.aiError, 'Refused.');
+  assert.equal(component.aiStage, null);
+});
+
+// A server that keeps the task `running` for `reads` reads, then says `end`.
+function slow(reads, end) {
+  let left = reads;
+  return (call) => {
+    if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+    left -= 1;
+    return left >= 0 ? answer({ uuid: 't', status: 'running' }) : end();
+  };
+}
+
+test('a task that completes after a while gives its picture', async () => {
+  const pictured = () => answer({ uuid: 't', status: 'completed', content_url: 'content:late' });
+  const { component, reads, pictures } = viewer({ refine: false, serve: slow(2, pictured) });
+  pictures.set('content:late', { picture: 'late' });
+  await generate(component, 'something');
+
+  assert.equal(component.aiVersions.length, 1);
+  assert.equal(reads.at(-1), 'content:late');
+});
+
+test('a read that gets no response is asked again, a few times', async () => {
+  for (const [misses, error] of [[5, 'Refused.'], [6, 'The image could not be edited.']]) {
+    let left = misses;
+    const { component } = viewer({
+      refine: false,
+      serve: (call) => {
+        if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+        left -= 1;
+        if (left >= 0) throw new TypeError('offline');
+        return answer({ uuid: 't', status: 'failed', error: 'Refused.' });
+      },
+    });
+    await generate(component, 'something');
+
+    assert.equal(component.aiError, error);
+  }
+});
+
+test('a task nobody finishes is given up on', async () => {
+  const { component, reads } = viewer({ refine: false, serve: slow(Infinity) });
+  await generate(component, 'something');
+
+  assert.equal(reads.length, 601);
+  assert.equal(component.aiError, 'The image model took too long to answer.');
   assert.equal(component.aiStage, null);
 });

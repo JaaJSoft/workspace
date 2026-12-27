@@ -43,6 +43,10 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
 
   // How often a task is read again while a worker draws.
   const POLL_MS = 1000;
+  // Ten minutes of reads: past that, no worker is going to answer.
+  const POLL_LIMIT = 600;
+  // Reads in a row that may not reach the server before the edit is given up.
+  const POLL_MISSES = 5;
 
   function pause(signal) {
     return new Promise((resolve) => {
@@ -70,15 +74,24 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
   // Error worded for the user.
   async function completed(name, body, signal, fallback) {
     let resp = await post(endpoint(name), body, signal);
-    while (resp && resp.ok) {
-      const task = await resp.json();
-      if (task.status === 'completed') return task;
-      if (task.status === 'failed') throw new Error(task.error || fallback);
+    let task = null;
+    let misses = 0;
+    for (let reads = 0; reads <= POLL_LIMIT; reads += 1) {
+      if (resp && resp.ok) {
+        task = await resp.json();
+        misses = 0;
+        if (task.status === 'completed') return task;
+        if (task.status === 'failed') throw new Error(task.error || fallback);
+      } else {
+        misses += 1;
+        // Only a read that got no response is worth asking again.
+        if (resp || !task || misses > POLL_MISSES) throw await refusal(resp, fallback);
+      }
       await pause(signal);
       signal.throwIfAborted();
       resp = await read('/api/v1/ai/tasks/' + task.uuid, signal);
     }
-    throw await refusal(resp, fallback);
+    throw new Error(gettext('The image model took too long to answer.'));
   }
 
   function measure(url) {
@@ -233,6 +246,7 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
         if (this.aiSize) body.append('size', this.aiSize);
         const failed = gettext('The image could not be edited.');
         const task = await completed('ai-edit', body, own.signal, failed);
+        if (!task.content_url) throw new Error(failed);
         const picture = await read(task.content_url, own.signal);
         if (!picture || !picture.ok) throw await refusal(picture, failed);
         await this._aiAdd(await picture.blob(), { prompt, sent: told, from }, own.signal);

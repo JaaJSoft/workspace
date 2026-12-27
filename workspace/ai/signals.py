@@ -12,7 +12,10 @@ from .services.image_edit_blobs import delete_task_pictures
 def handle_task_deleted(sender, instance, origin, **kwargs):
     """A task has no service that deletes it: the nightly purge and the admin
     both end here."""
-    if instance.task_type == AITask.TaskType.IMAGE_EDIT:
+    if instance.task_type in (
+        AITask.TaskType.IMAGE_EDIT,
+        AITask.TaskType.IMAGE_PROMPT,
+    ):
         # Taken off the instance once the deletion ends.
         pk = instance.pk
         transaction.on_commit(lambda: delete_task_pictures(pk))

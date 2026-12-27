@@ -279,8 +279,11 @@ to whoever may edit the file, not to someone it is shared with.
 - The file never changes: each edit is a version to compare with the original,
   refine or save as a copy next to it.
 
-Through the API, `POST /api/v1/files/{uuid}/ai-edit` answers the edited picture
-and `POST /api/v1/files/{uuid}/ai-edit-prompt` the reworded prompt.
+Through the API, `POST /api/v1/files/{uuid}/ai-edit` and
+`POST /api/v1/files/{uuid}/ai-edit-prompt` answer 202 with an AI task, run by a
+worker. Read `GET /api/v1/ai/tasks/{uuid}` until it is `completed` or `failed`:
+the reworded prompt is its `result`, the edited picture is at its
+`content_url`, kept for about a day.
 
 ### Voice
 

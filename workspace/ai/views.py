@@ -23,7 +23,7 @@ from rest_framework.response import Response
 
 from workspace.common.exceptions import Unavailable
 from workspace.common.views import taken_value_refused
-from workspace.files.queries import reachable_files
+from workspace.files.queries import reachable_among
 
 from .filters import MemoryFilter, TaskFilter
 from .models import AITask, UserMemory
@@ -139,9 +139,7 @@ class TaskContentView(TaskRowsMixin, GenericAPIView):
             or task.status != AITask.Status.COMPLETED
             # The picture is drawn from the file's: no access to one, none to
             # the other.
-            or not reachable_files(request.user)
-            .filter(pk=task.input_data["file"])
-            .exists()
+            or not reachable_among(request.user, [task.input_data["file"]])
         ):
             raise NotFound()
         try:

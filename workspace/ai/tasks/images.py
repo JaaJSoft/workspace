@@ -16,10 +16,10 @@ logger = logging.getLogger(__name__)
 def _may_still_edit(owner, file_uuid):
     """Asked again when the task runs: access can be lost while it waits."""
     from workspace.files.actions import ActionRegistry
-    from workspace.files.queries import get_permission, reachable_files
+    from workspace.files.queries import get_permission, reachable_among
     from workspace.files.services.scanning.policy import blocked_reason
 
-    node = reachable_files(owner).filter(pk=file_uuid).first()
+    node = next(iter(reachable_among(owner, [file_uuid])), None)
     return (
         owner.is_active
         and node is not None

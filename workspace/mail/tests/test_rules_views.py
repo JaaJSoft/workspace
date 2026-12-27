@@ -7,6 +7,7 @@ from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
+from workspace.common.tests.meanwhile import written_meanwhile
 from workspace.common.tests.races import another_connection_waits_on_a_lock, in_thread
 from workspace.mail.models import (
     MailAccount,
@@ -15,6 +16,7 @@ from workspace.mail.models import (
     MailRule,
     MailRuleLog,
 )
+from workspace.mail.serializers import MailRuleSerializer
 from workspace.mail.services.rules.patterns import MAX_PATTERN_LENGTH
 
 User = get_user_model()
@@ -143,6 +145,54 @@ class MailRuleCRUDTests(_Base):
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertEqual(resp.data["position"], 2)
 
+    def test_the_first_rule_of_an_account_is_at_position_0(self):
+        MailRule.objects.create(account=self.other_account, name="r", position=4)
+
+        self.assertEqual(self._create().data["position"], 0)
+
+    def test_a_new_rule_runs_last_after_earlier_ones_were_deleted(self):
+        for position, name in enumerate("abc"):
+            MailRule.objects.create(account=self.account, name=name, position=position)
+        MailRule.objects.filter(name__in=["a", "b"]).delete()
+
+        resp = self._create(name="d")
+
+        self.assertEqual(resp.status_code, 201, resp.data)
+        listed = self.client.get(f"/api/v1/mail/rules?account={self.account.uuid}")
+        self.assertEqual([rule["name"] for rule in listed.data], ["c", "d"])
+
+    def test_a_text_condition_without_a_value_is_refused(self):
+        blank = [
+            {"field": "from", "op": op, "value": value}
+            for op in (
+                "contains",
+                "equals",
+                "starts_with",
+                "ends_with",
+                "matches_regex",
+            )
+            for value in ("", "  ")
+        ]
+        blank += [
+            {"field": "from", "op": "in_list", "value": value}
+            for value in ([], ["a@x.com", ""])
+        ]
+        blank.append({"type": "any", "conditions": [FROM_NEWS, blank[0]]})
+        for conditions in blank:
+            with self.subTest(conditions=conditions):
+                resp = self._create(conditions=conditions, actions=[{"type": "delete"}])
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(
+                    resp.data,
+                    {"conditions": ["Give each text condition a value to look for."]},
+                )
+        self.assertFalse(MailRule.objects.exists())
+
+    def test_a_condition_that_takes_no_value_needs_none(self):
+        resp = self._create(conditions={"field": "is_starred", "op": "is_true"})
+
+        self.assertEqual(resp.status_code, 201, resp.data)
+
     def test_create_final_rule_persists_it(self):
         resp = self._create(is_final=True)
         self.assertEqual(resp.status_code, 201, resp.data)
@@ -238,6 +288,18 @@ class MailRuleCRUDTests(_Base):
 
         rule.refresh_from_db()
         self.assertEqual((rule.name, rule.match_count), ("new", 7))
+
+    def test_a_rule_deleted_meanwhile_answers_404(self):
+        rule = MailRule.objects.create(account=self.account, name="r")
+
+        with written_meanwhile(
+            MailRuleSerializer, lambda: MailRule.objects.filter(pk=rule.pk).delete()
+        ):
+            resp = self.client.patch(
+                f"/api/v1/mail/rules/{rule.uuid}", {"name": "new"}, format="json"
+            )
+
+        self.assertEqual(resp.status_code, 404)
 
     def test_the_account_of_a_rule_cannot_be_changed(self):
         second = _account(self.user, "a@x.com")
@@ -733,6 +795,45 @@ class MailRuleCreateRaceTests(TransactionTestCase):
         self.assertEqual(
             dict(MailRule.objects.values_list("name", "position")),
             {"first": 0, "other": 1, "mine": 2},
+        )
+
+    def test_a_reorder_waits_for_the_create_in_flight_and_sees_its_rule(self):
+        user = User.objects.create_user(username="racer", password="p")
+        account = _account(user, "r@x.com")
+        # Rules older than the positions: all at 0, so a create takes the 1.
+        rules = [
+            MailRule.objects.create(account=account, name=name, position=0)
+            for name in "abc"
+        ]
+        inserted, reordering = threading.Event(), threading.Event()
+        outcome = {}
+
+        def create_in_flight():
+            with transaction.atomic():
+                list(MailAccount.objects.select_for_update().filter(pk=account.pk))
+                MailRule.objects.create(account=account, name="new", position=1)
+                inserted.set()
+                reordering.wait(5)
+                outcome["reorder_waited"] = another_connection_waits_on_a_lock()
+
+        thread = in_thread(create_in_flight)
+        self.assertTrue(inserted.wait(5))
+        reordering.set()
+        client = APIClient()
+        client.force_authenticate(user)
+        resp = client.post(
+            "/api/v1/mail/rules/reorder",
+            {"uuids": [str(rule.uuid) for rule in rules]},
+            format="json",
+        )
+        thread.join()
+
+        # The order asked leaves the new rule out, which would run before "c".
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(outcome, {"reorder_waited": True})
+        self.assertEqual(
+            dict(MailRule.objects.values_list("name", "position")),
+            {"a": 0, "b": 0, "c": 0, "new": 1},
         )
 
 

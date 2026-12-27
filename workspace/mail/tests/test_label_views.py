@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
+from workspace.common.tests.meanwhile import written_meanwhile
 from workspace.mail.models import (
     MailAccount,
     MailFolder,
@@ -120,6 +121,18 @@ class MailLabelCRUDTests(TestCase):
         self.assertIn("name", resp.data)
         label.refresh_from_db()
         self.assertEqual(label.name, "Mine")
+
+    def test_a_label_deleted_meanwhile_answers_404(self):
+        label = MailLabel.objects.create(owner=self.user, name="Mine")
+
+        with written_meanwhile(
+            MailLabelSerializer, lambda: MailLabel.objects.filter(pk=label.pk).delete()
+        ):
+            resp = self.client.patch(
+                f"/api/v1/mail/labels/{label.uuid}", {"name": "New"}, format="json"
+            )
+
+        self.assertEqual(resp.status_code, 404)
 
     def _taken_meanwhile(self, name):
         """Another request creates *name* once this one checked it was free."""

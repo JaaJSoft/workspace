@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from workspace.common.tests.meanwhile import written_meanwhile
 from workspace.projects.models import Project
 from workspace.projects.serializers import TaskStatusSerializer
 from workspace.projects.services.projects import (
@@ -14,7 +15,7 @@ from workspace.projects.services.projects import (
 from workspace.projects.services.statuses import reorder_statuses
 from workspace.projects.services.tasks import create_task
 
-from .base import ProjectTestMixin, written_meanwhile
+from .base import ProjectTestMixin
 
 
 class StatusCreateApiTests(ProjectTestMixin, APITestCase):

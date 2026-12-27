@@ -6,6 +6,7 @@ from knox.models import AuthToken
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from workspace.common.tests.meanwhile import written_meanwhile
 from workspace.projects.models import Project, Sprint, Task, TaskEvent
 from workspace.projects.serializers import SprintCompleteSerializer, SprintSerializer
 from workspace.projects.services.projects import create_project
@@ -18,7 +19,7 @@ from workspace.projects.services.tasks import create_task
 from workspace.projects.views.sprints import SprintDetailView
 from workspace.users.services.settings import set_setting
 
-from .base import ProjectTestMixin, written_meanwhile
+from .base import ProjectTestMixin
 
 
 class ScrumProjectMixin(ProjectTestMixin):

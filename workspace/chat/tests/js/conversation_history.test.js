@@ -32,7 +32,7 @@ function buildApp({ pathname = '/chat', returnToStepsBack = false, fetch = null 
   Object.assign(app, {
     refreshConversationList() {},
     messageBody: '',
-    pendingFiles: [],
+    clearAttachments() {},
     $nextTick: async (fn) => {
       if (fn) fn();
     },

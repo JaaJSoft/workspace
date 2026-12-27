@@ -388,14 +388,9 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       this.editingMessageUuid = null;
       this.replyingTo = null;
       this.messageBody = this._restoreDraft(conv.uuid);
-      // Revoke any object URLs from previous pending file previews so
-      // dropped attachments don't leak blob:// URLs across conversation
-      // switches (image / video previews allocate a URL via
-      // URL.createObjectURL in input.js addFiles).
-      for (const f of this.pendingFiles || []) {
-        if (f._preview) URL.revokeObjectURL(f._preview);
-      }
-      this.pendingFiles = [];
+      // Attachments belong to the conversation they were added in: left
+      // staged, they would go out with the next message, to other people.
+      this.clearAttachments();
       // A recording belongs to the conversation it was made in: sendRecording
       // would otherwise post it to the newly selected one, and an in-progress
       // recording would keep the microphone hot across the switch. Optional

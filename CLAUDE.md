@@ -160,6 +160,21 @@ PR descriptions must follow the structure of `.github/PULL_REQUEST_TEMPLATE.md` 
 
 Any PR that touches what a user sees (templates, Tailwind/daisyUI classes, Alpine components, JS that changes rendering, new pages or dialogs) **must** carry screenshots of the real result in its `Screenshots` section, looked at one by one before they are attached: 1280x900, plus a mobile width when the layout is responsive, before/after when it fixes something visual, both themes when it involves colours. They go on the shared branch `pr-assets`, under `pr-<n>/`, never in the feature branch. The `attaching-screenshots` skill has the recipe. A pure backend PR drops the section.
 
+### Opening and Following a PR
+
+**When to open one:**
+
+- **An issue handed over, even as a bare link or number, is a request to fix it**, all the way to a pull request whose body closes it (`Closes #<n>`). Only a message that asks something else about the issue (an opinion, a plan, a triage) stops short of it.
+- **Without an issue, it is a judgement call**: open one when the context makes it the logical end of the work (a finished fix or feature, ready to be reviewed), not for a question, a trial, or work the user is still shaping. When none is opened, say where the change stands.
+
+**Every pull request opened or pushed to is then followed, without the user asking.** The watch and the scheduled relaunch below are their standing request:
+
+1. Watch it as soon as it is pushed: `watch_pull_request` where the session has it. A wake-up is there to be acted on: fix what CI or a review found, push, answer the thread.
+2. **CodeRabbit is often rate limited**: its summary comment, or its reply to a command, then says "Review limit reached" or "included review limit is currently reached", and in how many minutes the next review is available. Its check still completes, as neutral, so green checks do not mean it reviewed. Look for that message at each wake-up, and before saying the PR is ready.
+3. When it is there, schedule one relaunch in this same thread (`schedule_task`, type `once`) for two minutes after the time it gives, counted from when CodeRabbit wrote it: the end of its check on the head commit, or the creation of its reply. With no time given, one hour. A PR never has two relaunches pending.
+4. When the relaunch runs, read the PR again first. **Merged or closed: post nothing and stop.** Head commit already reviewed, or a review in progress: nothing to post either. Otherwise comment `@coderabbitai review`, that text alone, and if the answer is another limit, go back to step 3.
+5. Once the PR is merged or closed, delete the relaunch still pending.
+
 ### Backward Compatibility
 
 By default, do not preserve backward compatibility. In doubt, ask the user.

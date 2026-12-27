@@ -73,6 +73,7 @@ class ActionRegistryTests(TestCase):
             "copy",
             "paste_into",
             "edit_image",
+            "ai_edit_image",
             "extract",
             "optimize",
             "properties",

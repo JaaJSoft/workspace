@@ -4,13 +4,14 @@ const { loadScript } = require('../../../common/tests/js/loader');
 
 const ctx = loadScript('workspace/files/ui/static/files/ui/js/context_menu.js');
 
-test('rotate and crop is left to the viewer, out of the file menu', () => {
+test('what only the viewer does is left to the viewer, out of the file menu', () => {
   const menu = ctx.contextMenu();
   menu.nodeData = {
     actions: [
       { id: 'view', category: 'open' },
       { id: 'copy', category: 'edit' },
       { id: 'edit_image', category: 'edit' },
+      { id: 'ai_edit_image', category: 'edit' },
       { id: 'delete', category: 'danger' },
     ],
   };

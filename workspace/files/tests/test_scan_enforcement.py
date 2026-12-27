@@ -17,6 +17,7 @@ from workspace.files.services.search_index import index_file
 from workspace.files.services.transfers import Outcome, copy_item
 from workspace.files.tests.operations import outcome_of, run_operation
 from workspace.files.tests.test_actions import actions_of
+from workspace.photos.tests.images import png_bytes
 
 User = get_user_model()
 BLOCKING = {
@@ -415,7 +416,7 @@ class AiEnforcementTests(APITestCase):
             type="png",
             category="image",
         )
-        self.file.content.save("photo.png", ContentFile(b"\x89PNG\r\n\x1a\nfake"))
+        self.file.content.save("photo.png", ContentFile(png_bytes()))
         FileScan.objects.create(
             file=self.file,
             status=FileScan.Status.INFECTED,

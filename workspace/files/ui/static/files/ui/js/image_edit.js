@@ -100,6 +100,22 @@ window.imageEdit = {
     };
   },
 
+  // layout() behind another picture of the same scene, shown in a frame of
+  // frameWidth x frameHeight: the image fills it, centred, whatever its own
+  // proportions, so the two line up as well as they can.
+  coverLayout(width, height, edit, frameWidth, frameHeight) {
+    const shown = this.shownSize(width, height, edit);
+    const scale = Math.max(frameWidth / shown.width, frameHeight / shown.height);
+    const covering = this.layout(width, height, edit, scale);
+    return {
+      ...covering,
+      frameWidth,
+      frameHeight,
+      left: covering.left + (frameWidth - covering.frameWidth) / 2,
+      top: covering.top + (frameHeight - covering.frameHeight) / 2,
+    };
+  },
+
   // The crop `rect` once `handle` ('move', or the sides it holds: 'n', 'se'...)
   // moved by dx, dy (fractions of the image). The rectangle stays inside the
   // image and no narrower than MIN_CROP.

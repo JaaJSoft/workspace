@@ -39,8 +39,9 @@
     {# Before Alpine: its popstate listener must run ahead of alpine-ajax's. #}
     <script src="{% static 'ui/js/nav_history.js' %}"></script>
     <script src="{% static 'files/ui/js/folder_nav.js' %}"></script>
-    {# The image viewer's rotation and crop geometry: any page may open the viewer. #}
+    {# The image viewer's crop geometry and AI edit: any page may open the viewer. #}
     <script src="{% static 'files/ui/js/image_edit.js' %}"></script>
+    <script src="{% static 'files/ui/js/ai_image_edit.js' %}"></script>
     {# A shared note may embed files: their <file-preview> shows a placeholder here. #}
     <script src="{% static 'ui/js/file_preview.js' %}"></script>
     {# The note editor recognises an embed by its file's uuid. #}

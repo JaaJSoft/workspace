@@ -1,23 +1,20 @@
 {% load i18n static %}
-{% translate "Edit %(current)s of %(total)s" as edit_counter_label %}
 {% translate "Someone else is editing this file." as edit_locked_message %}
 {% translate "The edit could not be saved." as edit_not_saved_message %}
-{% translate "Edit failed (HTTP %(status)s)" as ai_edit_failed_message %}
-{% translate "Save failed" as save_failed_message %}
-{% translate 'e.g. "remove the background", "make it brighter"' as edit_prompt_placeholder %}
 <!-- Image Viewer -->
 <div
   class="flex flex-col h-full"
   x-data="imageViewerData()"
   x-effect="_announce()"
   @keydown.window="onShortcut($event)"
+  @viewer-leaving.window="if ($el.closest('#' + $event.detail.panel)) aiHoldLeave($event.detail.holds)"
 >
   {{ image_edit|json_script:"image-viewer-edit-data" }}
   {% include "files/ui/viewers/new_tab_marker.html" %}
   <!-- Toolbar -->
   <div
     class="flex flex-wrap items-center justify-center gap-1 sm:gap-2 p-2 sm:p-4 bg-base-100 border-b border-base-300"
-    x-show="!editing"
+    x-show="!editing && !aiOpen"
     data-viewer-toolbar
   >
     <button
@@ -66,7 +63,6 @@
         type="button"
         class="btn btn-sm btn-ghost"
         @click="startEditing()"
-        :disabled="!!editPreview"
         title="{% translate 'Rotate and crop' %}"
         data-testid="image-edit-start"
       >
@@ -78,10 +74,10 @@
       <div class="divider divider-horizontal mx-2 max-sm:hidden"></div>
       <button
         type="button"
-        class="btn btn-sm"
-        :class="editMode ? 'btn-module' : 'btn-ghost'"
-        @click="toggleEditMode()"
+        class="btn btn-sm btn-ghost"
+        @click="openAiEdit()"
         title="{% translate 'AI Edit' %}"
+        data-testid="ai-edit-start"
       >
         <i data-lucide="wand-2" class="w-4 h-4"></i>
         <span class="hidden sm:inline">{% translate "AI Edit" %}</span>
@@ -152,11 +148,15 @@
     </div>
   {% endif %}
 
-  <!-- Main content: image + edit panel -->
-  <div class="flex-1 flex min-h-0">
+  {% if ai_edit_available %}
+    {% include "files/ui/viewers/partials/ai_edit_toolbar.html" %}
+  {% endif %}
+
+  <!-- Main content: the image, and the AI edit panel beside it (under it on a phone) -->
+  <div class="flex-1 flex max-md:flex-col min-h-0">
     <!-- Image Container -->
     <div
-      class="flex-1 overflow-auto flex items-center justify-center p-4 min-h-0"
+      class="flex-1 overflow-auto flex items-center justify-center p-4 min-h-0 min-w-0"
       x-ref="stage"
     >
       <span
@@ -178,7 +178,7 @@
         x-show="!converting"
       >
         <img
-          :src="editPreview || convertedSrc || '{{ content_url|escapejs }}'"
+          :src="convertedSrc || '{{ content_url|escapejs }}'"
           alt="{{ file.name }}"
           class="max-w-full max-h-full object-contain"
           :class="{ 'absolute max-w-none max-h-none': !!natural }"
@@ -188,6 +188,9 @@
           @load="imageLoaded()"
           @error="convertUnsupported()"
         />
+        {% if ai_edit_available %}
+          {% include "files/ui/viewers/partials/ai_edit_compare.html" %}
+        {% endif %}
         {% if image_edit_available %}
           <template x-if="editing && natural">
             {# The dimming is clipped to the image; the handles, which stick out of it, are not. #}
@@ -219,36 +222,36 @@
                 data-testid="image-edit-crop"
               >
                 <span
-                  class="absolute -left-2 -top-2 w-4 h-4 rounded-xs bg-white shadow-sm cursor-nwse-resize"
+                  class="absolute -left-2 -top-2 w-4 h-4 rounded-xs bg-white shadow-sm before:absolute before:-inset-3 cursor-nwse-resize"
                   @pointerdown.prevent.stop="startCropDrag($event, 'nw')"
                 ></span>
                 <span
-                  class="absolute -right-2 -top-2 w-4 h-4 rounded-xs bg-white shadow-sm cursor-nesw-resize"
+                  class="absolute -right-2 -top-2 w-4 h-4 rounded-xs bg-white shadow-sm before:absolute before:-inset-3 cursor-nesw-resize"
                   @pointerdown.prevent.stop="startCropDrag($event, 'ne')"
                 ></span>
                 <span
-                  class="absolute -left-2 -bottom-2 w-4 h-4 rounded-xs bg-white shadow-sm cursor-nesw-resize"
+                  class="absolute -left-2 -bottom-2 w-4 h-4 rounded-xs bg-white shadow-sm before:absolute before:-inset-3 cursor-nesw-resize"
                   @pointerdown.prevent.stop="startCropDrag($event, 'sw')"
                 ></span>
                 <span
-                  class="absolute -right-2 -bottom-2 w-4 h-4 rounded-xs bg-white shadow-sm cursor-nwse-resize"
+                  class="absolute -right-2 -bottom-2 w-4 h-4 rounded-xs bg-white shadow-sm before:absolute before:-inset-3 cursor-nwse-resize"
                   @pointerdown.prevent.stop="startCropDrag($event, 'se')"
                   data-testid="image-edit-handle-se"
                 ></span>
                 <span
-                  class="absolute left-1/2 -top-1.5 -translate-x-1/2 w-6 h-3 rounded-xs bg-white shadow-sm cursor-ns-resize"
+                  class="absolute left-1/2 -top-1.5 -translate-x-1/2 w-6 h-3 rounded-xs bg-white shadow-sm before:absolute before:-inset-3 cursor-ns-resize"
                   @pointerdown.prevent.stop="startCropDrag($event, 'n')"
                 ></span>
                 <span
-                  class="absolute left-1/2 -bottom-1.5 -translate-x-1/2 w-6 h-3 rounded-xs bg-white shadow-sm cursor-ns-resize"
+                  class="absolute left-1/2 -bottom-1.5 -translate-x-1/2 w-6 h-3 rounded-xs bg-white shadow-sm before:absolute before:-inset-3 cursor-ns-resize"
                   @pointerdown.prevent.stop="startCropDrag($event, 's')"
                 ></span>
                 <span
-                  class="absolute top-1/2 -left-1.5 -translate-y-1/2 w-3 h-6 rounded-xs bg-white shadow-sm cursor-ew-resize"
+                  class="absolute top-1/2 -left-1.5 -translate-y-1/2 w-3 h-6 rounded-xs bg-white shadow-sm before:absolute before:-inset-3 cursor-ew-resize"
                   @pointerdown.prevent.stop="startCropDrag($event, 'w')"
                 ></span>
                 <span
-                  class="absolute top-1/2 -right-1.5 -translate-y-1/2 w-3 h-6 rounded-xs bg-white shadow-sm cursor-ew-resize"
+                  class="absolute top-1/2 -right-1.5 -translate-y-1/2 w-3 h-6 rounded-xs bg-white shadow-sm before:absolute before:-inset-3 cursor-ew-resize"
                   @pointerdown.prevent.stop="startCropDrag($event, 'e')"
                 ></span>
               </div>
@@ -258,168 +261,8 @@
       </div>
     </div>
 
-    <!-- AI Edit Panel -->
     {% if ai_edit_available %}
-      <div
-        x-show="editMode && !editing"
-        x-cloak
-        class="w-80 border-l border-base-300 bg-base-100 flex flex-col overflow-y-auto shrink-0"
-      >
-        <div class="p-4 flex flex-col gap-4 h-full">
-          <h4 class="font-semibold text-sm flex items-center gap-2">
-            <i data-lucide="wand-2" class="w-4 h-4"></i>
-            {% translate "AI Image Edit" %}
-          </h4>
-
-          <!-- Prompt -->
-          <div class="fieldset">
-            <label class="fieldset-legend"><span class="text-xs">{% translate "Describe the edit" %}</span></label>
-            <textarea
-              x-model="editPrompt"
-              class="textarea textarea-sm w-full"
-              rows="3"
-              placeholder="{{ edit_prompt_placeholder }}"
-              :disabled="editLoading"
-              @keydown.ctrl.enter="generateEdit()"
-            ></textarea>
-          </div>
-
-          <!-- Size selector -->
-          <div class="fieldset">
-            <label class="fieldset-legend"><span class="text-xs">{% translate "Output size" %}</span></label>
-            <select
-              x-model="editSize"
-              class="select select-sm w-full"
-              :disabled="editLoading"
-            >
-              <option value="1024x1024">1024 x 1024</option>
-              <option value="1792x1024">{% translate "1792 x 1024 (landscape)" %}</option>
-              <option value="1024x1792">{% translate "1024 x 1792 (portrait)" %}</option>
-            </select>
-          </div>
-
-          <!-- Generate button -->
-          <button
-            type="button"
-            class="btn btn-module btn-sm w-full"
-            @click="generateEdit()"
-            :disabled="editLoading || !editPrompt.trim()"
-          >
-            <span x-show="!editLoading" class="flex items-center gap-2">
-              <i data-lucide="sparkles" class="w-4 h-4"></i>
-              {% translate "Generate" %}
-            </span>
-            <span x-show="editLoading" class="flex items-center gap-2" x-cloak>
-              <span class="loading loading-spinner loading-xs"></span>
-              {% translate "Generating..." %}
-            </span>
-          </button>
-
-          <!-- Error -->
-          <template x-if="editError">
-            <inline-alert type="error" class="text-xs"><span x-text="editError"></span></inline-alert>
-          </template>
-
-          <!-- Edit history actions (visible when there's a preview) -->
-          <template x-if="editPreview">
-            <div class="flex flex-col gap-2 mt-auto">
-              <div
-                class="text-xs text-base-content/60 text-center"
-                x-text="interpolate('{{ edit_counter_label|escapejs }}', { current: editHistory.length, total: editHistory.length }, true)"
-              ></div>
-
-              <!-- Undo -->
-              <button
-                type="button"
-                class="btn btn-ghost btn-sm w-full"
-                @click="undoEdit()"
-                :disabled="editHistory.length <= 1"
-              >
-                <i data-lucide="undo-2" class="w-4 h-4"></i>
-                {% translate "Undo" %}
-              </button>
-
-              <!-- Save As -->
-              <button
-                type="button"
-                class="btn btn-module btn-sm w-full"
-                @click="showSaveAs = true"
-                x-show="!showSaveAs"
-              >
-                <i data-lucide="save" class="w-4 h-4"></i>
-                {% translate "Save as copy" %}
-              </button>
-
-              <!-- Save As form -->
-              <div
-                x-show="showSaveAs"
-                x-cloak
-                class="flex flex-col gap-2 p-3 bg-base-200 rounded-lg"
-              >
-                <div class="fieldset">
-                  <label class="fieldset-legend"><span class="text-xs">{% translate "File name" %}</span></label>
-                  <input
-                    type="text"
-                    x-model="saveAsName"
-                    class="input input-sm w-full"
-                    :disabled="saveAsLoading"
-                  />
-                </div>
-                <div class="fieldset">
-                  <label class="fieldset-legend"><span class="text-xs">{% translate "Folder" %}</span></label>
-                  <select
-                    x-model="saveAsParent"
-                    class="select select-sm w-full"
-                    :disabled="saveAsLoading"
-                  >
-                    <option value="">{% translate "Root" %}</option>
-                    <template x-for="folder in folders" :key="folder.uuid">
-                      <option
-                        :value="folder.uuid"
-                        x-text="folder.path || folder.name"
-                        :selected="folder.uuid === saveAsParent"
-                      ></option>
-                    </template>
-                  </select>
-                </div>
-                <div class="flex gap-2">
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm flex-1"
-                    @click="showSaveAs = false"
-                    :disabled="saveAsLoading"
-                  >
-                    {% translate "Cancel" %}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-module btn-sm flex-1"
-                    @click="saveAsCopy()"
-                    :disabled="saveAsLoading || !saveAsName.trim()"
-                  >
-                    <span x-show="!saveAsLoading">{% translate "Save" %}</span>
-                    <span
-                      x-show="saveAsLoading"
-                      x-cloak
-                      class="loading loading-spinner loading-xs"
-                    ></span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Discard -->
-              <button
-                type="button"
-                class="btn btn-ghost btn-sm w-full text-error"
-                @click="discardEdits()"
-              >
-                <i data-lucide="trash-2" class="w-4 h-4"></i>
-                {% translate "Discard edits" %}
-              </button>
-            </div>
-          </template>
-        </div>
-      </div>
+      {% include "files/ui/viewers/partials/ai_edit_panel.html" %}
     {% endif %}
   </div>
 </div>
@@ -427,9 +270,6 @@
 <script>
   window.imageViewerData = function imageViewerData() {
     const fileUuid = '{{ file_uuid|escapejs }}';
-    const fileParent = '{{ file_parent|escapejs }}';
-    const fileName = '{{ file_name|escapejs }}';
-
     const contentUrl = '{{ content_url|escapejs }}';
     const fallbackDecoder = '{{ fallback_decoder|escapejs }}';
     const heicDecoderUrl = '{% static "files/ui/js/vendor/heic-to/heic-to.js" %}';
@@ -439,16 +279,6 @@
     const openInEditMode = {{ start_editing|yesno:"true,false" }};
     const editedDownloadUrl = '{{ edited_download_url|escapejs }}';
 
-    // The picture behind each preview URL of editHistory: the next AI edit
-    // refines it and the saved copy is made of it.
-    const editBlobs = new Map();
-
-    function forgetEdits(urls) {
-      for (const url of urls) {
-        URL.revokeObjectURL(url);
-        editBlobs.delete(url);
-      }
-    }
     // The stage's p-4 padding, and the room the crop handles stick out into.
     const STAGE_PADDING = 16;
     const HANDLE_ROOM = 12;
@@ -537,56 +367,16 @@
       }
     }
 
-    function editedName(originalName) {
-      const dot = originalName.lastIndexOf('.');
-      if (dot > 0) {
-        return originalName.substring(0, dot) + '_edited.png';
-      }
-      return originalName + '_edited.png';
-    }
-
-    function closestSize(w, h) {
-      if (!w || !h) return '1024x1024';
-      const ratio = w / h;
-      const sizes = [{
-        value: '1024x1024',
-        ratio: 1
-      }, {
-        value: '1792x1024',
-        ratio: 1792 / 1024
-      }, {
-        value: '1024x1792',
-        ratio: 1024 / 1792
-      }, ];
-      let best = sizes[0];
-      let bestDiff = Math.abs(ratio - best.ratio);
-      for (let i = 1; i < sizes.length; i++) {
-        const diff = Math.abs(ratio - sizes[i].ratio);
-        if (diff < bestDiff) {
-          best = sizes[i];
-          bestDiff = diff;
-        }
-      }
-      return best.value;
-    }
-
     return {
+      ...window.aiImageEditMixin({
+        fileUuid: fileUuid,
+        fileParent: '{{ file_parent|escapejs }}',
+        fileName: '{{ file_name|escapejs }}',
+        refine: {{ ai_edit_refine|yesno:"true,false" }}
+      }),
+
       zoomLevel: 1,
       rotation: 0,
-
-      editMode: false,
-      editPrompt: '',
-      editSize: '1024x1024',
-      editLoading: false,
-      editHistory: [],
-      editPreview: null,
-      editError: null,
-
-      showSaveAs: false,
-      saveAsName: editedName(fileName),
-      saveAsParent: fileParent,
-      saveAsLoading: false,
-      folders: [],
 
       convertedSrc: null,
       converting: false,
@@ -612,34 +402,23 @@
         this._resizeObserver.observe(this.$refs.stage);
         this._measure();
         this.$nextTick(function() {
-          const img = self.$refs.image;
-          if (img) {
-            if (img.naturalWidth) {
-              self.editSize = closestSize(img.naturalWidth, img.naturalHeight);
-              self.imageLoaded();
-            } else {
-              img.addEventListener('load', function() {
-                self.editSize = closestSize(img.naturalWidth, img.naturalHeight);
-              }, {
-                once: true
-              });
-            }
-          }
+          // Shown from the cache before its load handler was bound.
+          if (self.$refs.image && self.$refs.image.naturalWidth) self.imageLoaded();
         });
       },
 
       destroy() {
-        forgetEdits(this.editHistory);
+        this._aiForget();
         if (this.convertedSrc) URL.revokeObjectURL(this.convertedSrc);
         if (this._resizeObserver) this._resizeObserver.disconnect();
         if (this._endCropDrag) this._endCropDrag();
       },
 
-      // Tells the hosting modal what the viewer holds: an edit in progress
-      // locks its gallery navigation, and an edited image downloads through
-      // the endpoint that renders the edit.
+      // Tells the hosting modal what the viewer holds: an edit in progress,
+      // the crop's or the AI's, locks its gallery navigation, and an edited
+      // image downloads through the endpoint that renders the edit.
       _announce() {
-        this.$dispatch('viewer-editing', this.editing);
+        this.$dispatch('viewer-editing', this.editing || this.aiOpen);
         this.$dispatch('viewer-download', this.edit && editedDownloadUrl ? editedDownloadUrl : null);
       },
 
@@ -665,18 +444,27 @@
         }
       },
 
-      // What the frame shows. An AI preview is another image, which the
-      // stored crop was not drawn on; edit mode shows the whole turned image.
+      // What the frame shows of the image: edit mode shows it whole, turned.
       _shownEdit() {
         if (this.editing) return {
           rotation: this.draft.rotation
         };
-        return this.editPreview ? null : this.edit;
+        return this.edit;
       },
 
       _layout() {
         if (!this.natural || !this.box) return null;
         const edit = this._shownEdit();
+        const version = this.aiShown();
+        if (version) {
+          // Grown to the stage's size too: a version is smaller than the
+          // photo it came from, and would jump as one replaces the other.
+          const fit = Math.min(this.box.width / version.width, this.box.height / version.height);
+          return window.imageEdit.coverLayout(
+            this.natural.width, this.natural.height, edit,
+            version.width * fit, version.height * fit
+          );
+        }
         const room = this.editing ? HANDLE_ROOM : 0;
         const scale = window.imageEdit.fitScale(
           this.natural.width, this.natural.height, edit,
@@ -720,8 +508,7 @@
       },
 
       startEditing() {
-        if (!imageEditAvailable || this.editing || this.editPreview) return;
-        this.editMode = false;
+        if (!imageEditAvailable || this.editing || this.aiOpen) return;
         this.zoomLevel = 1;
         this.rotation = 0;
         this.draft = window.imageEdit.expand(this.edit);
@@ -876,7 +663,7 @@
       // dialog opened over the viewer.
       onShortcut(event) {
         if (event.ctrlKey || event.metaKey || event.altKey) return;
-        if (this.editing || this.editMode) return;
+        if (this.editing || this.aiOpen) return;
         const focused = document.activeElement;
         if (focused && (focused.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName))) return;
         const root = this.$root;
@@ -916,136 +703,6 @@
       reset() {
         this.zoomLevel = 1;
         this.rotation = 0;
-      },
-
-      toggleEditMode() {
-        this.editMode = !this.editMode;
-        if (this.editMode && this.folders.length === 0) {
-          this.loadFolders();
-        }
-      },
-
-      async loadFolders() {
-        try {
-          this.folders = await window.fileActions.listAll({
-            node_type: 'folder',
-            parent: 'none',
-            scope: 'mine'
-          });
-        } catch (e) {}
-      },
-
-      async generateEdit() {
-        const prompt = this.editPrompt.trim();
-        if (!prompt || this.editLoading) return;
-
-        this.editLoading = true;
-        this.editError = null;
-
-        const body = new FormData();
-        body.append('prompt', prompt);
-        body.append('size', this.editSize);
-        if (this.editPreview) {
-          body.append('file', editBlobs.get(this.editPreview), 'edit.png');
-        }
-
-        try {
-          const resp = await fetch('/api/v1/files/' + fileUuid + '/ai-edit', {
-            method: 'POST',
-            headers: {
-              'X-CSRFToken': getCSRFToken(),
-            },
-            credentials: 'same-origin',
-            body: body,
-          });
-
-          if (!resp.ok) {
-            throw new Error(await window.apiErrorFrom(
-              resp,
-              interpolate('{{ ai_edit_failed_message|escapejs }}', {
-                status: resp.status
-              }, true)
-            ));
-          }
-
-          const blob = await resp.blob();
-          const url = URL.createObjectURL(blob);
-          editBlobs.set(url, blob);
-
-          this.editHistory.push(url);
-          this.editPreview = url;
-          this.editPrompt = '';
-        } catch (e) {
-          this.editError = e.message;
-        } finally {
-          this.editLoading = false;
-        }
-      },
-
-      undoEdit() {
-        if (this.editHistory.length <= 1) return;
-        forgetEdits([this.editHistory.pop()]);
-        this.editPreview = this.editHistory[this.editHistory.length - 1] || null;
-      },
-
-      discardEdits() {
-        forgetEdits(this.editHistory);
-        this.editPreview = null;
-        this.editHistory = [];
-        this.editPrompt = '';
-        this.editError = null;
-        this.editMode = false;
-        this.showSaveAs = false;
-      },
-
-      async saveAsCopy() {
-        if (this.saveAsLoading || !this.editPreview) return;
-        this.saveAsLoading = true;
-
-        try {
-          const formData = new FormData();
-          formData.append('name', this.saveAsName);
-          formData.append('node_type', 'file');
-          formData.append('file', editBlobs.get(this.editPreview), this.saveAsName);
-          if (this.saveAsParent) {
-            formData.append('parent', this.saveAsParent);
-          }
-
-          const resp = await fetch('/api/v1/files', {
-            method: 'POST',
-            headers: {
-              'X-CSRFToken': getCSRFToken()
-            },
-            credentials: 'same-origin',
-            body: formData,
-          });
-
-          if (!resp.ok) {
-            throw new Error(await window.apiErrorFrom(resp, '{{ save_failed_message|escapejs }}'));
-          }
-
-          const saved = await resp.json();
-          this.showSaveAs = false;
-          forgetEdits(this.editHistory);
-          this.editPreview = null;
-          this.editHistory = [];
-          this.editPrompt = '';
-          this.editMode = false;
-
-          window.dispatchEvent(new CustomEvent('open-file-viewer', {
-            detail: {
-              uuid: saved.uuid,
-              name: saved.name,
-              type: saved.type
-            }
-          }));
-
-          window.dispatchEvent(new CustomEvent('files-changed'));
-        } catch (e) {
-          this.editError = e.message;
-        } finally {
-          this.saveAsLoading = false;
-        }
       },
     };
   };

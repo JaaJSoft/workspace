@@ -490,21 +490,20 @@ class ImageViewer(BaseViewer):
     preview_template = "files/ui/viewers/previews/image.html"
 
     def get_context(self, request) -> dict:
-        from django.conf import settings
-
         from workspace.common.booleans import is_truthy
 
         context = super().get_context(request)
         parent_id = getattr(self.file, "parent_id", None)
-        context["ai_edit_available"] = getattr(self, "_user_can_edit", True) and bool(
-            settings.AI_IMAGE_MODEL
+        context["ai_edit_available"] = self._registry_allows("ai_edit_image", request)
+        context["ai_edit_refine"] = context["ai_edit_available"] and get_setting(
+            request.user, "files", "ai_edit_refine", default=True
         )
         context["file_uuid"] = str(self.file.uuid)
         context["file_parent"] = str(parent_id) if parent_id else ""
         context["file_name"] = self.file.name
         context["image_edit"] = getattr(self.file, "image_edit", None)
         context["fallback_decoder"] = self._fallback_decoder()
-        context["image_edit_available"] = self._image_edit_available(request)
+        context["image_edit_available"] = self._registry_allows("edit_image", request)
         context["start_editing"] = context["image_edit_available"] and is_truthy(
             request.GET.get("edit")
         )
@@ -535,15 +534,16 @@ class ImageViewer(BaseViewer):
             return None
         return content_url
 
-    def _image_edit_available(self, request):
-        """Whether the registry lets the viewer rotate and crop the file. Only
-        the Files viewer passes the permission it resolved (``_permission``);
-        the other hosts show an attachment or an album's copy, never edit it."""
+    def _registry_allows(self, action_id, request):
+        """Whether the registry lets the viewer offer *action_id* on the file.
+        Only the Files viewer passes the permission it resolved
+        (``_permission``); the other hosts show an attachment or an album's
+        copy, never edit it."""
         from workspace.files.actions import ActionRegistry
 
         permission = getattr(self, "_permission", None)
         return permission is not None and ActionRegistry.is_action_available(
-            "edit_image", request.user, self.file, permission=permission
+            action_id, request.user, self.file, permission=permission
         )
 
     def render(self, request) -> str:

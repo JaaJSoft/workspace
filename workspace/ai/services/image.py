@@ -4,6 +4,7 @@ import base64
 import binascii
 import io
 import logging
+import math
 import time
 
 from django.conf import settings
@@ -16,8 +17,7 @@ logger = logging.getLogger(__name__)
 
 VALID_SIZES = ("1024x1024", "1792x1024", "1024x1792")
 DEFAULT_SIZE = "1024x1024"
-# The largest picture an edit takes: it is read whole into memory, then
-# posted to the provider.
+# The largest picture a caller may hand an edit in place of the stored one.
 MAX_EDIT_SOURCE_BYTES = 20 * 1024 * 1024
 
 # Sub-500 statuses a later call can still clear: request timeout, conflict,
@@ -36,12 +36,16 @@ class ImageGenerationError(RuntimeError):
     rather than falling over. It is the difference between the two pieces
     of advice worth giving a model: rewrite the prompt, or stop trying and
     tell the user the service is down.
+
+    *status* is the HTTP status of that verdict, None without one: a 400 is
+    about the prompt, a 401 or a 404 about how the server is set up.
     """
 
-    def __init__(self, message, attempts=1, rejected=False):
+    def __init__(self, message, attempts=1, rejected=False, status=None):
         super().__init__(message)
         self.attempts = attempts
         self.rejected = rejected
+        self.status = status
 
 
 def ai_generate_image(prompt: str, size: str = DEFAULT_SIZE) -> bytes:
@@ -161,6 +165,17 @@ def normalize_size(size):
     return size if size in VALID_SIZES else DEFAULT_SIZE
 
 
+def closest_size(width, height):
+    """The size of VALID_SIZES whose proportions are nearest to a picture of
+    *width* x *height*: an edit in another shape crops or stretches it."""
+
+    def distance(size):
+        size_width, size_height = map(int, size.split("x"))
+        return abs(math.log((width / height) / (size_width / size_height)))
+
+    return min(VALID_SIZES, key=distance)
+
+
 def _decode_first_image(response) -> bytes:
     """Extract the first image of an OpenAI-shaped response, or b'' if unusable."""
     data = getattr(response, "data", None) or []
@@ -173,8 +188,8 @@ def _decode_first_image(response) -> bytes:
         return b""
 
 
-def _is_retryable(exc: BaseException) -> bool:
-    """Whether an identical call still has a chance of succeeding.
+def _backend_status(exc: BaseException) -> int | None:
+    """The HTTP status the backend answered with, None when it answered none.
 
     The cause/context chain is walked because the edit path reports a
     backend rejection wrapped in the error of its fallback backend.
@@ -185,10 +200,14 @@ def _is_retryable(exc: BaseException) -> bool:
         if exc is None:
             break
         if isinstance(exc, APIStatusError):
-            status = getattr(exc, "status_code", None) or 0
-            return status in RETRYABLE_STATUSES or status >= 500
+            return getattr(exc, "status_code", None) or 0
         exc = exc.__cause__ or exc.__context__
-    return True
+    return None
+
+
+def _is_retryable(status: int | None) -> bool:
+    """Whether an identical call still has a chance of succeeding."""
+    return status is None or status in RETRYABLE_STATUSES or status >= 500
 
 
 def _run_with_retry(operation, op: str, prompt: str) -> bytes:
@@ -229,7 +248,8 @@ def _run_with_retry(operation, op: str, prompt: str) -> bytes:
             status="error",
         ).inc()
 
-        rejected = not _is_retryable(failure)
+        status = _backend_status(failure)
+        rejected = not _is_retryable(status)
         if attempt >= attempts or rejected:
             break
 
@@ -257,7 +277,7 @@ def _run_with_retry(operation, op: str, prompt: str) -> bytes:
         scrub(prompt),
     )
     raise ImageGenerationError(
-        str(failure), attempts=attempt, rejected=rejected
+        str(failure), attempts=attempt, rejected=rejected, status=status
     ) from failure
 
 

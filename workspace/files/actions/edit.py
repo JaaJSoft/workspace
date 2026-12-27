@@ -2,6 +2,7 @@ from django.utils.translation import gettext_lazy as _
 
 from workspace.files.queries import FilePermission
 from workspace.files.services import tree
+from workspace.files.services.ai_edits import can_ai_edit_type
 from workspace.files.services.image_edits import can_edit_type
 from workspace.files.services.scanning.policy import is_blocked
 
@@ -114,3 +115,31 @@ class EditImageAction(BaseFileAction):
         data = super().serialize(file_obj)
         data["state"] = {"is_edited": bool(file_obj.image_edit)}
         return data
+
+
+@ActionRegistry.register
+class AIEditImageAction(BaseFileAction):
+    """Draw a new picture out of an image and a prompt (services/ai_edits.py).
+
+    The file itself is left alone. What it takes is the instance's AI budget,
+    so it is not offered on what somebody else shared.
+    """
+
+    id = "ai_edit_image"
+    label = _("AI Edit")
+    icon = "wand-2"
+    category = ActionCategory.EDIT
+    node_types = ("file",)
+
+    def is_available(self, user, file_obj, *, permission, journal_folder=UNRESOLVED):
+        from django.conf import settings
+
+        from workspace.ai.client import is_ai_enabled
+
+        if not (settings.AI_IMAGE_MODEL and is_ai_enabled()):
+            return False
+        if file_obj.deleted_at is not None or not file_obj.content:
+            return False
+        if not can_ai_edit_type(file_obj.type) or is_blocked(file_obj):
+            return False
+        return permission is not None and permission >= FilePermission.EDIT

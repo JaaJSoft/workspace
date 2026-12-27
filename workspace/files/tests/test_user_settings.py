@@ -84,3 +84,7 @@ class FilesSettingsTests(SettingsApiTestCase):
         self.assertRefuses(
             "editor", [{"fontSize": 400}, {"fontSize": 2}, {"tabSize": 0}, [14]]
         )
+
+    def test_the_ai_edit_switch_is_a_boolean(self):
+        self.assertAccepts("ai_edit_refine", [True, False])
+        self.assertRefuses("ai_edit_refine", ["sometimes", 3])

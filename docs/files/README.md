@@ -74,7 +74,7 @@ around it below.
 
 | Type | What the viewer does |
 |---|---|
-| Images | Zoom, slideshow (offered on a photo or a video). HEIC and camera RAW photos, and JPEG XL in a browser that does not show it, are decoded in the browser. **Crop & rotate** never rewrites the file and can be reverted at any time. **AI Edit** when the instance has an image model ([AI](../ai/README.md)). |
+| Images | Zoom, slideshow (offered on a photo or a video). HEIC and camera RAW photos, and JPEG XL in a browser that does not show it, are decoded in the browser. **Crop & rotate** never rewrites the file and can be reverted at any time. **AI Edit** when the instance has an image model ([AI](../ai/README.md#editing-an-image)): describe a change, compare before and after, refine, save a copy. |
 | PDF | The browser's own PDF viewer. |
 | Markdown | Rendered and editable in a WYSIWYG editor. |
 | Text and code | Editable with syntax highlighting. Files over 5 MB open as raw text in a new tab. |

@@ -188,6 +188,11 @@ urlpatterns = [
         name="file-image-rotate",
     ),
     path(f"{NODE}/ai-edit", image_edits.AIEditView.as_view(), name="file-ai-edit"),
+    path(
+        f"{NODE}/ai-edit-prompt",
+        image_edits.AIEditPromptView.as_view(),
+        name="file-ai-edit-prompt",
+    ),
     path(f"{NODE}/storage", storage.FolderStorageView.as_view(), name="file-storage"),
     path(f"{NODE}/sync", storage.FolderSyncView.as_view(), name="file-sync"),
     path(

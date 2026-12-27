@@ -14,7 +14,6 @@ from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.fields import empty
 
 from workspace.ai.services.image import (
-    DEFAULT_SIZE,
     MAX_EDIT_SOURCE_BYTES,
     VALID_SIZES,
 )
@@ -1860,9 +1859,8 @@ class ImageEditResultSerializer(serializers.Serializer):
     )
 
 
-class AIEditSerializer(serializers.Serializer):
+class _AIEditRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(help_text="What to change in the image.")
-    size = serializers.ChoiceField(choices=VALID_SIZES, default=DEFAULT_SIZE)
     file = serializers.FileField(
         required=False,
         help_text=(
@@ -1877,6 +1875,24 @@ class AIEditSerializer(serializers.Serializer):
                 gettext("This image is too large to edit.")
             )
         return upload
+
+
+class AIEditSerializer(_AIEditRequestSerializer):
+    size = serializers.ChoiceField(
+        choices=VALID_SIZES,
+        required=False,
+        help_text="Left out, the one whose proportions are nearest to the image.",
+    )
+
+
+class AIEditPromptSerializer(_AIEditRequestSerializer):
+    pass
+
+
+class AIEditPromptResultSerializer(serializers.Serializer):
+    prompt = serializers.CharField(
+        help_text="The request, reworded for the image model."
+    )
 
 
 # --- bytes -------------------------------------------------------------------------

@@ -8,8 +8,10 @@ const assert = require('node:assert');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
 const ME = 7;
+// The call of conversation c1, with these people in it.
 const live = (...userIds) => ({
   uuid: 'call-1',
+  source: { type: 'conversation', uuid: 'c1' },
   live_since: '2026-12-26T10:00:00Z',
   participants: userIds.map((id) => ({ user: { id } })),
 });
@@ -67,7 +69,7 @@ test('a call someone is in is shown, one nobody is in is not', async () => {
 
 test('no call is asked for with a bot, nor with no conversation open', async () => {
   const { page, seen } = build();
-  for (const conversation of [{ uuid: 'c1', is_bot_conversation: true }, null]) {
+  for (const conversation of [{ uuid: 'c2', is_bot_conversation: true }, null]) {
     page.activeConversation = conversation;
     page.call = live(1);
     await page.refreshCall();
@@ -76,10 +78,28 @@ test('no call is asked for with a bot, nor with no conversation open', async () 
   assert.deepStrictEqual(seen.reads, []);
 });
 
-test('a call that cannot be read is not shown', async () => {
-  const { page } = build({ calls: { c1: null } });
+test('a call that cannot be read is not shown, one already shown stays', async () => {
+  let answer = null;
+  const { page } = build({ calls: { c1: () => answer } });
   await page.refreshCall();
   assert.equal(page.call, null);
+
+  answer = [live(1)];
+  await page.refreshCall();
+  answer = null;
+  await page.refreshCall();
+  assert.equal(page.call.uuid, 'call-1');
+});
+
+test('a call is not shown in the conversation opened after its own', async () => {
+  const { page } = build({ calls: { c1: [live(1)], c2: null } });
+  await page.refreshCall();
+  page.activeConversation = { uuid: 'c2' };
+
+  const reading = page.refreshCall();
+  assert.equal(page.call, null, 'before the server says anything of this one');
+  await reading;
+  assert.equal(page.call, null, 'nor when it cannot say');
 });
 
 test('the answer for a conversation left meanwhile is dropped', async () => {

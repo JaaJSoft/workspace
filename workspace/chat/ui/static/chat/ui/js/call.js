@@ -11,11 +11,13 @@ window.chatCallMixin = function chatCallMixin() {
     async refreshCall() {
       const request = requests.start();
       const conversation = this.activeConversation;
+      // The one shown may be of the conversation that was open before.
+      if (this.call?.source.uuid !== conversation?.uuid) this.call = null;
       // A conversation with a bot has no call.
-      const [call] = conversation && !this.isBotConversation(conversation)
-        ? (await callsApi.read(`?source=${conversation.uuid}`)) ?? []
-        : [];
-      if (request.isCurrent()) this.call = call?.live_since ? call : null;
+      if (!conversation || this.isBotConversation(conversation)) return;
+      const calls = await callsApi.read(`?source=${conversation.uuid}`);
+      // Without an answer, what is shown stays.
+      if (calls && request.isCurrent()) this.call = calls.find((call) => call.live_since) ?? null;
     },
 
     // A call began or ended, which names its conversation, or someone came in

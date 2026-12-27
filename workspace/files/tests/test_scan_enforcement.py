@@ -464,7 +464,7 @@ class AiEnforcementTests(APITestCase):
                 {"prompt": "make it blue"},
                 format="multipart",
             )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.status_code, status.HTTP_202_ACCEPTED)
 
 
 class SearchExclusionTests(TestCase):

@@ -1,4 +1,5 @@
 import mistune
+from django.urls import reverse
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -39,6 +40,9 @@ class AITaskSerializer(ApiModelSerializer):
             "completed, 1 from then on."
         )
     )
+    content_url = serializers.SerializerMethodField(
+        help_text="The picture an image edit drew, once completed; null otherwise."
+    )
     result_html = serializers.SerializerMethodField(
         help_text="The result rendered from Markdown, for the types whose result is prose."
     )
@@ -53,6 +57,7 @@ class AITaskSerializer(ApiModelSerializer):
             "error",
             "result",
             "result_html",
+            "content_url",
             "model_used",
             "prompt_tokens",
             "completion_tokens",
@@ -69,6 +74,15 @@ class AITaskSerializer(ApiModelSerializer):
     )
     def get_progress(self, obj):
         return 1.0 if obj.status == AITask.Status.COMPLETED else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_content_url(self, obj):
+        if (
+            obj.task_type != AITask.TaskType.IMAGE_EDIT
+            or obj.status != AITask.Status.COMPLETED
+        ):
+            return None
+        return reverse("ai-task-content", args=[obj.pk])
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_result_html(self, obj):

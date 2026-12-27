@@ -20,8 +20,12 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
   const calls = [];
   const seen = { events: [], toasts: [], settings: [], revoked: [], questions: 0 };
   let urls = 0;
+  const reads = [];
+  const pictures = new Map();
   const ctx = loadScripts(SCRIPTS, {
     AbortController,
+    setTimeout: (done) => queueMicrotask(done),
+    clearTimeout: () => {},
     FormData: class {
       constructor() { this.fields = {}; }
       append(name, value) { this.fields[name] = value; }
@@ -44,10 +48,23 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
     AppDialog: { confirm: async () => { seen.questions += 1; return confirm; } },
     AppAlert: { success: (message, options) => seen.toasts.push({ message, ...options }) },
     saveUserSetting: async (...args) => { seen.settings.push(args); },
+    // An edit answers a task, completed at once unless `serve` says otherwise;
+    // the picture it names is then read at its content URL.
     fetch: async (url, options) => {
+      if (!options.body) {
+        reads.push(url);
+        if (url.startsWith('content:')) return answer(pictures.get(url));
+        return serve({ path: 'task', signal: options.signal });
+      }
       const call = { path: url.split('/').pop(), fields: { ...options.body.fields }, signal: options.signal };
       calls.push(call);
-      return serve(call);
+      const answered = await serve(call);
+      if (answered.ok && answered.picture) {
+        const content = `content:${pictures.size}`;
+        pictures.set(content, answered.picture);
+        return answer({ uuid: 't', status: 'completed', content_url: content }, { status: 202 });
+      }
+      return answered;
     },
   });
   const component = ctx.aiImageEditMixin({
@@ -56,12 +73,14 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
   component.zoomLevel = 1;
   component.$nextTick = () => {};
   component.aiOpen = true;
-  return { component, calls, seen };
+  return { component, calls, reads, seen };
 }
 
 function drawing(call) {
-  if (call.path === 'ai-edit-prompt') return answer({ prompt: `detailed: ${call.fields.prompt}` });
-  return answer({ picture: call.fields.prompt });
+  if (call.path === 'ai-edit-prompt') {
+    return answer({ uuid: 't', status: 'completed', result: `detailed: ${call.fields.prompt}` });
+  }
+  return { ...answer({}), picture: { picture: call.fields.prompt } };
 }
 
 async function generate(component, prompt) {
@@ -239,4 +258,21 @@ test('leaving asks while a version is not saved, and only then', async () => {
   assert.equal(component.aiVersions.length, 0);
   assert.deepStrictEqual(seen.revoked, ['blob:1', 'blob:2']);
   assert.equal(seen.questions, 1);
+});
+
+test('a task still under way is read until it ends', async () => {
+  let left = 2;
+  const { component, reads } = viewer({
+    refine: false,
+    serve: (call) => {
+      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+      left -= 1;
+      return answer({ uuid: 't', status: left ? 'running' : 'failed', error: 'Refused.' });
+    },
+  });
+  await generate(component, 'something');
+
+  assert.deepStrictEqual(Array.from(reads), ['/api/v1/ai/tasks/t', '/api/v1/ai/tasks/t']);
+  assert.equal(component.aiError, 'Refused.');
+  assert.equal(component.aiStage, null);
 });

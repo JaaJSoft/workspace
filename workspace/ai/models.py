@@ -208,6 +208,8 @@ class AITask(models.Model):
         CLASSIFY = "classify"
         EXTRACT = "extract"
         AGENT = "agent"
+        IMAGE_EDIT = "image_edit"
+        IMAGE_PROMPT = "image_prompt"
 
     uuid = models.UUIDField(primary_key=True, default=uuid_v7_or_v4, editable=False)
     owner = models.ForeignKey(

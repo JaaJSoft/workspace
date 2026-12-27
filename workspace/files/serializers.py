@@ -1889,12 +1889,6 @@ class AIEditPromptSerializer(_AIEditRequestSerializer):
     pass
 
 
-class AIEditPromptResultSerializer(serializers.Serializer):
-    prompt = serializers.CharField(
-        help_text="The request, reworded for the image model."
-    )
-
-
 # --- bytes -------------------------------------------------------------------------
 
 

@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from celery import shared_task
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 
 from workspace.common.task_priority import BACKGROUND_PRIORITY
@@ -17,7 +18,8 @@ logger = logging.getLogger(__name__)
 )
 def purge_ai_tasks(self):
     """Delete terminal AI tasks (COMPLETED/FAILED) older than
-    ``AI_TASK_RETENTION_DAYS``.
+    ``AI_TASK_RETENTION_DAYS``. Image edits keep their pictures in storage and
+    go after a day.
 
     Filters on status + ``completed_at`` rather than ``created_at`` so a
     long-running RUNNING task or a queued PENDING task can never be
@@ -29,9 +31,12 @@ def purge_ai_tasks(self):
     cutoff = timezone.now() - timedelta(days=retention_days)
 
     terminal_statuses = (AITask.Status.COMPLETED, AITask.Status.FAILED)
+    images = Q(
+        task_type__in=(AITask.TaskType.IMAGE_EDIT, AITask.TaskType.IMAGE_PROMPT),
+        completed_at__lte=timezone.now() - timedelta(days=1),
+    )
     qs = AITask.objects.filter(
-        status__in=terminal_statuses,
-        completed_at__lte=cutoff,
+        Q(completed_at__lte=cutoff) | images, status__in=terminal_statuses
     )
     # Nothing has a cascade FK pointing at AITask, so the per-model count
     # from delete() is exactly the number of tasks removed - no need for a

@@ -10,6 +10,11 @@ urlpatterns = [
         views.TaskDetailView.as_view(),
         name="ai-task-detail",
     ),
+    path(
+        "api/v1/ai/tasks/<uuid:uuid>/content",
+        views.TaskContentView.as_view(),
+        name="ai-task-content",
+    ),
     path("api/v1/ai/memories", views.MemoryListView.as_view(), name="ai-memories"),
     path(
         "api/v1/ai/memories/<uuid:uuid>",

@@ -231,6 +231,7 @@ class TaskCreationTests(MailFixtureMixin, APITestCase):
                 "error": "",
                 "result": "",
                 "result_html": None,
+                "content_url": None,
                 "model_used": "",
                 "prompt_tokens": None,
                 "completion_tokens": None,

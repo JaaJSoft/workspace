@@ -33,7 +33,7 @@ function makeApp(answer = () => ({ ok: true, status: 200, json: async () => ({})
     selectedLabel: null,
     $nextTick: (fn) => fn(),
     closeLabelModal() { calls.closed += 1; },
-    async _leaveDeletedScope() { calls.unifiedInbox += 1; },
+    async _leaveScope() { calls.unifiedInbox += 1; },
   });
   // Recorded after the first load, which the tests below do not look at.
   const fetchLabels = app.fetchLabels.bind(app);
@@ -166,11 +166,13 @@ test('a label another tab deleted closes the dialog and leaves the sidebar', asy
   const { app, calls } = makeApp((request) => (request.method === 'DELETE'
     ? { ok: false, status: 404, json: async () => ({ detail: 'Not found.' }) }
     : { ok: true, status: 200, json: async () => [] }));
+  app.selectedLabel = LABEL;
   app.showLabelModal(LABEL);
 
   await app.deleteLabelConfirm();
 
   assert.equal(calls.closed, 1);
+  assert.equal(calls.unifiedInbox, 1);
   assert.deepEqual(calls.labelLoads, ['labels']);
 });
 

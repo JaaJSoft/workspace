@@ -226,7 +226,7 @@ window.mailAccountsMixin = function mailAccountsMixin() {
       // The labels outlive the account, counted again without its messages.
       this.fetchLabels();
       if (this.selectedFolder?.account.uuid === uuid) {
-        this._leaveDeletedScope();
+        this._leaveScope();
       } else if (this._listSpansAccounts()) {
         this._optimisticRemoveMessages(
           this.messages.filter(m => m.account?.uuid === uuid).map(m => m.uuid),

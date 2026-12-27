@@ -169,9 +169,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       return this._switchScope(null, null);
     },
 
-    // What the list showed was deleted. Its rows go first: they would stay
-    // under All Inboxes if that one failed to load.
-    _leaveDeletedScope() {
+    // What the list showed is gone: deleted, or hidden. Its rows go first:
+    // they would stay under All Inboxes if that one failed to load.
+    _leaveScope() {
       this.messages = [];
       this.totalMessages = 0;
       this.hasMoreMessages = false;
@@ -445,13 +445,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         if (flds) {
           this.folders[folder.account.uuid] = flds.filter(f => f.uuid !== folder.uuid);
         }
-        if (this.selectedFolder?.uuid === folder.uuid) {
-          this.selectedFolder = null;
-          this.messages = [];
-          this._clearMessage();
-          window.navHistory.replace(this._mailUrl());
-        }
-
+        if (this.selectedFolder?.uuid === folder.uuid) await this._leaveScope();
       } else {
         await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to delete folder')) });
       }
@@ -553,13 +547,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         if (flds) {
           this.folders[folder.account.uuid] = flds.filter(f => f.uuid !== folder.uuid);
         }
-        if (this.selectedFolder?.uuid === folder.uuid) {
-          this.selectedFolder = null;
-          this.messages = [];
-          this._clearMessage();
-          window.navHistory.replace(this._mailUrl());
-        }
-
+        if (this.selectedFolder?.uuid === folder.uuid) await this._leaveScope();
       } else {
         await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to hide folder')) });
       }

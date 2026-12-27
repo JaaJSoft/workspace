@@ -468,13 +468,13 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // Whether the user goes on with deleting `msgs`. A delete that cannot be
     // undone asks whatever the preference says.
     async _confirmDelete(msgs) {
-      const permanent = msgs.filter(m => this._deleteIsPermanent(m)).length;
-      if (!permanent && this.mailPrefs.confirmBeforeDelete === false) return true;
+      const permanentCount = msgs.filter(m => this._deleteIsPermanent(m)).length;
+      if (!permanentCount && this.mailPrefs.confirmBeforeDelete === false) return true;
       const count = msgs.length;
       let message;
-      if (!permanent) {
+      if (!permanentCount) {
         message = ngettext('Move this message to trash?', 'Move %(count)s messages to trash?', count);
-      } else if (permanent === count) {
+      } else if (permanentCount === count) {
         message = ngettext(
           'Permanently delete this message? It cannot be recovered.',
           'Permanently delete %(count)s messages? They cannot be recovered.',
@@ -488,7 +488,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       return AppDialog.confirm({
         title: count === 1 ? gettext('Delete message') : gettext('Delete messages'),
         message: interpolate(message, { count }, true),
-        okLabel: permanent ? gettext('Delete permanently') : gettext('Move to trash'),
+        okLabel: permanentCount ? gettext('Delete permanently') : gettext('Move to trash'),
         okClass: 'btn-error',
         icon: 'trash-2',
         iconClass: 'bg-error/10 text-error',

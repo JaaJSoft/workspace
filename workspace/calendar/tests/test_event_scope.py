@@ -771,7 +771,7 @@ class SeriesMovedInTimeTests(SeriesTestCase):
             ],
         )
 
-    def test_two_slots_brought_to_one_instant_keep_one_change(self):
+    def test_a_move_that_brings_two_changes_to_one_instant_is_refused(self):
         paris = ZoneInfo(PARIS)
         first = datetime(2026, 3, 28, 2, tzinfo=paris)
         series = self._series(
@@ -779,11 +779,18 @@ class SeriesMovedInTimeTests(SeriesTestCase):
         )
         self._edit(series, {"title": "Demo"}, first)
         self._edit(series, {"title": "Retro"}, first.replace(hour=3))
+        shown = self._shown(days=100)
 
         # On 29 March 02:00 does not exist, and is 03:00.
-        update_event(series, {"start": first.replace(day=29)}, self.user, scope="all")
+        with self.assertRaises(EventScopeError):
+            update_event(
+                Event.objects.get(pk=series.pk),
+                {"start": first.replace(day=29)},
+                self.user,
+                scope="all",
+            )
 
-        self.assertEqual(series.exceptions.get().title, "Demo")
+        self.assertEqual(self._shown(days=100), shown)
 
     def test_a_slot_too_far_to_check_is_kept(self):
         hours = ",".join(map(str, range(24)))

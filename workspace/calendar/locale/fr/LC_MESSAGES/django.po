@@ -123,6 +123,14 @@ msgstr ""
 "la série."
 
 #: services/event_scope.py
+msgid ""
+"Two occurrences changed on their own would become one there. Choose another "
+"day or time."
+msgstr ""
+"Deux occurrences modifiées séparément n'en feraient plus qu'une. Choisissez "
+"un autre jour ou une autre heure."
+
+#: services/event_scope.py
 #, python-format
 msgid "\"%(title)s\" was cancelled"
 msgstr "Annulation de « %(title)s »"

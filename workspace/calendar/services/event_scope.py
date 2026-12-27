@@ -191,24 +191,25 @@ def _move_exceptions(event, before, move):
     they replace, once the series moved.
 
     One whose time was its slot's follows it; one moved on its own stays where
-    it was put. One whose slot the series is known to have lost goes with it,
-    and so does the second of two that a clock change brings to one instant:
-    a slot holds one change.
+    it was put. One whose slot the series is known to have lost goes with it.
+    A slot holds one change: a move that a clock change makes bring two of them
+    to one instant is refused, rather than losing one.
     """
-    exceptions = list(
-        event.exceptions.exclude(original_start=None).order_by("original_start")
-    )
+    exceptions = list(event.exceptions.exclude(original_start=None))
     if not exceptions:
         return
     turned = before.all_day != event.all_day
     duration = event.end - event.start if event.end else None
     slots = {exc.pk: move(exc.original_start) for exc in exceptions}
     absent = absent_slots(event, set(slots.values()))
-    first_at = {}
-    for exc in exceptions:
-        if slots[exc.pk] not in absent:
-            first_at.setdefault(slots[exc.pk], exc)
-    kept = list(first_at.values())
+    kept = [exc for exc in exceptions if slots[exc.pk] not in absent]
+    if len({slots[exc.pk] for exc in kept}) < len(kept):
+        raise EventScopeError(
+            _(
+                "Two occurrences changed on their own would become one there. "
+                "Choose another day or time."
+            )
+        )
     now = timezone.now()
     for exc in kept:
         slot = slots[exc.pk]

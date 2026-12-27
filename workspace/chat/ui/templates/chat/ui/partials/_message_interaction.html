@@ -1,4 +1,11 @@
-{% load i18n %}
+{% load i18n chat_tags %}
+{% with question=msg.interaction|question_to_show %}
+  {% if question %}
+    {# djlint:off #}
+    <p class="mt-2 max-w-144 text-sm font-medium whitespace-pre-line wrap-break-word">{{ question }}</p>
+    {# djlint:on #}
+  {% endif %}
+{% endwith %}
 {% if not msg.interaction.interacted_at %}
   <div
     class="mt-3 flex flex-col gap-1.5"

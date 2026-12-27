@@ -64,6 +64,23 @@ test('a label refreshed while one account fails to sync still shows the others',
   assert.equal(calls.errors.length, 1);
 });
 
+test('refreshing a label lists its messages once, however many accounts are synced', async () => {
+  const { app, calls } = makeApp();
+  app.selectedLabel = { uuid: 'label-1' };
+  const queued = [];
+  // An account that cannot be read is synced without waiting for the end.
+  app._fetch = async (url, { method = 'GET' } = {}) => {
+    if (method === 'GET') return { ok: false, status: 500, json: async () => ({}) };
+    queued.push(url);
+    return { ok: true, status: 202 };
+  };
+
+  await app.refreshFolder();
+
+  assert.deepEqual(queued, ['/api/v1/mail/accounts/acc-1/sync', '/api/v1/mail/accounts/acc-2/sync']);
+  assert.equal(calls.messageLoads, 1);
+});
+
 test('removing an account reloads the labels it leaves behind', async () => {
   const { app, calls } = makeApp();
   app._fetch = async () => ({ ok: true, status: 204 });

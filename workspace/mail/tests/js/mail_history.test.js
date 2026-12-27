@@ -4,6 +4,9 @@
 // another message, a folder or a label rewrites it, closing steps back
 // through returnTo, and landing on the page or restoring an entry never
 // adds one - whatever the screen size.
+//
+// The accounts signed in or removed while the page is open are here too: they
+// need the same whole page, and removing one may rewrite the entry.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -244,6 +247,7 @@ test('a restore onto a message of the unified inbox stays in the unified inbox',
 // ----- An account signed in again, or removed -----
 
 const OTHER_ACCOUNT = '77777777-7777-4777-8777-777777777777';
+const NEW_ACCOUNT = '88888888-8888-4888-8888-888888888888';
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test('signing in again to a listed account replaces it in place', async () => {
@@ -260,12 +264,12 @@ test('signing in again to a listed account replaces it in place', async () => {
 
   signIn({ uuid: ACCOUNT, display_name: 'New' });
   await settle();
-  signIn({ uuid: MSG_B, display_name: 'Third' });
+  signIn({ uuid: NEW_ACCOUNT, display_name: 'Third' });
   await settle();
 
-  assert.deepEqual(Array.from(app.accounts, (a) => a.uuid), [ACCOUNT, OTHER_ACCOUNT, MSG_B]);
+  assert.deepEqual(Array.from(app.accounts, (a) => a.uuid), [ACCOUNT, OTHER_ACCOUNT, NEW_ACCOUNT]);
   assert.equal(app.accounts[0].display_name, 'New');
-  assert.deepEqual(synced, [ACCOUNT, MSG_B]);
+  assert.deepEqual(synced, [ACCOUNT, NEW_ACCOUNT]);
 });
 
 async function removing({ search = '', open } = {}) {

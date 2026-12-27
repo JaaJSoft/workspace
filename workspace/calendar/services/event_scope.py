@@ -123,6 +123,12 @@ def _move_target(calendar_id, user):
 
 def _apply_fields(event, data, user):
     """Apply common field updates to an event."""
+    if event.is_exception:
+        # The rule is the series': an occurrence that carried one would be
+        # taken for a series of its own, which no listing shows.
+        data = {
+            name: value for name, value in data.items() if name != "recurrence_rule"
+        }
     # apply_rule below always re-derives the recurrence columns.
     changed = {"recurrence_rule", "is_recurring", "recurrence_until", "updated_at"}
     if "calendar_id" in data:

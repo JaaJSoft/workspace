@@ -5,10 +5,14 @@ from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.policy import SMTP
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.files.storage import default_storage
+from django.db import OperationalError
 from django.test import TestCase
 
+from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.mail.models import MailAccount, MailAttachment, MailFolder, MailMessage
 from workspace.mail.services.imap_parse import _parse_message
 from workspace.mail.services.smtp import build_draft_message
@@ -140,11 +144,9 @@ def _part(content, **kwargs):
     return part
 
 
-class PartSortingTests(TestCase):
-    """Which parts of a message import keeps as attachments, which it reads
-    as body, and when the message is said to carry attachments."""
-
+class ParsingTestCase(IsolatedMediaRootMixin, TestCase):
     def setUp(self):
+        super().setUp()
         self.user = User.objects.create_user(username="parts", password="pass")
         self.account = MailAccount.objects.create(
             owner=self.user,
@@ -164,6 +166,11 @@ class PartSortingTests(TestCase):
         if isinstance(raw, EmailMessage):
             raw = raw.as_bytes()
         return _parse_message(raw, self.account, self.folder, uid=1, flags=())
+
+
+class PartSortingTests(ParsingTestCase):
+    """Which parts of a message import keeps as attachments, which it reads
+    as body, and when the message is said to carry attachments."""
 
     def attachments(self, message):
         return [
@@ -328,3 +335,79 @@ class PartSortingTests(TestCase):
                     self.attachments(message),
                     [("message.eml", "message/rfc822", False)],
                 )
+
+
+class AttachmentStorageTests(ParsingTestCase):
+    """What an attachment is called never costs the message it came with."""
+
+    def _message_with(self, *filenames):
+        msg = _message()
+        msg.set_content("See attached.")
+        for filename in filenames:
+            msg.add_attachment(
+                filename.encode(),
+                maintype="application",
+                subtype="octet-stream",
+                filename=filename,
+            )
+        return msg
+
+    def _blobs(self):
+        return [blob.name for blob in default_storage.iter_blobs("mail/attachments")]
+
+    def test_a_message_is_stored_whatever_its_attachment_is_called(self):
+        for filename in (
+            "1. Meeting notes of the committee from last Tuesday.pdf",
+            "../x.pdf",
+            "report/",
+            "???",
+            "..",
+            "a" * 300 + ".pdf",
+            "x." + "b" * 300,
+        ):
+            with self.subTest(filename[:60]):
+                MailMessage.objects.all().delete()
+
+                attachment = self.parse(self._message_with(filename)).attachments.get()
+
+                self.assertEqual(attachment.filename, filename[:255])
+                attachment.refresh_from_db()
+                with attachment.content.open("rb") as content:
+                    self.assertEqual(content.read(), filename.encode())
+
+    def test_attachments_of_one_name_keep_a_blob_each(self):
+        name = "1. Meeting notes of the committee from last Tuesday.pdf"
+
+        message = self.parse(self._message_with(name, name, name))
+
+        names = {a.content.name for a in message.attachments.all()}
+        self.assertEqual(len(names), 3)
+        self.assertCountEqual(self._blobs(), names)
+
+    def test_a_message_that_fails_leaves_no_blob_behind(self):
+        save = default_storage.backend.save
+
+        def save_or_fail(name, content):
+            if "second" in name:
+                raise OSError("disk full")
+            return save(name, content)
+
+        with (
+            patch.object(default_storage.backend, "save", save_or_fail),
+            self.assertRaisesMessage(OSError, "disk full"),
+        ):
+            self.parse(self._message_with("first.pdf", "second.pdf"))
+
+        self.assertFalse(MailMessage.objects.exists())
+        self.assertEqual(self._blobs(), [])
+
+    def test_a_blob_whose_row_is_refused_is_deleted(self):
+        with (
+            patch.object(
+                MailAttachment, "save", side_effect=OperationalError("locked")
+            ),
+            self.assertRaises(OperationalError),
+        ):
+            self.parse(self._message_with("first.pdf"))
+
+        self.assertEqual(self._blobs(), [])

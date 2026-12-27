@@ -10,6 +10,7 @@ from django.utils.translation import pgettext_lazy
 from workspace.common.uuids import uuid_v7_or_v4
 
 from .services.addresses import derive_recipients_text
+from .services.attachment_names import attachment_blob_name
 
 
 class MailAccount(models.Model):
@@ -370,7 +371,11 @@ class MailMessageLabel(models.Model):
 
 def mail_attachment_path(instance, filename):
     account = instance.message.account
-    return f"mail/attachments/{account.owner_id}/{account.pk}/{filename}"
+    return attachment_blob_name(
+        f"mail/attachments/{account.owner_id}/{account.pk}",
+        filename,
+        max_length=instance._meta.get_field("content").max_length,
+    )
 
 
 class MailAttachment(models.Model):

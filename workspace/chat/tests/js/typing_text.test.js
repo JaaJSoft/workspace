@@ -3,14 +3,12 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { loadScripts } = require('../../../common/tests/js/loader');
-const { SAFE_VIEWPORT, viewportGlobals } = require('../../../common/tests/js/viewport');
 
 const ctx = loadScripts([
-  SAFE_VIEWPORT,
   'workspace/common/static/ui/js/attachment_input.js',
   'workspace/users/ui/static/users/ui/js/user_name.js',
   'workspace/chat/ui/static/chat/ui/js/input.js',
-], viewportGlobals({ width: 1280, height: 900 }));
+]);
 
 const ALICE = { id: 1, username: 'alice', first_name: 'Alice', last_name: 'Dupont' };
 const BOB = { id: 2, username: 'bob', first_name: '', last_name: '' };

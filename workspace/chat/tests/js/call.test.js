@@ -38,7 +38,7 @@ function build({ calls = {}, tab = null } = {}) {
   const page = Object.assign(ctx.chatCallMixin(), {
     currentUserId: ME,
     activeConversation: { uuid: 'c1' },
-    isBotConversation: ({ isBot }) => Boolean(isBot),
+    isBotConversation: (conversation) => Boolean(conversation.is_bot_conversation),
   });
   return { page, seen };
 }
@@ -67,7 +67,7 @@ test('a call someone is in is shown, one nobody is in is not', async () => {
 
 test('no call is asked for with a bot, nor with no conversation open', async () => {
   const { page, seen } = build();
-  for (const conversation of [{ uuid: 'c1', isBot: true }, null]) {
+  for (const conversation of [{ uuid: 'c1', is_bot_conversation: true }, null]) {
     page.activeConversation = conversation;
     page.call = live(1);
     await page.refreshCall();

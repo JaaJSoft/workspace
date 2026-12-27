@@ -256,6 +256,18 @@ function afterMount(fn) {
   (window.requestAnimationFrame || setTimeout)(fn);
 }
 
+// An epic's target date as the pickers and the settings show it ("Oct 3").
+// A calendar day, not an instant: read and written in UTC, it stays that day.
+function epicDateLabel(epic) {
+  if (!epic.target_date) return '';
+  return new Date(epic.target_date).toLocaleDateString(window.getUserLocale(), {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+window.epicDateLabel = epicDateLabel;
+
 function emptyTaskForm() {
   return {
     title: '',
@@ -463,6 +475,8 @@ function projectBoard(config) {
   // The dragged card and the slot it left, to put it back when the drag is
   // cancelled. Kept out of the component: Alpine has nothing to track here.
   let dragOrigin = null;
+  // The slots left by the moves the server did not take, until undone.
+  const unsavedMoves = [];
   return {
     currentView: config.view || 'board',
     ...window.sidebarPreference.drawerMixin('projects'),
@@ -534,9 +548,7 @@ function projectBoard(config) {
     _ordersInFlight: 0,
 
     init() {
-      this.statuses = JSON.parse(
-        document.getElementById('statuses-data').textContent
-      );
+      this.syncStatuses();
       this.members = JSON.parse(
         document.getElementById('members-data').textContent
       );
@@ -551,6 +563,9 @@ function projectBoard(config) {
       );
       this.filters = taskFiltersFromUrl(window.location.href);
       this.syncSidebarCounts();
+      // A shared link names its task by reference (?task=KEY-42), which only
+      // the server resolves: onRestore reads a uuid.
+      this.ensureTaskParam();
       this.$watch('selected', () => this.scheduleBulkActions());
 
       // Catch up on board changes made elsewhere while the stream was down
@@ -603,6 +618,7 @@ function projectBoard(config) {
       window.addEventListener('project-fragment-bound', () => {
         this.collectionLoading = false;
         this.syncSidebarCounts();
+        this.syncStatuses();
         this._recheckSelection();
         // A change announced while this fragment was loading may be newer.
         this._scheduleRemoteChanges();
@@ -701,6 +717,13 @@ function projectBoard(config) {
     syncSidebarCounts() {
       const island = document.getElementById('project-sidebar-counts');
       if (island) this.sidebarCounts = JSON.parse(island.textContent);
+    },
+
+    // The columns as the content on screen was rendered with. The status
+    // lists of the task dialog and of the panel are outside that content.
+    syncStatuses() {
+      const island = document.getElementById('statuses-data');
+      if (island) this.statuses = JSON.parse(island.textContent);
     },
 
     _collectionSwapPending() {
@@ -840,27 +863,37 @@ function projectBoard(config) {
       if (list === origin.list && card.nextElementSibling === origin.next) {
         return;
       }
-      await this.saveOrder(statusUuid, listOrder(list), landAnimation(card));
+      await this.saveOrder(statusUuid, listOrder(list), landAnimation(card), origin);
     },
 
-    async saveOrder(statusUuid, order, landed = null) {
+    async saveOrder(statusUuid, order, landed = null, origin = null) {
       const reorder = this._reorders.start();
       this._ordersInFlight += 1;
+      let refusal = null;
       try {
         const resp = await fetch(config.apiBase + '/tasks/reorder', {
           method: 'POST',
           headers: this.headers(),
           body: JSON.stringify({ status: statusUuid, uuids: order }),
         });
-        if (!resp.ok) throw new Error('Reorder failed');
+        if (!resp.ok) {
+          refusal = await window.apiErrorFrom(resp, gettext('Could not save the new order.'));
+        }
       } catch (e) {
-        // On failure, refresh in finally restores server truth
-      } finally {
-        // The refresh replaces the cards: it would cut a landing short.
-        if (landed) await landed;
-        this._ordersInFlight -= 1;
-        if (reorder.isCurrent()) this.refresh();
+        refusal = gettext('Could not save the new order.');
       }
+      // The refresh replaces the cards: it would cut a landing short.
+      if (landed) await landed;
+      this._ordersInFlight -= 1;
+      if (refusal) {
+        if (window.AppAlert) AppAlert.error(refusal);
+        if (origin) unsavedMoves.push(origin);
+      }
+      if (!reorder.isCurrent()) return;
+      // Last move first, each into the slot it left. The refresh shows the
+      // server's order, but offline it never lands.
+      while (unsavedMoves.length) this._restoreDragged(unsavedMoves.pop());
+      this.refresh();
     },
 
     refreshContent() {
@@ -1067,14 +1100,18 @@ function projectBoard(config) {
       return p ? p.label : this.filters.priority;
     },
 
-    filterStatusName() {
-      const s = this.statuses.find((x) => x.uuid === this.filters.status);
-      return s ? s.name : gettext('Unknown status');
+    statusById(uuid) {
+      return this.statuses.find((s) => s.uuid === uuid) || null;
     },
 
-    filterStatusColor() {
-      const s = this.statuses.find((x) => x.uuid === this.filters.status);
-      return s && s.color ? s.color : '';
+    statusName(uuid) {
+      const status = this.statusById(uuid);
+      return status ? status.name : gettext('Unknown status');
+    },
+
+    statusColor(uuid) {
+      const status = this.statusById(uuid);
+      return status && status.color ? status.color : '';
     },
 
     visibleTaskUuids() {
@@ -1870,7 +1907,6 @@ function taskPanel() {
     editing: null,
     draft: '',
     actions: [],
-    users: [],
     assigneeNames: {},
     linkCopied: false,
     subtasks: [],
@@ -1916,16 +1952,8 @@ function taskPanel() {
       this.links = linksEl ? JSON.parse(linksEl.textContent) : [];
       const fileLinksEl = document.getElementById('task-panel-file-links');
       this.fileLinks = fileLinksEl ? JSON.parse(fileLinksEl.textContent) : [];
-      // members-data lives on the page shell, not in the swapped panel, so
-      // it survives alpine-ajax panel reloads.
-      const membersEl = document.getElementById('members-data');
-      this.users = membersEl ? JSON.parse(membersEl.textContent) : [];
-      // Departed users can still be assigned: seed names from the task's own
-      // assignee list first, then overlay the assignable users.
+      // Departed users can still be assigned: the task names its own.
       (this.data.assignee_users || []).forEach((u) => {
-        this.assigneeNames[u.id] = u.username;
-      });
-      this.users.forEach((u) => {
         this.assigneeNames[u.id] = u.username;
       });
       // The shared project label list lives on the board shell and is loaded
@@ -1943,6 +1971,12 @@ function taskPanel() {
       if (epicsEl && Array.isArray(this.epics)) {
         const freshEpics = JSON.parse(epicsEl.textContent);
         this.epics.splice(0, this.epics.length, ...freshEpics);
+      }
+      // And for the statuses.
+      const statusesEl = document.getElementById('panel-statuses-data');
+      if (statusesEl && Array.isArray(this.statuses)) {
+        const freshStatuses = JSON.parse(statusesEl.textContent);
+        this.statuses.splice(0, this.statuses.length, ...freshStatuses);
       }
       this._savedEstimate = String(this.data.estimate ?? '');
       this._commentCount = Number(this.$el.dataset.commentCount || 0);
@@ -1991,12 +2025,15 @@ function taskPanel() {
       );
     },
 
+    // `members` is the board's list, reached through Alpine's scope chain: a
+    // change of who has access, made in the settings, shows here too.
     assigneeName(id) {
-      return this.assigneeNames[id] || gettext('Unknown user');
+      const member = this.members.find((m) => m.id === id);
+      return member?.username || this.assigneeNames[id] || gettext('Unknown user');
     },
 
     unassignedUsers() {
-      return this.users.filter((u) => !this.data.assignees.includes(u.id));
+      return this.members.filter((m) => !this.data.assignees.includes(m.id));
     },
 
     addAssignee(user) {
@@ -2258,6 +2295,7 @@ function taskPanel() {
       if (this._attachmentsSaving || !this.hasPendingAttachments()) return;
       this._attachmentsSaving = true;
       const formData = new FormData();
+      const sent = this.stagedAttachments();
       this.appendAttachmentsTo(formData, 'file', 'files');
       try {
         const resp = await fetch(this._attachmentsUrl, {
@@ -2276,7 +2314,7 @@ function taskPanel() {
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not attach the files.'));
       } finally {
-        this.clearAttachments();
+        this.dropAttachments(sent);
         this._attachmentsSaving = false;
         // Anything staged while the request was in flight.
         if (this.hasPendingAttachments()) this.flushAttachments();

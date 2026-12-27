@@ -25,6 +25,22 @@ async function settingsRequest(component, url, options) {
   }
 }
 
+// Loads a section's rows. `loaded` stays false when they could not be read:
+// an empty section then means "unknown", not "none".
+async function loadSettingsItems(component, url, failure) {
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      component.error = await window.apiErrorFrom(resp, failure);
+      return;
+    }
+    component.items = await resp.json();
+    component.loaded = true;
+  } catch (e) {
+    component.error = failure;
+  }
+}
+
 // Preselect target for "delete column": nearest other column of the same
 // category (previous sibling wins over next), else null.
 function defaultMoveTarget(columns, uuid) {
@@ -439,7 +455,7 @@ function projectColumns(config) {
     // the parent projectBoard scope.
     syncBoardStatuses() {
       this.statuses = this.columns.map(function (c) {
-        return { uuid: c.uuid, name: c.name, category: c.category };
+        return { uuid: c.uuid, name: c.name, category: c.category, color: c.color };
       });
     },
 
@@ -492,7 +508,7 @@ function projectColumns(config) {
           body: JSON.stringify({ name: name }),
         });
         column.name = name;
-        this.editing = null;
+        if (this.editing === column.uuid) this.editing = null;
         this.syncBoardStatuses();
       } catch (e) {
         this.error = e.message;
@@ -507,6 +523,7 @@ function projectColumns(config) {
           body: JSON.stringify({ color: color }),
         });
         column.color = color;
+        this.syncBoardStatuses();
       } catch (e) {
         this.error = e.message;
       }
@@ -621,6 +638,7 @@ function projectColumns(config) {
 function projectLabels(config) {
   return {
     items: [],
+    loaded: false,
     colors: COLUMN_COLORS,
     adding: false,
     addForm: { name: '', color: '' },
@@ -629,16 +647,21 @@ function projectLabels(config) {
     busy: false,
     error: '',
 
-    async init() {
-      try {
-        const resp = await fetch(config.apiBase + '/labels');
-        if (resp.ok) this.items = await resp.json();
-      } catch (e) {
-        this.error = gettext('Could not load labels.');
-      }
+    init() {
+      return this.load();
+    },
+
+    load() {
+      return loadSettingsItems(
+        this,
+        config.apiBase + '/labels',
+        gettext('Could not load labels.')
+      );
     },
 
     syncBoardLabels() {
+      // Rows never loaded say nothing of what the board already lists.
+      if (!this.loaded) return;
       this.labels = this.items.map(function (l) {
         return { uuid: l.uuid, name: l.name, color: l.color };
       });
@@ -658,9 +681,11 @@ function projectLabels(config) {
             color: this.addForm.color,
           }),
         });
-        this.items.push(await resp.json());
+        const created = await resp.json();
         this.adding = false;
         this.addForm = { name: '', color: '' };
+        if (this.loaded) this.items.push(created);
+        else await this.load();
         this.syncBoardLabels();
       } catch (e) {
         this.error = e.message;
@@ -690,7 +715,7 @@ function projectLabels(config) {
           body: JSON.stringify({ name: name }),
         });
         label.name = name;
-        this.editing = null;
+        if (this.editing === label.uuid) this.editing = null;
         this.syncBoardLabels();
       } catch (e) {
         this.error = e.message;
@@ -745,6 +770,7 @@ function projectEpics(config) {
   return {
     doneCountLabel,
     items: [],
+    loaded: false,
     colors: COLUMN_COLORS,
     query: '',
     openOnly: false,
@@ -757,18 +783,24 @@ function projectEpics(config) {
     busy: false,
     error: '',
 
-    async init() {
-      try {
-        const resp = await fetch(config.apiBase + '/epics');
-        if (resp.ok) this.items = await resp.json();
-      } catch (e) {
-        this.error = gettext('Could not load epics.');
-      }
+    init() {
+      return this.load();
+    },
+
+    load() {
+      return loadSettingsItems(
+        this,
+        config.apiBase + '/epics',
+        gettext('Could not load epics.')
+      );
     },
 
     // Mirrors the API ordering (target_date, then name) so a rename or a
     // date change doesn't leave the list out of sync with a fresh load.
+    // Held while a row is being edited: moving it would take the focus from
+    // its field, and save what is half typed.
     sortEpics() {
+      if (this.editing !== null || this.editingDesc !== null) return;
       this.items.sort(function (a, b) {
         if (!!a.target_date !== !!b.target_date) {
           return a.target_date ? -1 : 1;
@@ -781,6 +813,8 @@ function projectEpics(config) {
     },
 
     syncBoardEpics() {
+      // Rows never loaded say nothing of what the board already lists.
+      if (!this.loaded) return;
       // this.epics is the parent projectBoard's array via Alpine's scope
       // chain (same shape as the epics-data payload).
       this.epics = this.items.map(function (e) {
@@ -790,12 +824,6 @@ function projectEpics(config) {
           color: e.color,
           is_closed: e.is_closed,
           target_date: e.target_date || null,
-          display_date: e.target_date
-            ? new Date(e.target_date + 'T00:00:00').toLocaleDateString(window.getUserLocale(), {
-                month: 'short',
-                day: '2-digit',
-              })
-            : '',
         };
       });
     },
@@ -840,9 +868,11 @@ function projectEpics(config) {
             description: this.addForm.description.trim(),
           }),
         });
-        this.items.push(await resp.json());
+        const created = await resp.json();
         this.adding = false;
         this.addForm = { name: '', color: '', target_date: '', description: '' };
+        if (this.loaded) this.items.push(created);
+        else await this.load();
         this.sortEpics();
         this.syncBoardEpics();
       } catch (e) {
@@ -868,7 +898,7 @@ function projectEpics(config) {
       if (this.editing !== epic.uuid) return;
       const name = this.editName.trim();
       if (!name || name === epic.name) {
-        this.editing = null;
+        this.closeEdit(epic);
         return;
       }
       try {
@@ -878,12 +908,19 @@ function projectEpics(config) {
           body: JSON.stringify({ name: name }),
         });
         epic.name = name;
-        this.editing = null;
-        this.sortEpics();
-        this.syncBoardEpics();
+        this.closeEdit(epic);
       } catch (e) {
         this.error = e.message;
       }
+    },
+
+    // Closes the editors of this epic only: another row's may have been
+    // opened since. The rows then take the order held back meanwhile.
+    closeEdit(epic) {
+      if (this.editing === epic.uuid) this.editing = null;
+      if (this.editingDesc === epic.uuid) this.editingDesc = null;
+      this.sortEpics();
+      this.syncBoardEpics();
     },
 
     startDescEdit(epic) {
@@ -895,7 +932,7 @@ function projectEpics(config) {
       if (this.editingDesc !== epic.uuid) return;
       const description = this.descDraft.trim();
       if (description === (epic.description || '')) {
-        this.editingDesc = null;
+        this.closeEdit(epic);
         return;
       }
       try {
@@ -907,7 +944,7 @@ function projectEpics(config) {
         epic.description = description;
         // Only a successful save closes the editor: on failure the open
         // textarea is what keeps the user's draft from being lost.
-        this.editingDesc = null;
+        this.closeEdit(epic);
       } catch (e) {
         this.error = e.message;
       }
@@ -943,8 +980,9 @@ function projectEpics(config) {
 
     // Empty string clears the date (PATCH null); the value is unchanged
     // for the browser's own no-op change event.
-    async setTargetDate(epic, value) {
-      const targetDate = value || null;
+    async setTargetDate(epic, input) {
+      const typed = input.value;
+      const targetDate = typed || null;
       if (targetDate === epic.target_date) return;
       try {
         await this.request(projectRowUrl('epics', epic.uuid), {
@@ -957,6 +995,9 @@ function projectEpics(config) {
         this.syncBoardEpics();
       } catch (e) {
         this.error = e.message;
+        // The binding writes the input when the stored date changes, and it
+        // did not. A date typed since is left to its own request.
+        if (input.value === typed) input.value = epic.target_date || '';
       }
     },
 
@@ -1152,7 +1193,7 @@ function projectSprints(config) {
           body: JSON.stringify({ name: name }),
         });
         sprint.name = name;
-        this.editing = null;
+        if (this.editing === sprint.uuid) this.editing = null;
       } catch (e) {
         this.error = e.message;
       }
@@ -1179,7 +1220,7 @@ function projectSprints(config) {
         sprint.goal = goal;
         // Only a successful save closes the editor: on failure the open
         // textarea is what keeps the user's draft from being lost.
-        this.editingGoal = null;
+        if (this.editingGoal === sprint.uuid) this.editingGoal = null;
       } catch (e) {
         this.error = e.message;
       }

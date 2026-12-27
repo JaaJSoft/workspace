@@ -202,6 +202,23 @@ class TaskCommentApiTests(ProjectTestMixin, APITestCase):
         self.assertEqual(comment.body, "fixed")
         self.assertIsNotNone(comment.edited_at)
 
+    def test_the_same_text_is_not_an_edit(self):
+        comment = self._create_comment(self.member, body="as it was")
+        self.client.force_authenticate(self.member)
+        for payload in ({"body": "as it was"}, {}):
+            with (
+                self.subTest(payload=payload),
+                patch("workspace.projects.services.comments.announce") as announce,
+            ):
+                response = self.client.patch(
+                    f"/api/v1/projects/comments/{comment.uuid}", payload, format="json"
+                )
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertIsNone(response.data["edited_at"])
+                comment.refresh_from_db()
+                self.assertIsNone(comment.edited_at)
+                announce.assert_not_called()
+
     def test_non_author_cannot_edit(self):
         comment = self._create_comment(self.member)
         self.client.force_authenticate(self.admin)

@@ -2,9 +2,9 @@
 {% comment %}
 Status dropdown: styled replacement for the native <select>, visually in line
 with _priority_selector.html. Each row shows the status colour dot used on the
-board columns and backlog rows. Rows are rendered server-side from the
-`statuses` context variable (present wherever the selector is used: project
-shell, filter bars, task panel).
+board columns and backlog rows. Rows are Alpine-rendered from the board's
+shared reactive `statuses` list (resolved through the scope chain), so a
+column added, renamed or deleted in the settings shows without a reload.
 
 Params:
   - model_expr: Alpine l-value holding the current status uuid (required),
@@ -49,19 +49,17 @@ Params:
         <span class="truncate">{% translate "All statuses" %}</span>
       </span>
     {% endif %}
-    {% for s in statuses %}
+    <span
+      x-show="{{ model_expr }}"
+      x-cloak
+      class="flex items-center gap-2 min-w-0"
+    >
       <span
-        x-show="{{ model_expr }} === '{{ s.uuid|escapejs }}'"
-        x-cloak
-        class="flex items-center gap-2 min-w-0"
-      >
-        <span
-          class="w-2.5 h-2.5 rounded-full border border-base-300 shrink-0"
-          {% if s.color %}style="background-color: {{ s.color }}"{% endif %}
-        ></span>
-        <span class="truncate">{{ s.name }}</span>
-      </span>
-    {% endfor %}
+        class="w-2.5 h-2.5 rounded-full border border-base-300 shrink-0"
+        :style="{ backgroundColor: statusColor({{ model_expr }}) }"
+      ></span>
+      <span class="truncate" x-text="statusName({{ model_expr }})"></span>
+    </span>
     <i
       data-lucide="chevron-down"
       class="w-3.5 h-3.5 opacity-60 ml-auto shrink-0"
@@ -90,24 +88,24 @@ Params:
           </button>
         </li>
       {% endif %}
-      {% for s in statuses %}
+      <template x-for="status in statuses" :key="status.uuid">
         <li class="w-full min-w-0" role="none">
           <button
             type="button"
             class="flex w-full min-w-0 items-center gap-2 rounded-sm"
-            :class="{{ model_expr }} === '{{ s.uuid|escapejs }}' ? 'menu-active' : ''"
+            :class="{{ model_expr }} === status.uuid ? 'menu-active' : ''"
             role="menuitemradio"
-            :aria-checked="{{ model_expr }} === '{{ s.uuid|escapejs }}'"
-            @click="{{ model_expr }} = '{{ s.uuid|escapejs }}'; open = false; {{ on_change|default:'' }}"
+            :aria-checked="{{ model_expr }} === status.uuid"
+            @click="{{ model_expr }} = status.uuid; open = false; {{ on_change|default:'' }}"
           >
             <span
               class="w-2.5 h-2.5 rounded-full border border-base-300 shrink-0"
-              {% if s.color %}style="background-color: {{ s.color }}"{% endif %}
+              :style="{ backgroundColor: status.color }"
             ></span>
-            <span class="text-sm min-w-0 truncate">{{ s.name }}</span>
+            <span class="text-sm min-w-0 truncate" x-text="status.name"></span>
           </button>
         </li>
-      {% endfor %}
+      </template>
     </ul>
   </div>
 </div>

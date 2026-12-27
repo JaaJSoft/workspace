@@ -16,6 +16,10 @@ msgid "Could not create the label."
 msgstr "Impossible de créer l’étiquette."
 
 #: ui/static/projects/ui/js/board.js
+msgid "Could not save the new order."
+msgstr "Impossible d’enregistrer le nouvel ordre."
+
+#: ui/static/projects/ui/js/board.js
 msgid "Unknown user"
 msgstr "Utilisateur inconnu"
 

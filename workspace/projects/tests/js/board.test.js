@@ -289,11 +289,11 @@ test('priority and status filter chips resolve their display name and color', ()
   board.filters.priority = 'high';
   board.filters.status = 's1';
   assert.equal(board.filterPriorityName(), 'High');
-  assert.equal(board.filterStatusName(), 'Doing');
-  assert.equal(board.filterStatusColor(), '#123456');
+  assert.equal(board.statusName(board.filters.status), 'Doing');
+  assert.equal(board.statusColor(board.filters.status), '#123456');
   board.filters.status = 'missing';
-  assert.equal(board.filterStatusName(), 'Unknown status');
-  assert.equal(board.filterStatusColor(), '');
+  assert.equal(board.statusName(board.filters.status), 'Unknown status');
+  assert.equal(board.statusColor(board.filters.status), '');
 });
 
 test('applyFilters rewrites the URL and refetches the task list only', () => {
@@ -485,6 +485,50 @@ test('the board refresh waits for the dropped card to land', async () => {
   land();
   await saving;
   assert.deepStrictEqual(Array.from(calls), ['refresh']);
+});
+
+async function dropRefused(fetch, moves) {
+  const { cards, zones, order } = fakeColumns({ s1: ['a', 'b'], s2: ['c'], s3: [] });
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  ctx.fetch = fetch;
+  const board = panelBoard();
+  let refreshes = 0;
+  board.refresh = () => refreshes++;
+  await Promise.all(
+    moves.map(([card, status]) => {
+      board.onDragStart(dragEvent(cards[card], 0), card);
+      return board.onDrop(dragEvent(zones[status], 0), status);
+    })
+  );
+  assert.deepStrictEqual(order('s1'), ['a', 'b']);
+  assert.deepStrictEqual(order('s2'), ['c']);
+  assert.deepStrictEqual(order('s3'), []);
+  assert.equal(refreshes, 1);
+  return Array.from(alerts);
+}
+
+test('a refused move says why and puts the card back', async () => {
+  const refuse = async () => ({
+    ok: false,
+    status: 403,
+    json: async () => ({ detail: 'This project is archived.' }),
+  });
+  assert.deepStrictEqual(await dropRefused(refuse, [['a', 's2']]), [
+    'This project is archived.',
+  ]);
+});
+
+test('a move made offline says so and puts the card back', async () => {
+  const offline = async () => { throw new TypeError('Failed to fetch'); };
+  assert.deepStrictEqual(await dropRefused(offline, [['a', 's2']]), [
+    'Could not save the new order.',
+  ]);
+});
+
+test('two moves of a card lost together bring it back to its first slot', async () => {
+  const offline = async () => { throw new TypeError('Failed to fetch'); };
+  await dropRefused(offline, [['a', 's2'], ['a', 's3']]);
 });
 
 test('dropping a card back on its own slot saves nothing', async () => {
@@ -757,17 +801,27 @@ test('toggleMulti is gated on the matching action', () => {
 
 test('taskPanel assignee helpers expose names and the unassigned list', () => {
   const panel = panelWithActions(['assign'], []);
-  panel.users = [
+  panel.members = [
     { id: '7', username: 'alice' },
     { id: '9', username: 'bob' },
   ];
-  panel.assigneeNames = { 7: 'alice', 9: 'bob' };
+  // Left the project, still assigned: only the task knows the name.
+  panel.assigneeNames = { 5: 'carol' };
   assert.equal(panel.assigneeName('9'), 'bob');
+  assert.equal(panel.assigneeName('5'), 'carol');
   assert.equal(panel.assigneeName('missing'), 'Unknown user');
   assert.deepStrictEqual(
     Array.from(panel.unassignedUsers()).map((u) => u.id),
     ['9']
   );
+});
+
+test('the panel offers whoever the settings just gave access to', () => {
+  const panel = panelWithActions(['assign'], []);
+  panel.members = [{ id: '7', username: 'alice' }];
+  assert.deepStrictEqual(Array.from(panel.unassignedUsers()), []);
+  panel.members = [{ id: '9', username: 'bob' }];
+  assert.deepStrictEqual(Array.from(panel.unassignedUsers(), (u) => u.id), ['9']);
 });
 
 test('the checklist writes each item at its own address', async () => {
@@ -1055,6 +1109,40 @@ test('attachments are sent as file and files, and the created ones are added', a
   await panel.unlinkAttachment(panel.attachments[0]);
   assert.deepStrictEqual(calls[1].slice(0, 2), ['DELETE', '/api/v1/projects/attachments/a1']);
   assert.deepStrictEqual(Array.from(panel.attachments, (a) => a.uuid), ['a2']);
+});
+
+test('a file staged during an upload is sent once that upload answers', async () => {
+  const { panel } = panelWithRequests([]);
+  const sent = [];
+  ctx.FormData = function () {
+    const entries = [];
+    sent.push(entries);
+    this.append = (key, value) => entries.push([key, value]);
+  };
+  const pending = [];
+  ctx.fetch = () => new Promise((resolve) => pending.push(resolve));
+  panel._attachmentsUrl = '/attachments';
+  const file = (name) => ({ name, size: 1, type: 'text/plain' });
+
+  const first = file('first.txt');
+  const second = file('second.txt');
+  panel.addFiles([first]);
+  panel.addFiles([second]);
+  panel.pendingPickedFiles.push({ uuid: 'd1' });
+  assert.equal(sent.length, 1);
+
+  pending[0](answer(201, [{ uuid: 'a1' }]));
+  await settle();
+  assert.deepStrictEqual(sent, [
+    [['file', first]],
+    [['file', second], ['files', 'd1']],
+  ]);
+
+  pending[1](answer(201, [{ uuid: 'a2' }, { uuid: 'a3' }]));
+  await settle();
+  assert.equal(sent.length, 2);
+  assert.equal(panel.hasPendingAttachments(), false);
+  assert.deepStrictEqual(Array.from(panel.attachments, (a) => a.uuid), ['a1', 'a2', 'a3']);
 });
 
 test('sectionDefaults opens filled sections and collapses empty ones', () => {
@@ -2858,4 +2946,13 @@ test('a modified click on a task reference is left to the browser', () => {
   referenceBoard(opened).onTaskReferenceClick(event);
   assert.deepStrictEqual(opened, []);
   assert.equal(event.prevented, false);
+});
+
+test('epicDateLabel reads the day in the language of the user, in any timezone', () => {
+  const epic = { target_date: '2026-10-03' };
+  ctx.getUserLocale = () => 'fr';
+  assert.equal(ctx.epicDateLabel(epic), '3 oct.');
+  ctx.getUserLocale = () => 'en';
+  assert.equal(ctx.epicDateLabel(epic), 'Oct 3');
+  assert.equal(ctx.epicDateLabel({ target_date: null }), '');
 });

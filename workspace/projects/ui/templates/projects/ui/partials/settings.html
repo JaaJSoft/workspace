@@ -638,7 +638,7 @@
                   x-model="editName"
                   maxlength="100"
                   @keydown.enter.prevent="saveEdit(epic)"
-                  @keydown.escape="editName = epic.name; editing = null"
+                  @keydown.escape="editName = epic.name; closeEdit(epic)"
                   @blur="saveEdit(epic)"
                   x-init="$el.focus()"
                 />
@@ -649,14 +649,14 @@
                   class="input input-ghost input-xs w-auto h-6 min-h-0 px-1 font-mono shrink-0"
                   :class="isOverdue(epic) ? 'text-error' : ''"
                   :value="epic.target_date"
-                  @change="setTargetDate(epic, $event.target.value)"
+                  @change="setTargetDate(epic, $event.target)"
                   aria-label="{% translate "Target date" %}"
                 />
               {% else %}
                 <span
                   class="text-xs font-mono shrink-0 text-base-content/60"
-                  x-show="epic.display_date"
-                  x-text="epic.display_date"
+                  x-show="epic.target_date"
+                  x-text="epicDateLabel(epic)"
                 ></span>
               {% endif %}
               <span
@@ -746,7 +746,7 @@
                 class="textarea textarea-sm text-xs w-full"
                 rows="2"
                 x-model="descDraft"
-                @keydown.escape="editingDesc = null"
+                @keydown.escape="descDraft = epic.description || ''; closeEdit(epic)"
                 @blur="saveDescEdit(epic)"
                 x-init="$el.focus()"
               ></textarea>
@@ -756,7 +756,8 @@
       </div>
       <p
         class="text-sm text-base-content/60"
-        x-show="!items.length && !adding"
+        x-show="loaded && !items.length && !adding"
+        x-cloak
       >
         {% translate "No epics yet." %}
       </p>
@@ -939,7 +940,8 @@
       </div>
       <p
         class="text-sm text-base-content/60"
-        x-show="!items.length && !adding"
+        x-show="loaded && !items.length && !adding"
+        x-cloak
       >
         {% translate "No labels yet." %}
       </p>

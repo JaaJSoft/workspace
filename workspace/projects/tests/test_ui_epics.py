@@ -4,7 +4,6 @@ from django.test import TestCase
 from django.utils.html import escapejs
 
 from workspace.projects.services.tasks import create_task
-from workspace.users.services.settings import set_setting
 
 from .base import ProjectTestMixin
 from .test_ui import SettingsCleanupMixin
@@ -25,21 +24,12 @@ class BoardEpicTests(SettingsCleanupMixin, ProjectTestMixin, TestCase):
         self.assertContains(resp, 'id="epics-data"')
         self.assertContains(resp, str(self.epic.uuid))
 
-    def test_epics_payload_carries_target_and_display_date(self):
+    def test_epics_payload_carries_the_target_date(self):
         self.epic.target_date = date(2026, 10, 3)
         self.epic.save(update_fields=["target_date"])
         self.client.force_login(self.member)
         resp = self.board()
         self.assertContains(resp, '"target_date": "2026-10-03"')
-        self.assertContains(resp, '"display_date": "Oct 03"')
-
-    def test_display_date_follows_the_users_language(self):
-        self.epic.target_date = date(2026, 10, 3)
-        self.epic.save(update_fields=["target_date"])
-        set_setting(self.member, "core", "language", "fr")
-        self.client.force_login(self.member)
-        resp = self.board()
-        self.assertContains(resp, '"display_date": "3 oct."')
 
     def test_card_shows_the_epic_badge(self):
         create_task(
@@ -202,7 +192,7 @@ class OverviewEpicsTests(SettingsCleanupMixin, ProjectTestMixin, TestCase):
         self.assertContains(resp, 'id="overview-epics"')
         self.assertContains(resp, "Beta")
         self.assertContains(resp, "1/2 done")
-        self.assertContains(resp, "Oct 03")
+        self.assertContains(resp, "Oct 3")
         self.assertContains(resp, "1 completed epic")
         self.assertNotContains(resp, ">Alpha<")
 

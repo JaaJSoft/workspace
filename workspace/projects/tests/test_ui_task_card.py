@@ -42,6 +42,15 @@ class TaskCardViewTests(SettingsCleanupMixin, ProjectTestMixin, TestCase):
         self.assertContains(resp, "Urgent")
         self.assertContains(resp, "bug")
 
+    def test_card_of_a_task_without_a_due_date_has_no_due_row(self):
+        self.client.force_login(self.member)
+        self.assertContains(self.client.get(self.url), 'data-lucide="calendar"')
+        self.task.due_date = None
+        self.task.save(update_fields=["due_date"])
+        resp = self.client.get(self.url)
+        self.assertNotContains(resp, "Due")
+        self.assertNotContains(resp, 'data-lucide="calendar"')
+
     def test_card_links_to_the_task_on_its_board(self):
         self.client.force_login(self.member)
         resp = self.client.get(self.url)

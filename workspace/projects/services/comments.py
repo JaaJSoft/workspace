@@ -43,7 +43,12 @@ def can_change_comment(user, comment):
 
 
 def edit_comment(comment, body, *, actor):
-    """Replace the text of *comment*, and notify whoever it now mentions."""
+    """Replace the text of *comment*, and notify whoever it now mentions.
+
+    The same text is not an edit: nothing is marked, nor announced.
+    """
+    if body == comment.body:
+        return comment
     old_body = comment.body
     comment.body = body
     comment.edited_at = timezone.now()

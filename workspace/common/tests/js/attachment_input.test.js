@@ -200,3 +200,15 @@ test('promptSaveAttachmentToFiles falls back when the refusal is not JSON', asyn
   await comp.promptSaveAttachmentToFiles('/x');
   assert.deepEqual(dialogCalls.filter((c) => c.kind === 'error').map((c) => c.opts.message), ['Failed to save attachment.']);
 });
+
+test('dropAttachments leaves what was staged since', () => {
+  const { comp } = make();
+  comp.addFiles([{ name: 'a.txt', size: 1, type: 'text/plain' }]);
+  comp.pendingPickedFiles.push({ uuid: 'w1' });
+  const sent = comp.stagedAttachments();
+  comp.addFiles([{ name: 'b.txt', size: 1, type: 'text/plain' }]);
+  comp.pendingPickedFiles.push({ uuid: 'w2' });
+  comp.dropAttachments(sent);
+  assert.deepEqual(Array.from(comp.pendingFiles, (f) => f.name), ['b.txt']);
+  assert.deepEqual(Array.from(comp.pendingPickedFiles, (f) => f.uuid), ['w2']);
+});

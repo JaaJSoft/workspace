@@ -98,7 +98,7 @@
               <li>
                 <a
                   href="{% url 'projects_ui:project' p.uuid %}"
-                  class="{% if p.uuid == project.uuid %}active{% endif %}"
+                  class="{% if p.uuid == project.uuid %}menu-active{% endif %}"
                 >
                   <i
                     data-lucide="{% if p.type == 'personal' %}circle-user{% elif p.type == 'scrum' %}timer{% else %}square-kanban{% endif %}"
@@ -197,7 +197,6 @@
 {% endblock %}
 
 {% block content %}
-  {{ statuses_data|json_script:"statuses-data" }}
   {{ members_data|json_script:"members-data" }}
   {{ labels_data|json_script:"labels-data" }}
   {{ epics_data|json_script:"epics-data" }}

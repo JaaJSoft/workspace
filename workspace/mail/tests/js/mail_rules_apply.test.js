@@ -21,6 +21,7 @@ function makeApp(fetchImpl) {
     rulesApplyFolderId: 'folder-1',
     rulesApplyResult: null,
     rulesApplyBusy: false,
+    rulesApplyView: 0,
     rulesAccount: { uuid: 'acc-1' },
     loadFolders: async () => {},
     loadMessages: async () => {},
@@ -210,6 +211,69 @@ test('opening the dialog leaves the apply view of another account', async () => 
   assert.equal(app.rulesApplying, null);
   assert.equal(app.rulesApplyFolderId, '');
   assert.equal(app.rulesApplyResult, null);
+});
+
+// Apply requests that stay pending until the test answers them, in the order
+// they were sent.
+function pendingApplies() {
+  const answers = [];
+  const { fetchImpl: other } = recordingFetch();
+  const fetchImpl = (url, opts) => (url.endsWith('/apply')
+    ? new Promise((resolve) => { answers.push((extra) => resolve(applyResult(extra)())); })
+    : other(url, opts));
+  return { answers, fetchImpl };
+}
+
+const accountTwo = { folders: { 'acc-2': [] }, labelsLoaded: true, flatFolderOptions: () => [{ uuid: 'folder-2' }] };
+
+test('a late answer leaves the apply view opened since alone', async () => {
+  const { answers, fetchImpl } = pendingApplies();
+  const app = Object.assign(makeApp(fetchImpl), accountTwo);
+
+  const late = app.rulesPreviewApply();
+  await app.showRules({ uuid: 'acc-2' });
+  app.rulesOpenApply({ uuid: 'rule-2', name: 'Other rule' });
+  const current = app.rulesPreviewApply();
+  answers[0]({ matched: 7 });
+  await late;
+
+  assert.equal(app.rulesApplyResult, null);
+  assert.equal(app.rulesApplyBusy, 'preview', 'the second request is still running');
+
+  answers[1]({ matched: 2 });
+  await current;
+  assert.equal(app.rulesApplyResult.matched, 2);
+  assert.equal(app.rulesApplyBusy, false);
+});
+
+test('a preview says nothing of a folder picked while it ran', async () => {
+  const { answers, fetchImpl } = pendingApplies();
+  const app = makeApp(fetchImpl);
+
+  const preview = app.rulesPreviewApply();
+  app.rulesApplyFolderId = 'folder-2';
+  answers[0]({ matched: 7 });
+  await preview;
+
+  assert.equal(app.rulesApplyResult, null);
+  assert.equal(app.rulesApplyBusy, false);
+});
+
+test('a real apply that ends after its view was left still refreshes its account', async () => {
+  const { answers, fetchImpl } = pendingApplies();
+  const app = Object.assign(makeApp(fetchImpl), accountTwo);
+  const refreshed = [];
+  app.loadFolders = async (uuid) => { refreshed.push(`folders ${uuid}`); };
+  app.loadMessages = async () => { refreshed.push('messages'); };
+
+  const run = app.rulesRunApply();
+  await new Promise(setImmediate);
+  await app.showRules({ uuid: 'acc-2' });
+  answers[0]({ applied: 7 });
+  await run;
+
+  assert.equal(app.rulesApplyResult, null);
+  assert.deepEqual(refreshed, ['folders acc-1', 'messages']);
 });
 
 test('a rule that moves to trash is listed and found under that name', () => {

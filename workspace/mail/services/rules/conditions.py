@@ -125,9 +125,10 @@ def _matches_pattern(values: list, pattern: str, case_sensitive: bool) -> bool:
 
 
 def _eval_text(values: list, op: str, value: Any, case_sensitive: bool) -> bool:
-    if value == "" and op != "equals":
+    if op != "equals" and isinstance(value, str) and not value.strip():
         # A rule stored before blank values were refused: every text contains
-        # the empty string, and the rule would act on every message.
+        # the empty string, nearly every one a space, and the rule would act
+        # on messages nobody meant.
         return False
     if op == "matches_regex":
         return _matches_pattern(values, value, case_sensitive)

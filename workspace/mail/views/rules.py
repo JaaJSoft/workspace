@@ -37,6 +37,12 @@ from .context import write_columns
 logger = logging.getLogger(__name__)
 
 
+def _lock_rule_order(account_id):
+    """Queue on the account's row, inside the caller's transaction: whoever
+    reads or writes the positions of its rules sees the last one's."""
+    list(MailAccount.objects.select_for_update().filter(pk=account_id))
+
+
 def _rules(user):
     return (
         user_rules(user)
@@ -68,8 +74,7 @@ class MailRuleListView(ListCreateAPIView):
     def perform_create(self, serializer):
         account = serializer.validated_data["account"]
         with transaction.atomic():
-            # Creates of one account queue on its row, so each counts the last.
-            list(MailAccount.objects.select_for_update().filter(pk=account.pk))
+            _lock_rule_order(account.pk)
             # After the others, whose positions have gaps once one is deleted.
             last = MailRule.objects.filter(account=account).aggregate(
                 last=Max("position")
@@ -113,10 +118,12 @@ class MailRuleReorderView(ReorderView):
 
     def perform_reorder(self, rules, data):
         accounts = {rule.account_id for rule in rules}
-        whole = (
-            len(accounts) == 1
-            and len(rules) == MailRule.objects.filter(account_id__in=accounts).count()
-        )
+        whole = len(accounts) == 1
+        if whole:
+            _lock_rule_order(*accounts)
+            whole = (
+                len(rules) == MailRule.objects.filter(account_id__in=accounts).count()
+            )
         if not whole:
             raise ValidationError(
                 {"uuids": [_("Name every rule of one account, in the order to keep.")]}

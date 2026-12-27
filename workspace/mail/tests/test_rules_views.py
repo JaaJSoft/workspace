@@ -797,6 +797,45 @@ class MailRuleCreateRaceTests(TransactionTestCase):
             {"first": 0, "other": 1, "mine": 2},
         )
 
+    def test_a_reorder_waits_for_the_create_in_flight_and_sees_its_rule(self):
+        user = User.objects.create_user(username="racer", password="p")
+        account = _account(user, "r@x.com")
+        # Rules older than the positions: all at 0, so a create takes the 1.
+        rules = [
+            MailRule.objects.create(account=account, name=name, position=0)
+            for name in "abc"
+        ]
+        inserted, reordering = threading.Event(), threading.Event()
+        outcome = {}
+
+        def create_in_flight():
+            with transaction.atomic():
+                list(MailAccount.objects.select_for_update().filter(pk=account.pk))
+                MailRule.objects.create(account=account, name="new", position=1)
+                inserted.set()
+                reordering.wait(5)
+                outcome["reorder_waited"] = another_connection_waits_on_a_lock()
+
+        thread = in_thread(create_in_flight)
+        self.assertTrue(inserted.wait(5))
+        reordering.set()
+        client = APIClient()
+        client.force_authenticate(user)
+        resp = client.post(
+            "/api/v1/mail/rules/reorder",
+            {"uuids": [str(rule.uuid) for rule in rules]},
+            format="json",
+        )
+        thread.join()
+
+        # The order asked leaves the new rule out, which would run before "c".
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(outcome, {"reorder_waited": True})
+        self.assertEqual(
+            dict(MailRule.objects.values_list("name", "position")),
+            {"a": 0, "b": 0, "c": 0, "new": 1},
+        )
+
 
 class MailRulePatternTests(_Base):
     """A pattern is checked when the rule is written, not when it runs."""

@@ -816,7 +816,7 @@ jobs:
       #   the cap, a post during a clear, a reaction or a pin during a delete,
       #   a pin during a clear, a post during a thread read).
       # - mail rule create race: two rules created at once take their own
-      #   positions.
+      #   positions, and a reorder waits for the create in flight.
       # - vault test_write_races: two connections write what one vault holds (an
       #   entry moved between folders being deleted, two folders moved under
       #   each other, a tag given while it is deleted). The lock they take

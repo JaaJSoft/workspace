@@ -146,6 +146,7 @@ window.mailRulesMixin = function mailRulesMixin() {
     },
 
     rulesOpenApply(rule) {
+      this.rulesApplyView += 1;
       this.rulesApplying = rule;
       this.rulesApplyResult = null;
       this.rulesApplyBusy = false;
@@ -182,13 +183,20 @@ window.mailRulesMixin = function mailRulesMixin() {
     },
 
     rulesCancelApply() {
+      this.rulesApplyView += 1;
       this.rulesApplying = null;
       this.rulesApplyResult = null;
+      this.rulesApplyBusy = false;
       this.rulesApplyFolderId = '';
     },
 
+    // The dialog can be closed and another rule opened while the request
+    // runs: its answer is shown only in the view, and for the folder, that
+    // asked for it.
     async _rulesApplyRequest(dryRun) {
       if (!this.rulesApplying || !this.rulesApplyFolderId) return null;
+      const view = this.rulesApplyView;
+      const folder = this.rulesApplyFolderId;
       // Track *which* action is running so each button renders its own
       // spinner: 'preview' for the dry run, 'run' for the real apply.
       // Truthy in both cases, so the shared :disabled bindings still work;
@@ -198,18 +206,21 @@ window.mailRulesMixin = function mailRulesMixin() {
         const resp = await fetch(`/api/v1/mail/rules/${this.rulesApplying.uuid}/apply`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          body: JSON.stringify({ folder: this.rulesApplyFolderId, is_dry_run: dryRun }),
+          body: JSON.stringify({ folder, is_dry_run: dryRun }),
         });
         if (!resp.ok) return null;
-        return await resp.json();
+        const result = await resp.json();
+        if (view === this.rulesApplyView && folder === this.rulesApplyFolderId) {
+          this.rulesApplyResult = { ...result, applied_run: !dryRun };
+        }
+        return result;
       } finally {
-        this.rulesApplyBusy = false;
+        if (view === this.rulesApplyView) this.rulesApplyBusy = false;
       }
     },
 
     async rulesPreviewApply() {
-      const result = await this._rulesApplyRequest(true);
-      if (result) this.rulesApplyResult = { ...result, applied_run: false };
+      await this._rulesApplyRequest(true);
     },
 
     async rulesRunApply() {
@@ -230,14 +241,13 @@ window.mailRulesMixin = function mailRulesMixin() {
       // the panel doesn't show old "X of Y match" numbers while the real
       // apply runs (and in case the apply itself returns null).
       this.rulesApplyResult = null;
+      const accountId = this.rulesAccount && this.rulesAccount.uuid;
       const result = await this._rulesApplyRequest(false);
       if (!result) return;
-      this.rulesApplyResult = { ...result, applied_run: true };
       // A real apply can move/delete/relabel messages, so the sidebar folder
       // counts and the open message list are now stale. Refresh both when
       // something actually changed.
       if (result.applied > 0) {
-        const accountId = this.rulesAccount && this.rulesAccount.uuid;
         if (accountId) await this.loadFolders(accountId);
         await this.loadMessages();
       }

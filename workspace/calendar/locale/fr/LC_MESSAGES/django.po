@@ -115,6 +115,14 @@ msgid "%(user)s updated an event you are part of."
 msgstr "%(user)s a modifié un événement auquel vous participez."
 
 #: services/event_scope.py
+msgid ""
+"An occurrence stays in the calendar of its series. Move the whole series "
+"instead."
+msgstr ""
+"Une occurrence reste dans le calendrier de sa série. Déplacez plutôt toute "
+"la série."
+
+#: services/event_scope.py
 #, python-format
 msgid "\"%(title)s\" was cancelled"
 msgstr "Annulation de « %(title)s »"

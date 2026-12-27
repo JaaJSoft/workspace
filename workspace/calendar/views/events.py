@@ -185,7 +185,8 @@ class OccurrenceMixin:
             "`all`. With `original_start`, the `start` and `end` sent are "
             "those of that occurrence: `all` then moves the whole series as "
             "far as they move it. Without it, `all` takes them as the dates "
-            "of the series itself, which starts there."
+            "of the series itself, which starts there. An occurrence stays "
+            "in the calendar of its series: `this` refuses another one."
         ),
         parameters=[SeriesWriteQuerySerializer],
         request=EventWriteSerializer,

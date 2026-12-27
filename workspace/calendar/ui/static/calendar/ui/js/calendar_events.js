@@ -951,8 +951,20 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     _slotAfterSeriesEdit(edited, saved, payload) {
       if (!edited.original_start) return null;
       if (JSON.stringify(saved.recurrence_simple) !== JSON.stringify(edited.recurrence_simple)) return null;
-      if (edited.is_exception) return edited.original_start;
+      if (edited.is_exception) return this._movedSlot(edited, saved, payload);
       return payload.is_all_day ? `${payload.start}T00:00:00Z` : payload.start;
+    },
+
+    // The slot of an occurrence changed on its own, once the series was moved
+    // as far as it was: on the clock of the series, as the server moves it.
+    _movedSlot(edited, saved, payload) {
+      if (payload.is_all_day !== edited.is_all_day) return null;
+      const tz = (!payload.is_all_day && saved.timezone) || 'UTC';
+      const wallMs = (iso) => Date.parse(`${window.isoToWallClock(iso, tz)}Z`);
+      const moved = wallMs(payload.start) - wallMs(edited.start);
+      if (!moved) return edited.original_start;
+      const slot = new Date(wallMs(edited.original_start) + moved);
+      return window.wallClockToIso(slot.toISOString().slice(0, 16), tz);
     },
 
     // --- Save ---

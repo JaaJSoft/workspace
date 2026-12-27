@@ -59,7 +59,9 @@ click.
 
 - **Repeat**: every N days, weeks, months or years, until a date. Editing or
   deleting one occurrence asks for the scope: this event, this and future
-  events, or the whole series. A rule set in another app ("every second
+  events, or the whole series. Moving the whole series keeps the occurrences
+  changed or cancelled on their own. One occurrence cannot go to another
+  calendar without its series. A rule set in another app ("every second
   Tuesday", "10 times") is kept as it is and shown read-only.
 - **Guests**: the invitee field searches workspace accounts, contacts and
   contact lists of the People module. A contact without an account is added

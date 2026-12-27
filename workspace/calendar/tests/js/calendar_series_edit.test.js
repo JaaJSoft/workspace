@@ -118,6 +118,18 @@ test('an occurrence changed on its own is found again by its slot, not its dates
   assert.deepEqual(reopened, [[SERIES, true, SLOT]]);
 });
 
+test('an occurrence changed on its own follows the series to its new slot', async () => {
+  const opened = occurrence({ is_exception: true, start: '2026-07-16T14:00:00Z', end: '2026-07-16T15:00:00Z' });
+  const later = makeApp({ opened, part: 'all', form: { start: '2026-07-16T15:30', end: '2026-07-16T16:30' } });
+  await later.app.saveEvent();
+  assert.deepEqual(later.reopened, [[SERIES, true, '2026-07-15T10:30:00Z']]);
+
+  // Nothing tells which day it was moved from.
+  const allDay = makeApp({ opened, part: 'all', form: { start: '2026-07-16', end: '2026-07-16', all_day: true } });
+  await allDay.app.saveEvent();
+  assert.deepEqual(allDay.reopened, []);
+});
+
 test('another rule shows the series: the occurrence may be gone', async () => {
   const saved = series({ recurrence_simple: { ...WEEKLY, frequency: 'monthly' } });
   const { app, reopened } = makeApp({ opened: occurrence(), part: 'all', saved });

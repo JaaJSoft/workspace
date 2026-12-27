@@ -42,6 +42,9 @@ def delete(name):
 
 
 def delete_task_pictures(task_uuid):
+    # One by one: removing the folder stops at the first picture it cannot.
+    delete(source_name(task_uuid))
+    delete(result_name(task_uuid))
     try:
         default_storage.delete_prefix(f"{ROOT}/{task_uuid}")
     except OSError:

@@ -404,6 +404,26 @@ class AIEditPromptEndpointTests(AIEditCase):
             task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
         self.assertEqual(task["status"], "completed")
 
+    def test_a_picture_that_cannot_be_removed_does_not_keep_the_other(self):
+        task_uuid = uuid.uuid4()
+        source = image_edit_blobs.source_name(task_uuid)
+        result = image_edit_blobs.result_name(task_uuid)
+        for name in (source, result):
+            image_edit_blobs.store(name, b"picture")
+        real = default_storage.delete
+
+        def stuck_source(name):
+            if name == source:
+                raise PermissionError(name)
+            real(name)
+
+        with (
+            patch.object(default_storage, "delete", side_effect=stuck_source),
+            patch.object(default_storage, "delete_prefix", side_effect=OSError),
+        ):
+            image_edit_blobs.delete_task_pictures(task_uuid)
+        self.assertFalse(default_storage.exists(result))
+
     def test_the_purge_removes_the_pictures_no_task_holds(self):
         kept = self._done(self._post("ai-edit-prompt", prompt="x"))
         held = image_edit_blobs.result_name(kept["uuid"])

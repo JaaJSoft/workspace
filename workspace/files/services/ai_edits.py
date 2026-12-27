@@ -64,7 +64,9 @@ def _in_srgb(img, icc_profile):
     return img if img.mode == mode else img.convert(mode)
 
 
-def _draw(source, *, edit, max_side):
+def _shown(source, *, edit, max_side):
+    """The image in the open file *source* as it shows, in sRGB, at most
+    *max_side* on a side and without its metadata."""
     from PIL import Image, ImageOps
 
     try:
@@ -87,13 +89,31 @@ def _draw(source, *, edit, max_side):
         raise PictureTooLarge from None
     except PictureTooLarge:
         raise
-    except (OSError, ValueError, SyntaxError) as exc:
+    except (OSError, ValueError, SyntaxError, RuntimeError) as exc:
+        # RuntimeError: a damaged AVIF.
         raise UnreadablePicture from exc
-    buffer = io.BytesIO()
-    # No metadata: where a photo was taken is not the provider's business.
+    # Where a photo was taken is not the provider's business.
     shown.info = {}
+    return shown
+
+
+def _draw(source, *, edit, max_side):
+    shown = _shown(source, edit=edit, max_side=max_side)
+    buffer = io.BytesIO()
     shown.save(buffer, format="PNG")
     return Picture(buffer.getvalue(), *shown.size)
+
+
+def compact_picture(data, *, max_side=EDIT_SIDE):
+    """``(bytes, mime type)`` of the image in *data*, in any format this server
+    decodes: a JPEG, or a PNG when it has transparency to keep."""
+    shown = _shown(io.BytesIO(data), edit=None, max_side=max_side)
+    buffer = io.BytesIO()
+    if shown.mode == "RGBA":
+        shown.save(buffer, format="PNG")
+        return buffer.getvalue(), "image/png"
+    shown.save(buffer, format="JPEG", quality=90)
+    return buffer.getvalue(), "image/jpeg"
 
 
 def uploaded_picture(upload, *, max_side=EDIT_SIDE):

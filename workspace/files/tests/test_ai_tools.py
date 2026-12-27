@@ -26,6 +26,7 @@ from workspace.files.services import tree
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.shortcuts import create_shortcut
 from workspace.files.services.trash import trash_item
+from workspace.files.tests.rasters import dng_bytes, heic_bytes
 from workspace.files.tests.test_scan_enforcement import BLOCKING
 from workspace.users.services.settings import set_setting
 
@@ -207,6 +208,23 @@ class ReadFileToolTests(TestCase):
 
         (image,) = result.content
         self.assertEqual(image.media_type, "image/png")
+
+    def test_a_photo_no_backend_decodes_is_handed_over_as_a_jpeg(self):
+        for name, mime, payload in (
+            ("photo.heic", "image/heif", heic_bytes()),
+            ("photo.dng", "image/x-adobe-dng", dng_bytes()),
+        ):
+            with self.subTest(name=name):
+                (image,) = self._read(name, mime, payload).content
+                self.assertEqual(image.media_type, "image/jpeg")
+                self.assertTrue(image.data.startswith(b"\xff\xd8\xff"))
+
+    def test_a_photo_to_convert_is_not_cut_where_one_sent_as_it_is_would_be(self):
+        # A camera RAW weighs tens of megabytes, and cut short it is no picture.
+        with patch("workspace.files.services.content_reading.IMAGE_MAX_BYTES", 100):
+            result = self._read("photo.dng", "image/x-adobe-dng", dng_bytes())
+
+        self.assertEqual(result.content[0].media_type, "image/jpeg")
 
     def test_an_svg_that_cannot_be_drawn_is_a_failure_of_the_call_alone(self):
         with self.assertRaises(ToolError) as caught:

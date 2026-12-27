@@ -369,11 +369,13 @@ def _replay_results(td_round, budget):
 def _image_pixel_part(att):
     """An image attachment as the model is shown it, or None if unreadable.
 
-    One a model cannot be shown (an SVG that cannot be drawn, or not within
-    the time allowed) is remembered for a day: the history is built again on
-    every turn, and would wait on the same document each time.
+    One a model cannot be shown (an SVG that cannot be drawn within the time
+    allowed, a photo that cannot be decoded) is remembered for a day: the
+    history is built again on every turn, and would wait on the same document
+    each time.
     """
-    # Only an image drawn for the model can fail that way: a raster reads no cache.
+    # Only an image drawn for the model can fail that way: one sent as it is
+    # reads no cache.
     drawn = is_drawn_for_models(att.mime_type)
     unshown = f"ai:unshown-image:{att.uuid}"
     if drawn and cache.get(unshown):

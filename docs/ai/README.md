@@ -32,7 +32,8 @@ editor. Everything is off until the administrator sets `AI_API_KEY`.
   icon shows the model, the reasoning effort asked for, the tokens, the time
   spent and the output speed.
 - **Images, videos and voice**: bots with vision see attached images and
-  frames of attached videos. Voice messages you send are transcribed when
+  frames of attached videos. A phone's HEIC, a TIFF or a camera RAW is
+  converted for them first. Voice messages you send are transcribed when
   the instance has speech recognition.
 - **Diagrams**: a bot answers with a drawn diagram when one says it better
   than a paragraph: a flow, an exchange between parties, a schedule, a

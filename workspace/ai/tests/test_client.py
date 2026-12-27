@@ -1,8 +1,8 @@
 from unittest.mock import patch
 
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
-from workspace.ai.client import get_image_client, is_ai_enabled
+from workspace.ai.client import get_image_client, is_ai_enabled, is_openai
 from workspace.ai.services.image import VALID_SIZES, ai_edit_image
 
 # ── client.py ───────────────────────────────────────────────────
@@ -16,6 +16,20 @@ class IsAiEnabledTests(TestCase):
     @override_settings(AI_API_KEY="")
     def test_disabled_when_key_empty(self):
         self.assertFalse(is_ai_enabled())
+
+
+class IsOpenAITests(SimpleTestCase):
+    def test_openai_and_azure_only(self):
+        for url, expected in (
+            (None, True),
+            ("", True),
+            ("https://api.openai.com/v1", True),
+            ("https://mine.openai.azure.com/openai/v1", True),
+            ("http://localhost:11434/v1", False),
+            ("https://api.openai.com.example.org/v1", False),
+        ):
+            with self.subTest(url=url):
+                self.assertIs(is_openai(url), expected)
 
 
 class GetImageClientTests(TestCase):

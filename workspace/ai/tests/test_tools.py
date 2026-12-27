@@ -12,6 +12,7 @@ from unittest.mock import patch
 import httpx2
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.files.base import ContentFile
 from django.db import connection
 from django.test import TestCase, override_settings
 from pydantic_ai import RunContext
@@ -394,6 +395,39 @@ class CurrentUserInfoTimezoneTests(TestCase):
         set_setting(user, "core", "timezone", "Europe/Paris")
         result = CoreToolProvider().get_current_user_info(tool_context(user=user))
         self.assertIn("2026-02-01", result)
+
+
+class EditAttachedImageTests(TestCase):
+    def test_a_heic_photo_is_edited_from_a_jpeg_of_it(self):
+        from workspace.ai.tools import EditImageParams
+        from workspace.chat.models import MessageAttachment
+        from workspace.files.tests.rasters import heic_bytes
+
+        user = User.objects.create_user(username="editor", password="pw")
+        conversation = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=user
+        )
+        message = Message.objects.create(
+            conversation=conversation, author=user, body="here"
+        )
+        MessageAttachment.objects.create(
+            message=message,
+            original_name="photo.heic",
+            mime_type="image/heif",
+            category="image",
+            size=1,
+            file=ContentFile(heic_bytes(), name="photo.heic"),
+        )
+
+        with patch(
+            "workspace.ai.services.image.ai_edit_image", return_value=b"EDITED"
+        ) as edit:
+            ImageToolProvider().edit_image(
+                tool_context(user=user, conversation_id=str(conversation.pk)),
+                EditImageParams(prompt="paint it red"),
+            )
+
+        self.assertTrue(edit.call_args[0][0].startswith(b"\xff\xd8\xff"))
 
 
 class EditImageSameTurnTests(TestCase):

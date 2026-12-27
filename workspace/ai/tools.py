@@ -972,7 +972,9 @@ Do NOT use this to create an image from scratch — use generate_image instead."
         turn_images = context.get("images") or []
         if turn_images:
             source_data = turn_images[-1]["data"]
-            source_type = (turn_images[-1].get("media") or ("", ""))[1]
+            media = turn_images[-1].get("media")
+            # Without one, it is what the image model itself answered.
+            source_type = media[1] if media else "image/png"
         else:
             from workspace.chat.models import MessageAttachment
 
@@ -999,7 +1001,7 @@ Do NOT use this to create an image from scratch — use generate_image instead."
 
         from .services.vision import seen_image
 
-        # An image model decodes rasters only, like a vision one.
+        # An image model decodes the same formats as a vision one.
         seen = seen_image(source_data, source_type)
         if seen is None:
             raise ToolError("could not read the source image")

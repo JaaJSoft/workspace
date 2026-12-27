@@ -854,7 +854,7 @@ class ImageFailureGuidanceTests(TestCase):
         self.assertFalse(failure.retryable)
 
 
-@override_settings(AI_IMAGE_RETRY_DELAY=0)
+@override_settings(AI_IMAGE_RETRY_DELAY=0, AI_IMAGE_BASE_URL="http://ollama:11434/v1")
 class EditImageToolTest(TestCase):
     """Unit tests for the edit_image tool."""
 
@@ -986,7 +986,7 @@ class EditImageToolTest(TestCase):
                 EditImageParams(prompt="make it blue"),
             )
 
-        self.assertIn("Ollama failed", caught.exception.reason)
+        self.assertIn("OpenAI failed", caught.exception.reason)
         self.assertNotIn("images", self.context)
 
     @patch("workspace.ai.services.image.get_image_client")

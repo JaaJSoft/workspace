@@ -336,6 +336,29 @@ class PostBotMessageImageTypingTests(TestCase):
         with att.file.open("rb") as stored:
             self.assertEqual(stored.read(), svg)
 
+    def test_an_image_with_no_word_to_its_prompt_still_has_a_name(self):
+        _, msg = self._post([{"data": _image_bytes("PNG"), "prompt": "\U0001f389"}])
+
+        att = MessageAttachment.objects.get(message=msg)
+        self.assertEqual(att.original_name, "image.png")
+
+    def test_images_with_no_word_to_their_prompts_are_numbered(self):
+        _, msg = self._post(
+            [
+                {"data": _image_bytes("PNG"), "prompt": prompt_text}
+                for prompt_text in ("\U0001f389 \U0001f389", "?!", "-_-")
+            ]
+        )
+
+        self.assertEqual(
+            set(
+                MessageAttachment.objects.filter(message=msg).values_list(
+                    "original_name", flat=True
+                )
+            ),
+            {"image_1.png", "image_2.png", "image_3.png"},
+        )
+
     def test_undetectable_bytes_keep_the_png_fallback(self):
         _, msg = self._post([{"data": b"", "prompt": "broken"}])
 

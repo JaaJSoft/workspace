@@ -24,8 +24,12 @@ env/
 
 # Django
 *.log
-db.sqlite3
-db.sqlite3-journal
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite-*
+**/*.sqlite3
+**/*.sqlite3-*
 /media
 /staticfiles
 
@@ -37,7 +41,6 @@ db.sqlite3-journal
 
 # OS
 .DS_Store
-Thumbs.db
 
 # Environment variables
 .env

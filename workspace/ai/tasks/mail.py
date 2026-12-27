@@ -172,8 +172,8 @@ def compose_email(self, task_id: str):
 CLASSIFY_BATCH_SIZE = 10
 MAX_LABELS_PER_MESSAGE = 3
 # The answer is a few tokens per email; the rest is headroom for a reasoning
-# model, whose thinking shares this budget on Ollama-style backends and, on a
-# messy batch, runs past the 2048-token default before the answer starts.
+# model, whose thinking shares this budget and, on a messy batch, runs past the
+# 2048-token default before the answer starts.
 CLASSIFY_MAX_TOKENS = 8192
 
 

@@ -68,8 +68,8 @@ def _compatible_profile(model_name: str):
             supports_json_schema_output=True,
             supports_json_object_output=True,
             supports_inline_system_prompts=True,
-            # Ollama ignores `max_completion_tokens` without a word and
-            # answers uncapped; every such service reads `max_tokens`.
+            # Every such service reads `max_tokens`; one that does not know
+            # `max_completion_tokens` answers uncapped without a word.
             openai_chat_supports_max_completion_tokens=False,
             # Handed its reasoning back, gpt-oss writes its next tool
             # call into its reasoning, where nothing runs it.

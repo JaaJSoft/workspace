@@ -138,6 +138,9 @@ def post_bot_message(conversation, bot_user, run, ai_task, *, body=None):
         )
         slug = img.get("prompt", "image")[:60].strip().replace(" ", "_")
         slug = "".join(c for c in slug if c.isalnum() or c in "_-")
+        # A prompt of emoji or punctuation leaves nothing to name a file after.
+        if not any(c.isalnum() for c in slug):
+            slug = "image"
         suffix = f"_{i + 1}" if len(pending) > 1 else ""
         filename = f"{slug}{suffix}{extension}"
         att = MessageAttachment(

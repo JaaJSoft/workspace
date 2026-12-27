@@ -126,7 +126,7 @@ class BackendRequestTests(SimpleTestCase):
         )
         self.assertEqual(result.output, "hello")
 
-    @override_settings(AI_BASE_URL="http://ollama.test:11434/v1/", AI_MODEL="gemma")
+    @override_settings(AI_BASE_URL="http://llm.test/v1/", AI_MODEL="gemma")
     def test_another_base_url_is_a_service_that_only_speaks_the_protocol(self):
         with _Backend() as backend:
             run_prompt(prompt("be brief", "hi"), model="other", max_tokens=99)
@@ -134,16 +134,16 @@ class BackendRequestTests(SimpleTestCase):
         self.assertIsInstance(get_model().provider, OpenAICompatibleProvider)
         (request,) = backend.requests
         (body,) = backend.bodies
-        self.assertEqual(request.url.host, "ollama.test")
+        self.assertEqual(request.url.host, "llm.test")
         self.assertEqual(body["model"], "other")
-        # Ollama answers uncapped when the cap comes under OpenAI's new name.
+        # Some answer uncapped when the cap comes under OpenAI's new name.
         self.assertEqual(body["max_tokens"], 99)
         self.assertNotIn("max_completion_tokens", body)
 
-    @override_settings(AI_BASE_URL="http://ollama.test:11434/v1/", AI_MODEL="gpt-oss")
+    @override_settings(AI_BASE_URL="http://llm.test/v1/", AI_MODEL="gpt-oss")
     def test_reasoning_is_never_sent_back_to_the_model(self):
-        # Measured on gpt-oss behind Ollama: given its own reasoning back, it
-        # wrote its next tool call into the reasoning five times out of seven.
+        # Measured on gpt-oss: given its own reasoning back, it wrote its next
+        # tool call into the reasoning five times out of seven.
         thought = {
             "role": "assistant",
             "content": "",
@@ -235,7 +235,7 @@ class BackendRequestTests(SimpleTestCase):
 
 @override_settings(
     AI_API_KEY="test-key",
-    AI_BASE_URL="http://ollama.test:11434/v1/",
+    AI_BASE_URL="http://llm.test/v1/",
     AI_MODEL="gemma",
     AI_MAX_TOKENS=321,
 )

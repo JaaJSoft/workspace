@@ -147,7 +147,7 @@ An end-to-end encrypted password manager: logins, passwords, authenticator codes
 | **Background work** | Celery, with Redis as broker and cache                              |
 | **Storage**         | Local disk or any S3-compatible object store                        |
 | **Protocols**       | WebDAV, CalDAV and CardDAV for sync, IMAP and SMTP for mail          |
-| **AI**              | Any OpenAI-compatible API, local models included (Ollama, LM Studio) |
+| **AI**              | Any OpenAI-compatible API, local models included (LM Studio, vLLM)   |
 | **Media**           | ffmpeg, LibRaw, libheif; ONNX Runtime for faces and photo search    |
 
 
@@ -230,7 +230,7 @@ Run the new image, and its migrations (`python manage.py migrate`) before it ser
 
 The same variables configure every deployment, whatever sets them: a ConfigMap and a Secret, a `.env` file, or the environment of the process.
 
-To add AI, set `AI_API_KEY` and `AI_MODEL`. For a self-hosted LLM, point `AI_BASE_URL` to Ollama or LM Studio and still give `AI_API_KEY` a value, any one: AI stays off without it.
+To add AI, set `AI_API_KEY` and `AI_MODEL`. For a self-hosted LLM, point `AI_BASE_URL` to LM Studio or vLLM and still give `AI_API_KEY` a value, any one: AI stays off without it.
 
 The most common variables are listed below. [`.env.example`](.env.example) has more, annotated: AI model tiers, web search (SearXNG), OpenID Connect, OAuth2 mail providers, Web Push (VAPID) and chat calls (STUN/TURN). The settings of one module are on its page in [`docs/`](docs/), those of the processes in [Processes](docs/deployments/README.md#processes).
 
@@ -255,7 +255,7 @@ The most common variables are listed below. [`.env.example`](.env.example) has m
 | `METRICS_USER`         | HTTP Basic user for `/metrics`                    | *(none, endpoint closed)*    |
 | `METRICS_PASSWORD`     | HTTP Basic password for `/metrics`                | *(none, endpoint closed)*    |
 | `AI_API_KEY`           | OpenAI API key (or compatible provider). Any value for a local server that checks none | *(none, AI disabled)* |
-| `AI_BASE_URL`          | Custom LLM API base URL (Ollama, LM Studio, etc.) | *(OpenAI default)*           |
+| `AI_BASE_URL`          | Custom LLM API base URL (LM Studio, vLLM, etc.)   | *(OpenAI default)*           |
 | `AI_MODEL`             | Default LLM model                                 | `gpt-5`                      |
 | `AI_MAX_TOKENS`        | Maximum tokens per AI response                    | `2048`                       |
 | `AI_IMAGE_MODEL`       | Model for image generation (e.g. `dall-e-3`)      | *(none, image tools disabled)*; `dall-e-3` in both deployment examples |

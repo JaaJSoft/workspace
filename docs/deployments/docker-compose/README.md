@@ -105,7 +105,7 @@ Settings go in a `.env` file next to `docker-compose.yml`. Every variable in it 
 | `OIDC_GROUPS_CLAIM` | *(empty)* | Claim mirrored onto Django groups on each login (empty = no sync) |
 | `OIDC_GROUPS_ALLOWED` | *(empty)* | Comma-separated allowlist of group names to mirror |
 | `AI_API_KEY` | *(empty)* | OpenAI API key (or compatible provider). AI disabled if empty: a local server that checks no key still needs any value here |
-| `AI_BASE_URL` | *(empty)* | Custom base URL for the LLM API (Ollama, LM Studio, etc.) |
+| `AI_BASE_URL` | *(empty)* | Custom base URL for the LLM API (LM Studio, vLLM, etc.) |
 | `AI_MODEL` | `gpt-5` | Default LLM model for chat and tasks |
 | `AI_MAX_TOKENS` | `2048` | Maximum tokens per AI response |
 | `AI_CHAT_CONTEXT_SIZE` | `30` | Recent messages kept in full; older ones are summarized |

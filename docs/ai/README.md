@@ -32,7 +32,8 @@ editor. Everything is off until the administrator sets `AI_API_KEY`.
   icon shows the model, the reasoning effort asked for, the tokens, the time
   spent and the output speed.
 - **Images, videos and voice**: bots with vision see attached images and
-  frames of attached videos. Voice messages you send are transcribed when
+  frames of attached videos. A phone's HEIC, a TIFF or a camera RAW is
+  converted for them first. Voice messages you send are transcribed when
   the instance has speech recognition.
 - **Diagrams**: a bot answers with a drawn diagram when one says it better
   than a paragraph: a flow, an exchange between parties, a schedule, a
@@ -142,8 +143,8 @@ Docker image ships it).
 
 - Everything a bot reads goes to the provider: the conversation, the mail,
   files and events its tools return, and the images. Point `AI_BASE_URL` at a
-  provider the users can trust with that, or at a self-hosted model (Ollama,
-  LM Studio, vLLM...).
+  provider the users can trust with that, or at a self-hosted model (LM Studio,
+  vLLM...).
 - Every AI run is recorded, with its messages, under *AI tasks* in the Django
   admin, readable by administrators. It is kept for `AI_TASK_RETENTION_DAYS`
   days.
@@ -197,7 +198,7 @@ which writes each request for the backend it talks to:
   reasoning models (`gpt-5` included) accept.
 - With any other `AI_BASE_URL` the backend is treated as a service that
   speaks OpenAI's protocol and nothing more: the cap is sent as `max_tokens`,
-  the one name all of them read (Ollama ignores the other and answers
+  the one name all of them read (some ignore the other and answer
   uncapped), and a reply's reasoning is not sent back to the model on the
   next round. What the model is called changes nothing: a name with a vendor
   in front (`anthropic/...`, `meta-llama/...`) gets the same requests,
@@ -256,7 +257,7 @@ format enabled. The Docker Compose deployment ships one, see
 | Variable | Default | Meaning |
 |---|---|---|
 | `AI_IMAGE_MODEL` | empty | Image model. Empty removes the image tools. |
-| `AI_IMAGE_BASE_URL` | `AI_BASE_URL` | Separate endpoint for images. |
+| `AI_IMAGE_BASE_URL` | `AI_BASE_URL` | Separate endpoint for images. It has to serve `/images/generations`, and `/images/edits` for edits. |
 | `AI_IMAGE_MAX_ATTEMPTS` | `3` | Calls per image before giving up. |
 | `AI_IMAGE_RETRY_DELAY` | `2` | Seconds before the first retry, doubled each time. |
 | `AI_IMAGE_FAILURE_BUDGET` | `10` | Failed image calls one reply may spend. |

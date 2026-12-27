@@ -29,6 +29,7 @@ from workspace.ai.services.conversation_history import (
 from workspace.ai.tests.agents import tool_results
 from workspace.chat.models import Conversation, Message, MessageAttachment
 from workspace.common.svg import SvgError
+from workspace.files.services.ai_edits import UnreadablePicture
 
 User = get_user_model()
 
@@ -375,6 +376,24 @@ class VisualWindowTests(TestCase):
 
         draw.assert_called_once()
         self.assertIn("[image: plan.svg - A floor plan.]", text_sent(history))
+
+    def test_a_photo_that_cannot_be_decoded_is_not_decoded_again_next_turn(self):
+        m = Message.objects.create(
+            conversation=self.conv, author=self.user, body="look"
+        )
+        att = attach_image(m, "photo.heic", ai_description="A cat.")
+        MessageAttachment.objects.filter(pk=att.pk).update(mime_type="image/heif")
+
+        with patch(
+            "workspace.files.services.ai_edits.compact_picture",
+            side_effect=UnreadablePicture,
+        ) as decode:
+            self._history()
+            history = self._history()
+
+        decode.assert_called_once()
+        self.assertEqual(turns_with_pixels(history), [])
+        self.assertIn("[image: photo.heic - A cat.]", text_sent(history))
 
     def test_a_raster_is_shown_without_reading_the_cache(self):
         m = Message.objects.create(

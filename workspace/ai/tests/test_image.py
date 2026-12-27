@@ -3,7 +3,12 @@ from unittest.mock import MagicMock, patch
 
 import httpx2
 from django.test import SimpleTestCase, override_settings
-from openai import BadRequestError, InternalServerError, RateLimitError
+from openai import (
+    BadRequestError,
+    InternalServerError,
+    NotFoundError,
+    RateLimitError,
+)
 
 from workspace.ai.services.image import (
     ImageGenerationError,
@@ -160,51 +165,58 @@ class EditImageRetryTests(SimpleTestCase):
         with patch("workspace.ai.services.image.get_image_client", return_value=client):
             return ai_edit_image(b"source", "make it blue")
 
-    def test_retries_when_both_backends_fail(self):
-        client = MagicMock()
-        client.images.edit.side_effect = [
-            RuntimeError("openai down"),
-            _image_response(),
-        ]
-
-        with patch(
-            "workspace.ai.services.image._edit_via_ollama",
-            side_effect=RuntimeError("ollama down"),
+    def test_a_failure_that_may_pass_is_retried(self):
+        for failure in (
+            _api_error(InternalServerError, 503),
+            RuntimeError("upstream down"),
+            _empty_response(),
         ):
-            self.assertEqual(self._edit(client), b"\x89PNG image")
+            with self.subTest(failure=failure):
+                client = MagicMock()
+                client.images.edit.side_effect = [failure, _image_response()]
 
-        self.assertEqual(client.images.edit.call_count, 2)
+                self.assertEqual(self._edit(client), b"\x89PNG image")
+                self.assertEqual(client.images.edit.call_count, 2)
 
-    def test_gives_up_after_the_attempt_budget(self):
+    def test_each_attempt_sends_the_whole_source(self):
+        # The SDK reads the file it is handed to its end.
+        sent = []
+
+        def edit(*, image, **_):
+            sent.append(image.read())
+            raise RuntimeError("upstream down")
+
         client = MagicMock()
-        client.images.edit.side_effect = RuntimeError("openai down")
+        client.images.edit.side_effect = edit
 
-        with patch(
-            "workspace.ai.services.image._edit_via_ollama",
-            side_effect=RuntimeError("ollama down"),
-        ):
-            with self.assertRaises(ImageGenerationError) as ctx:
-                self._edit(client)
+        with self.assertRaises(ImageGenerationError):
+            self._edit(client)
 
-        self.assertEqual(ctx.exception.attempts, 3)
+        self.assertEqual(sent, [b"source"] * 3)
+
+    def test_a_failure_that_lasts_is_not_blamed_on_the_prompt(self):
+        client = MagicMock()
+        client.images.edit.side_effect = _api_error(InternalServerError, 503)
+
+        with self.assertRaises(ImageGenerationError) as ctx:
+            self._edit(client)
+
+        self.assertEqual((ctx.exception.attempts, ctx.exception.rejected), (3, False))
         self.assertEqual(client.images.edit.call_count, 3)
 
-    def test_does_not_retry_a_rejected_prompt(self):
-        # The rejection reaches the retry layer wrapped in the fallback
-        # backend's own error; it must still be recognized as final.
-        client = MagicMock()
-        client.images.edit.side_effect = _api_error(BadRequestError, 400)
+    def test_a_refusal_is_final_and_keeps_its_reason(self):
+        for error, status in ((BadRequestError, 400), (NotFoundError, 404)):
+            with self.subTest(status=status):
+                client = MagicMock()
+                client.images.edit.side_effect = _api_error(error, status)
 
-        with patch(
-            "workspace.ai.services.image._edit_via_ollama",
-            side_effect=RuntimeError("ollama down"),
-        ):
-            with self.assertRaises(ImageGenerationError) as ctx:
-                self._edit(client)
+                with self.assertRaises(ImageGenerationError) as ctx:
+                    self._edit(client)
 
-        self.assertEqual(ctx.exception.attempts, 1)
-        self.assertTrue(ctx.exception.rejected)
-        self.assertEqual(client.images.edit.call_count, 1)
+                self.assertEqual(str(ctx.exception), "backend said no")
+                self.assertTrue(ctx.exception.rejected)
+                self.assertEqual(ctx.exception.status, status)
+                self.assertEqual(client.images.edit.call_count, 1)
 
 
 class ClosestSizeTests(SimpleTestCase):

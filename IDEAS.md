@@ -121,7 +121,7 @@ A space is that team made visible. Chat channels, a shared drive and boards in o
 
 - [ ] **Per-bot tool sets, loaded on demand** - every bot receives all 56 tools today, roughly 12k tokens resent on every model call (estimate). Sets per module, ticked per bot, plus a "load a tool set" meta-tool. After #1622 - #797 (M/L)
 - [ ] **System prompt built from the tools a bot actually has** - #796 (S)
-- [ ] **Provider layer** - a `Provider` model (OpenAI-compatible, Anthropic, Ollama; URL, encrypted key, context window, prices), small, reading and vision roles per provider, native adapters with prompt caching (L)
+- [ ] **Provider layer** - a `Provider` model (OpenAI-compatible, Anthropic; URL, encrypted key, context window, prices), small, reading and vision roles per provider, native adapters with prompt caching (L)
 - [ ] **MCP server** - expose the tool registry to external AI clients with personal API tokens (M). Then an MCP client for servers the admin declares (M/L)
 - [ ] **Knowledge bases** - attach a folder or notes to a bot. Hybrid full-text + vector search on `common/vectors`, with answers that cite their sources (L)
 - [ ] **Usage, costs and quotas** - covers:

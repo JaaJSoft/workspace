@@ -432,7 +432,7 @@ A long text is cut and says so. A text file shown whole comes with its version, 
             raise ToolError("File is quarantined.")
         # Try image first
         raw, mime = read_image_content(file_obj)
-        # An image no model can be shown (an SVG that cannot be drawn) goes on to
+        # An image no model can be shown (one that cannot be decoded) goes on to
         # the text readers, rather than failing the whole request to the backend.
         image = image_part(raw, mime) if raw is not None else None
         if image is not None:

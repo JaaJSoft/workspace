@@ -665,6 +665,36 @@ class RecurrenceExceptionTests(CalendarTestMixin, APITestCase):
         )
         self.assertTrue(resp.data["is_exception"])
 
+    def test_editing_an_occurrence_twice_keeps_it_in_the_list(self):
+        """The page sends every field of the form, the series' rule included."""
+        master = self._create_weekly()
+        slot = master.start + timedelta(weeks=1)
+        self.client.force_authenticate(self.owner)
+        for title in ("First change", "Second change"):
+            resp = self.client.patch(
+                self.url(master.uuid),
+                {"title": title, "recurrence_rule": master.recurrence_rule},
+                format="json",
+                query_params={
+                    "occurrences": "this",
+                    "original_start": slot.isoformat(),
+                },
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        resp = self.client.get(
+            "/api/v1/events",
+            {
+                "start": (slot - timedelta(days=1)).isoformat(),
+                "end": (slot + timedelta(days=1)).isoformat(),
+            },
+        )
+        self.assertEqual([e["title"] for e in resp.data], ["Second change"])
+        exc = Event.objects.get(recurrence_parent=master)
+        self.assertEqual(exc.recurrence_rule, "")
+        self.assertFalse(exc.is_recurring)
+        self.assertIsNone(exc.recurrence_until)
+
     def test_edit_future_creates_new_master(self):
         master = self._create_weekly()
         occ_start = (master.start + timedelta(weeks=2)).isoformat()

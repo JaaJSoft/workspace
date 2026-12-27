@@ -24,6 +24,7 @@ from rest_framework.response import Response
 from workspace.common.exceptions import Unavailable
 from workspace.common.views import taken_value_refused
 from workspace.files.queries import reachable_among
+from workspace.files.views.context import refuse_quarantined
 
 from .filters import MemoryFilter, TaskFilter
 from .models import AITask, UserMemory
@@ -137,14 +138,17 @@ class TaskContentView(TaskRowsMixin, GenericAPIView):
         if (
             task.task_type != AITask.TaskType.IMAGE_EDIT
             or task.status != AITask.Status.COMPLETED
-            # The picture is drawn from the file's: no access to one, none to
-            # the other.
-            or not reachable_among(request.user, [task.input_data["file"]])
         ):
             raise NotFound()
+        # The picture is drawn from the file's: who may not read one may not
+        # read the other.
+        nodes = reachable_among(request.user, [task.input_data["file"]])
+        if not nodes:
+            raise NotFound()
+        refuse_quarantined(nodes[0])
         try:
             picture = default_storage.open(result_name(task.pk), "rb")
-        except FileNotFoundError:
+        except OSError:
             raise NotFound() from None
         return FileResponse(picture, content_type="image/png")
 

@@ -143,7 +143,9 @@ class AIEditCase(APITestCase):
     def _done(self, response):
         """The task an accepted request started, once its worker ran."""
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        return self.client.get(f"/api/v1/ai/tasks/{response.json()['uuid']}").json()
+        read = self.client.get(f"/api/v1/ai/tasks/{response.json()['uuid']}")
+        self.assertEqual(read.status_code, status.HTTP_200_OK)
+        return read.json()
 
 
 @override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
@@ -312,6 +314,15 @@ class AIEditEndpointTests(AIEditCase):
         response = self.client.get(task["content_url"])
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_a_picture_of_a_file_since_quarantined_is_refused(self):
+        task = self._done(self._edit(prompt="x"))
+        with patch(
+            "workspace.files.views.context.blocked_reason",
+            return_value="infected: Unit.Test",
+        ):
+            response = self.client.get(task["content_url"])
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
     def test_someone_elses_picture_answers_like_an_unknown_one(self):
         task = self._done(self._edit(prompt="x"))
         self.client.force_authenticate(
@@ -368,6 +379,14 @@ class AIEditPromptEndpointTests(AIEditCase):
         with self.captureOnCommitCallbacks(execute=True):
             AITask.objects.get(pk=task["uuid"]).delete()
         self.assertFalse(default_storage.exists(name))
+
+    def test_a_source_that_cannot_be_read_does_not_tell_where_it_was(self):
+        with patch(
+            "workspace.ai.services.image_edit_blobs.read",
+            side_effect=OSError("/srv/media/secret"),
+        ):
+            task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        self.assertEqual(task["error"], "Image editing failed.")
 
     def test_a_vision_model_that_fails_fails_the_task(self):
         self.refine.side_effect = PromptRefinementError("down")

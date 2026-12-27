@@ -12,6 +12,8 @@ from workspace.common.task_priority import BACKGROUND_PRIORITY
 
 logger = logging.getLogger(__name__)
 
+IMAGE_RETENTION = timedelta(days=1)
+
 
 @shared_task(
     name="ai.purge_ai_tasks", priority=BACKGROUND_PRIORITY, bind=True, max_retries=0
@@ -28,12 +30,13 @@ def purge_ai_tasks(self):
     from workspace.ai.models import AITask
 
     retention_days = getattr(settings, "AI_TASK_RETENTION_DAYS", 90)
-    cutoff = timezone.now() - timedelta(days=retention_days)
+    now = timezone.now()
+    cutoff = now - timedelta(days=retention_days)
 
     terminal_statuses = (AITask.Status.COMPLETED, AITask.Status.FAILED)
     images = Q(
         task_type__in=(AITask.TaskType.IMAGE_EDIT, AITask.TaskType.IMAGE_PROMPT),
-        completed_at__lte=timezone.now() - timedelta(days=1),
+        completed_at__lte=now - IMAGE_RETENTION,
     )
     qs = AITask.objects.filter(
         Q(completed_at__lte=cutoff) | images, status__in=terminal_statuses
@@ -51,9 +54,10 @@ def purge_ai_tasks(self):
         return {"deleted": 0, "retention_days": retention_days}
 
     logger.info(
-        "AI task purge: deleted %d terminal tasks completed more than %d days ago",
+        "AI task purge: deleted %d terminal tasks (retention %d days, images %d)",
         count,
         retention_days,
+        IMAGE_RETENTION.days,
     )
     return {"deleted": count, "retention_days": retention_days}
 

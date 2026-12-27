@@ -64,6 +64,21 @@ def _reword(ai_task, picture):
         _fail(ai_task, gettext("The prompt could not be reworded."))
 
 
+def _run(ai_task, source):
+    from workspace.ai.services import image_edit_blobs as blobs
+
+    try:
+        picture = blobs.read(source)
+        if ai_task.task_type == ai_task.TaskType.IMAGE_PROMPT:
+            _reword(ai_task, picture)
+        else:
+            _draw(ai_task, picture)
+    except OSError:
+        # A storage error names paths the row's owner has no business reading.
+        logger.exception("AI image edit: storage failed: task=%s", scrub(ai_task.pk))
+        _fail(ai_task, gettext("Image editing failed."))
+
+
 @shared_task(
     name="ai.image_edit", priority=INTERACTIVE_PRIORITY, bind=True, max_retries=0
 )
@@ -78,10 +93,8 @@ def image_edit(self, task_id: str):
             try:
                 if not _may_still_edit(ai_task.owner, ai_task.input_data["file"]):
                     _fail(ai_task, gettext("This file can no longer be edited."))
-                elif ai_task.task_type == AITask.TaskType.IMAGE_PROMPT:
-                    _reword(ai_task, blobs.read(source))
                 else:
-                    _draw(ai_task, blobs.read(source))
+                    _run(ai_task, source)
             finally:
                 blobs.delete(source)
     except TaskNotPending:
@@ -89,4 +102,6 @@ def image_edit(self, task_id: str):
     except AITask.DoesNotExist:
         logger.error("Image edit task not found: %s", scrub(task_id))
         return {"status": "error", "error": "Task not found"}
+    if ai_task.status == AITask.Status.FAILED:
+        return {"status": "error", "error": ai_task.error}
     return {"status": "ok", "task_id": task_id}

@@ -45,7 +45,7 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
   const POLL_MS = 1000;
   // Ten minutes of reads: past that, no worker is going to answer.
   const POLL_LIMIT = 600;
-  // Reads in a row that may not reach the server before the edit is given up.
+  // Reads in a row that may get no response: one more gives the edit up.
   const POLL_MISSES = 5;
 
   function pause(signal) {
@@ -77,6 +77,12 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
     let task = null;
     let misses = 0;
     for (let reads = 0; reads <= POLL_LIMIT; reads += 1) {
+      // The first turn has the answer to the POST.
+      if (reads > 0) {
+        await pause(signal);
+        signal.throwIfAborted();
+        resp = await read('/api/v1/ai/tasks/' + task.uuid, signal);
+      }
       if (resp && resp.ok) {
         task = await resp.json();
         misses = 0;
@@ -87,9 +93,6 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
         // Only a read that got no response is worth asking again.
         if (resp || !task || misses > POLL_MISSES) throw await refusal(resp, fallback);
       }
-      await pause(signal);
-      signal.throwIfAborted();
-      resp = await read('/api/v1/ai/tasks/' + task.uuid, signal);
     }
     throw new Error(gettext('The image model took too long to answer.'));
   }

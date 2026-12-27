@@ -319,7 +319,16 @@ test('a task nobody finishes is given up on', async () => {
   const { component, reads } = viewer({ refine: false, serve: slow(Infinity) });
   await generate(component, 'something');
 
-  assert.equal(reads.length, 601);
+  assert.equal(reads.length, 600);
   assert.equal(component.aiError, 'The image model took too long to answer.');
   assert.equal(component.aiStage, null);
+});
+
+test('a picture that lands on the last read is taken', async () => {
+  const pictured = () => answer({ uuid: 't', status: 'completed', content_url: 'content:last' });
+  const { component, pictures } = viewer({ refine: false, serve: slow(599, pictured) });
+  pictures.set('content:last', { picture: 'last' });
+  await generate(component, 'something');
+
+  assert.equal(component.aiVersions.length, 1);
 });

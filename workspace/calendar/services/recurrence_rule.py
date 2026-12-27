@@ -548,9 +548,10 @@ def last_occurrence_end(rule_text, dtstart, duration=None, tz=None):
         return None
     if last is None:
         return None
-    if duration:
-        last = last + duration
-    return last.astimezone(UTC)
+    # Added in UTC, as the expansion does: in the series' own zone, an
+    # occurrence that spans a spring-forward would end an hour early.
+    last = last.astimezone(UTC)
+    return last + duration if duration else last
 
 
 def to_simple(rule_text):

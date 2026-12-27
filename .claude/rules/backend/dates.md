@@ -41,7 +41,7 @@ Event.objects.filter(start__lt=local_end, end__gt=local_start)  # ❌ yesterday'
 ```
 
 - **Reading:** an all-day value is shown as its UTC date - `EventSerializer` sends it date-only (`"2026-08-05"`), the frontend formats date-only values in `'UTC'`, Python reads `.astimezone(UTC).date()`. Never `localtime()`, `|date` or `astimezone(user_tz)` on it.
-- **Comparing with someone's day:** match the label of their local date (`all_day_label(today)`), not the instants of their local day. Timed and all-day rows take two separate conditions; `get_upcoming_for_user` and `check_availability` are the worked examples.
+- **Comparing with someone's day:** match the label of their local date (`all_day_label(today)`), not the instants of their local day. Timed and all-day rows take two separate conditions; `get_upcoming_for_user` and `EventListing` are the worked examples.
 - **Writing:** a date typed or extracted for an all-day event is anchored on **its own date** (`all_day_label(value.date())`), never through `normalize_all_day`, which takes the UTC date - local midnight east of UTC is the previous UTC day.
 - **Ordering:** an all-day event sorts at the start of its day *in the reader's zone*, not at its storage instant, or a west-of-UTC reader sees tomorrow's all-day event among tonight's.
 - A bare-date `UNTIL` (bounded all-day series) stays a `date` end to end; it is not midnight UTC.

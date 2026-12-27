@@ -267,6 +267,113 @@ class CalendarAiToolsTests(TestCase):
             [e["title"] for e in payload["events"]], ["Moved to Wednesday"]
         )
 
+    def _availability(self, start, end):
+        args = CheckAvailabilityParams(start=start.isoformat(), end=end.isoformat())
+        return json.loads(
+            self.provider.check_availability(tool_context(user=self.user), args)
+        )
+
+    def test_check_availability_sees_a_meeting_accepted_in_someone_elses_calendar(self):
+        bob = User.objects.create_user(username="bob", password="pw")
+        start = datetime(2030, 1, 8, 10, tzinfo=UTC)
+        meeting = Event.objects.create(
+            calendar=Calendar.objects.create(name="Bob's secrets", owner=bob),
+            owner=bob,
+            title="Review",
+            start=start,
+            end=start + timedelta(hours=1),
+        )
+        EventMember.objects.create(
+            event=meeting, user=self.user, status=EventMember.Status.ACCEPTED
+        )
+
+        payload = self._availability(start, start + timedelta(hours=1))
+
+        self.assertFalse(payload["available"])
+        self.assertEqual(
+            payload["events"],
+            [
+                {
+                    "title": "Review",
+                    "start": "2030-01-08 10:00",
+                    "end": "2030-01-08 11:00",
+                    "all_day": False,
+                    # The invitation does not open the calendar it sits in.
+                    "calendar": "",
+                }
+            ],
+        )
+
+    def test_check_availability_leaves_out_a_declined_invitation(self):
+        # An invitation received by mail sits in the user's own calendar.
+        start = datetime(2030, 1, 8, 10, tzinfo=UTC)
+        invitation = Event.objects.create(
+            calendar=Calendar.objects.create(name="Work", owner=self.user),
+            owner=self.user,
+            title="Webinar",
+            start=start,
+            end=start + timedelta(hours=1),
+        )
+        EventMember.objects.create(
+            event=invitation, user=self.user, status=EventMember.Status.DECLINED
+        )
+
+        payload = self._availability(start, start + timedelta(hours=1))
+
+        self.assertTrue(payload["available"])
+        self.assertEqual(payload["events"], [])
+
+    def test_check_availability_sees_a_moved_occurrence_of_a_series_that_stopped(self):
+        cal = Calendar.objects.create(name="Work", owner=self.user)
+        first = datetime(2030, 1, 1, 10, tzinfo=UTC)
+        slot = first + timedelta(weeks=1)
+        moved_to = slot + timedelta(hours=4)
+        series = self._weekly(cal, "Sync", first)
+        Event.objects.create(
+            calendar=cal,
+            owner=self.user,
+            title="Sync, moved",
+            start=moved_to,
+            end=moved_to + timedelta(hours=1),
+            recurrence_parent=series,
+            original_start=slot,
+        )
+        apply_rule(series, "")
+        series.save()
+
+        payload = self._availability(moved_to, moved_to + timedelta(hours=1))
+
+        self.assertFalse(payload["available"])
+        self.assertEqual([e["title"] for e in payload["events"]], ["Sync, moved"])
+
+    def test_check_availability_sees_an_extra_date_before_the_series_starts(self):
+        cal = Calendar.objects.create(name="Work", owner=self.user)
+        first = datetime(2030, 1, 8, tzinfo=UTC)
+        extra = datetime(2030, 1, 1, tzinfo=UTC)
+        for all_day, at, lasts in (
+            (False, timedelta(hours=10), timedelta(hours=1)),
+            (True, timedelta(), timedelta(days=1)),
+        ):
+            with self.subTest(all_day=all_day):
+                series = Event(
+                    calendar=cal,
+                    owner=self.user,
+                    title="Sync",
+                    start=first + at,
+                    end=first + at + lasts,
+                    all_day=all_day,
+                )
+                rdate = (extra + at).strftime("%Y%m%dT%H%M%SZ")
+                apply_rule(series, f"RRULE:FREQ=WEEKLY;COUNT=2\nRDATE:{rdate}")
+                series.save()
+
+                payload = self._availability(
+                    extra + timedelta(hours=10), extra + timedelta(hours=11)
+                )
+
+                self.assertEqual([e["title"] for e in payload["events"]], ["Sync"])
+                series.delete()
+
     def test_check_availability_rejects_an_unparseable_range(self):
         args = CheckAvailabilityParams(start="next tuesday", end="2026-03-21T10:00")
         with self.assertRaises(ToolError) as caught:

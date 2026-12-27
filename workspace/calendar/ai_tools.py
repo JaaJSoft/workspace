@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
 
 from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
-from workspace.calendar.services.timezones import all_day_label, typed_day_label
+from workspace.calendar.services.timezones import typed_day_label
 from workspace.common.datetimes import parse_local_datetime
 from workspace.common.logging import scrub
 from workspace.users.queries import pickable_users
@@ -304,29 +304,24 @@ def _event_time_text(value, all_day, tz):
     return value.astimezone(tz).strftime("%Y-%m-%d %H:%M")
 
 
-def _all_day_overlap_q(start, end, tz):
-    """Q for all-day rows covering a local day the ``[start, end)`` range touches.
+def _listed_times(data, tz):
+    """The start and end of a row of ``EventListing`` as the model should read
+    them, the end empty when there is none.
 
-    All-day rows are day labels, not instants: an all-day event on 21 March
-    does not overlap 22 March 08:00 in Tokyo even though its UTC span
-    reaches 23:00 UTC on the 21st, and it does cover 21 March 20:00 in New
-    York although that is already the 22nd in UTC.
+    An all-day row already holds bare day labels: a clock time would be UTC
+    midnight shifted into the zone, not the event's day.
     """
-    from django.db.models import Q
-
-    first, after_last = _all_day_window(start, end, tz)
-    return Q(all_day=True, start__lt=after_last) & (
-        Q(start__gte=first) | Q(end__gt=first)
+    if data["is_all_day"]:
+        return data["start"], data["end"] or ""
+    return (
+        _local_clock(data["start"], tz),
+        _local_clock(data["end"], tz) if data["end"] else "",
     )
 
 
-def _all_day_window(start, end, tz):
-    """UTC-midnight labels bounding the local days ``[start, end)`` touches."""
-
-    last_moment = end - timedelta(microseconds=1)
-    first = all_day_label(start.astimezone(tz).date())
-    after_last = all_day_label(last_moment.astimezone(tz).date()) + timedelta(days=1)
-    return first, after_last
+def _listed_calendar(data):
+    """The calendar's name, empty for an event the user is only invited to."""
+    return (data["calendar"] or {}).get("name", "")
 
 
 class CalendarToolProvider(ToolProvider):
@@ -406,13 +401,7 @@ scheduling polls."""
         """Check whether the user is available (free) during a given time range. \
 Call this when the user asks if they are free, available, or have any events during a specific period."""
         user = ctx.deps.user
-        from datetime import datetime, time
-
-        from django.db.models import Q
-
-        from workspace.calendar.models import Event
-        from workspace.calendar.queries import visible_calendar_ids
-        from workspace.calendar.recurrence import occurrences_in_range
+        from workspace.calendar.services.event_listing import EventListing
         from workspace.users.services.settings import get_user_timezone
 
         user_tz = get_user_timezone(user)
@@ -431,112 +420,18 @@ Call this when the user asks if they are free, available, or have any events dur
         if end <= start:
             raise ToolError("end must be after start")
 
-        # All calendars visible to the user (owned + subscribed)
-        cal_ids = visible_calendar_ids(user)
-        if not cal_ids:
-            return json.dumps(
+        conflicts = []
+        for row in EventListing(user, start=start, end=end, tz=user_tz)[:]:
+            start_text, end_text = _listed_times(row.data, user_tz)
+            conflicts.append(
                 {
-                    "available": True,
-                    "events": [],
-                    "message": "No calendars found — user is free.",
+                    "title": row.data["title"],
+                    "start": start_text,
+                    "end": end_text or None,
+                    "all_day": row.data["is_all_day"],
+                    "calendar": _listed_calendar(row.data),
                 }
             )
-
-        # Non-recurring events overlapping the range: timed rows by instant,
-        # all-day rows by the local days the range covers.
-        time_overlap = Q(all_day=False, start__lt=end) & (
-            Q(end__gt=start) | Q(end__isnull=True, start__gte=start)
-        ) | _all_day_overlap_q(start, end, user_tz)
-        non_recurring_qs = (
-            Event.objects.filter(
-                calendar_id__in=cal_ids,
-                is_recurring=False,
-                recurrence_parent__isnull=True,
-                is_cancelled=False,
-            )
-            .filter(time_overlap)
-            .select_related("calendar")
-            .order_by("start")
-        )
-
-        def conflict(title, ev_start, ev_end, all_day, calendar):
-            return {
-                "title": title,
-                "start": _event_time_text(ev_start, all_day, user_tz),
-                "end": _event_time_text(ev_end, all_day, user_tz) or None,
-                "all_day": all_day,
-                "calendar": calendar.name,
-                # Sort key only, dropped before returning.
-                "_at": all_day_window_start(ev_start) if all_day else ev_start,
-            }
-
-        def all_day_window_start(label):
-            return datetime.combine(
-                label.astimezone(UTC).date(), time.min, tzinfo=user_tz
-            )
-
-        conflicts = []
-        for ev in non_recurring_qs:
-            conflicts.append(
-                conflict(ev.title, ev.start, ev.end, ev.all_day, ev.calendar)
-            )
-
-        # Recurring masters — expand occurrences in range
-        masters_qs = Event.objects.filter(
-            calendar_id__in=cal_ids,
-            is_recurring=True,
-            recurrence_parent__isnull=True,
-            is_cancelled=False,
-        ).select_related("calendar")
-
-        # Occurrences an exception replaces: cancelled ones, and moved ones,
-        # which the loop below reports at their new time instead.
-        master_ids = [m.uuid for m in masters_qs]
-        exc_replaced = set()
-        if master_ids:
-            for exc in Event.objects.filter(
-                recurrence_parent_id__in=master_ids,
-                original_start__isnull=False,
-            ):
-                exc_replaced.add(
-                    (str(exc.recurrence_parent_id), exc.original_start.isoformat())
-                )
-
-            # Materialized non-cancelled exceptions overlapping range
-            for exc in (
-                Event.objects.filter(
-                    recurrence_parent_id__in=master_ids,
-                    is_cancelled=False,
-                )
-                .filter(time_overlap)
-                .select_related("calendar")
-            ):
-                conflicts.append(
-                    conflict(exc.title, exc.start, exc.end, exc.all_day, exc.calendar)
-                )
-
-        all_day_window = _all_day_window(start, end, user_tz)
-        for master in masters_qs:
-            window = all_day_window if master.all_day else (start, end)
-            for occ_start in occurrences_in_range(master, *window):
-                key = (str(master.uuid), occ_start.isoformat())
-                if key in exc_replaced:
-                    continue
-                duration = (master.end - master.start) if master.end else None
-                occ_end = (occ_start + duration) if duration else None
-                conflicts.append(
-                    conflict(
-                        master.title,
-                        occ_start,
-                        occ_end,
-                        master.all_day,
-                        master.calendar,
-                    )
-                )
-
-        conflicts.sort(key=lambda e: e["_at"])
-        for entry in conflicts:
-            del entry["_at"]
 
         if not conflicts:
             start_str = start.astimezone(user_tz).strftime("%Y-%m-%d %H:%M")
@@ -617,13 +512,7 @@ that update_event and cancel_event take."""
             if row.position[0] > cutoff:
                 break
             e = row.data
-            if e["is_all_day"]:
-                # Already the bare day label; a clock time would be UTC
-                # midnight shifted into the user's zone, not the event's day.
-                start_text, end_text = e["start"], e.get("end") or ""
-            else:
-                start_text = _local_clock(e["start"], user_tz)
-                end_text = _local_clock(e["end"], user_tz) if e.get("end") else ""
+            start_text, end_text = _listed_times(e, user_tz)
             entry = {
                 "event_id": e["uuid"],
                 "title": e["title"],
@@ -631,8 +520,7 @@ that update_event and cancel_event take."""
                 "end": end_text,
                 "all_day": e["is_all_day"],
                 "location": e.get("location", ""),
-                # None for an event the user is only invited to.
-                "calendar": (e["calendar"] or {}).get("name", ""),
+                "calendar": _listed_calendar(e),
             }
             if e.get("is_recurring"):
                 entry["recurring"] = True

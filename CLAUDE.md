@@ -171,12 +171,14 @@ Any PR that touches what a user sees (templates, Tailwind/daisyUI classes, Alpin
 
 1. Watch it as soon as it is pushed: `watch_pull_request` where the session has it. A wake-up is there to be acted on: fix what CI or a review found, push, answer the thread.
 2. **CodeRabbit is often rate limited**: its summary comment, or its reply to a command, then says "Review limit reached" or "included review limit is currently reached", and in how many minutes the next review is available. Its check still completes, as neutral, so green checks do not mean it reviewed. Look for that message at each wake-up, and before saying the PR is ready.
-3. **The limit is one review an hour for the whole repository**, and a push to any PR takes it too: relaunches sent together are all refused but one. The pending ones are therefore a queue, one an hour. When the message is there, read the queue (`list_scheduled_tasks`, the tasks titled `Relaunch CodeRabbit on #<n>` still to run) and add this PR's under that title (`schedule_task`, type `once`, in this same thread), at the later of:
-   - two minutes after the time the message gives, counted from when CodeRabbit wrote it: the end of its check on the head commit, or the last edit of its comment when it answers a relaunch. With no time given, one hour;
-   - one hour after the last relaunch in the queue. Three PRs waiting means a relaunch in three hours or so, and that is fine.
+3. **The limit is one review an hour for the whole repository**, and a push to any PR takes it too: relaunches sent together are all refused but one. The pending ones are therefore a queue, one an hour, and whoever follows a limited PR finds it a free slot before scheduling anything:
+   - Read the limit message of **every open PR**, not only this one. The next review is available at the latest time they give, each counted from when CodeRabbit wrote it: the end of its check on the head commit, or the last edit of its comment when it answers a relaunch. With no time given, one hour.
+   - Read the relaunches already pending (`list_scheduled_tasks`, titled `Relaunch CodeRabbit on #<n>`, whichever thread they belong to).
+   - Schedule this PR's under that same title (`schedule_task`, type `once`, in this thread), at the later of two minutes after the next review is available and one hour after the last pending relaunch. Behind three PRs that is several hours away, and that is fine.
+   - Read the list again: when another agent took the same hour meanwhile, the PR with the higher number moves behind.
 
    A PR never has two relaunches pending.
-4. When the relaunch runs, read the PR again first. **Merged or closed: post nothing and stop.** Head commit already reviewed, or a review in progress: nothing to post either. Another PR took the review meanwhile (CodeRabbit's latest limit message on the open PRs gives a time still to come): post nothing and queue again, as in step 3. Otherwise comment `@coderabbitai review`, that text alone, once: a refusal goes back to the queue, never to a second comment right away.
+4. When the relaunch runs, read the PR again first. **Merged or closed: post nothing and stop.** Head commit already reviewed, or a review in progress: nothing to post either. The limit messages of the open PRs now give a time still to come, because another PR took the review: post nothing and find a new slot, as in step 3. Otherwise comment `@coderabbitai review`, that text alone, once: a refusal means a new slot, never a second comment right away.
 5. Once the PR is merged or closed, delete the relaunch still pending.
 
 ### Backward Compatibility

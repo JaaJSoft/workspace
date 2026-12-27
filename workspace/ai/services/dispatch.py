@@ -10,12 +10,18 @@ single spot so adding a new AI feature is one entry instead of a grep
 across views.
 """
 
+import logging
+
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils.translation import gettext
 
 from workspace.ai.models import AITask
 from workspace.ai.services.ai_task import close_task, open_task
 from workspace.ai.services.chat_generations import announce_started
+from workspace.common.logging import scrub
+
+logger = logging.getLogger(__name__)
 
 
 def dispatch(
@@ -52,9 +58,20 @@ def dispatch(
         ai_task = open_task(owner, task_type, input_data or {})
     if task_type == AITask.TaskType.CHAT:
         announce_started(ai_task)
-    try:
-        if prepare is not None:
+    if prepare is not None:
+        try:
             prepare(ai_task)
+        except Exception:
+            # A storage error names paths the row's owner has no business
+            # reading.
+            logger.exception("AI task preparation failed: task=%s", scrub(ai_task.pk))
+            close_task(
+                ai_task,
+                AITask.Status.FAILED,
+                error=gettext("The task could not be prepared."),
+            )
+            raise
+    try:
         _enqueue_worker(ai_task, priority)
     except Exception as exc:
         # No worker will ever close this row: left PENDING, it would read as

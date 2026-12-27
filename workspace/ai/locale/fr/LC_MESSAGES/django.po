@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 21:00+0000\n"
+"POT-Creation-Date: 2026-12-27 22:05+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -39,6 +39,10 @@ msgstr "Les actions personnalisées demandent des instructions."
 #: serializers.py views.py
 msgid "Another memory of this assistant already has this key."
 msgstr "Un autre souvenir de cet assistant porte déjà cette clé."
+
+#: services/dispatch.py
+msgid "The task could not be prepared."
+msgstr "La tâche n’a pas pu être préparée."
 
 #: services/reasoning.py
 msgctxt "reasoning effort"

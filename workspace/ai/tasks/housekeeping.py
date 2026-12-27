@@ -28,6 +28,7 @@ def purge_ai_tasks(self):
     deleted in flight just because it was created a long time ago.
     """
     from workspace.ai.models import AITask
+    from workspace.ai.services.image_edit_blobs import sweep_orphans
 
     retention_days = getattr(settings, "AI_TASK_RETENTION_DAYS", 90)
     now = timezone.now()
@@ -48,6 +49,9 @@ def purge_ai_tasks(self):
     # the two columns that takes, never the conversation it stored.
     _, deleted_by_model = qs.only("owner_id", "task_type").delete()
     count = deleted_by_model.get("ai.AITask", 0)
+    swept = sweep_orphans()
+    if swept:
+        logger.info("AI task purge: removed the pictures of %d gone tasks", swept)
 
     if not count:
         logger.info("AI task purge: nothing to delete.")

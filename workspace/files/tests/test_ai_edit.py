@@ -388,6 +388,32 @@ class AIEditPromptEndpointTests(AIEditCase):
             task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
         self.assertEqual(task["error"], "Image editing failed.")
 
+    def test_a_source_that_cannot_be_stored_does_not_tell_where_it_was(self):
+        self.client.raise_request_exception = False
+        with patch(
+            "workspace.ai.services.image_edit_blobs.store",
+            side_effect=PermissionError("/srv/media/secret"),
+        ):
+            self._post("ai-edit-prompt", prompt="remove the guy")
+        task = AITask.objects.get()
+        self.assertEqual(task.status, AITask.Status.FAILED)
+        self.assertEqual(task.error, "The task could not be prepared.")
+
+    def test_a_source_that_cannot_be_removed_keeps_the_result(self):
+        with patch.object(default_storage, "delete", side_effect=OSError("boom")):
+            task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        self.assertEqual(task["status"], "completed")
+
+    def test_the_purge_removes_the_pictures_no_task_holds(self):
+        kept = self._done(self._post("ai-edit-prompt", prompt="x"))
+        held = image_edit_blobs.result_name(kept["uuid"])
+        image_edit_blobs.store(held, b"picture")
+        orphan = image_edit_blobs.source_name(uuid.uuid4())
+        image_edit_blobs.store(orphan, b"picture")
+        purge_ai_tasks()
+        self.assertFalse(default_storage.exists(orphan))
+        self.assertTrue(default_storage.exists(held))
+
     def test_a_vision_model_that_fails_fails_the_task(self):
         self.refine.side_effect = PromptRefinementError("down")
         task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))

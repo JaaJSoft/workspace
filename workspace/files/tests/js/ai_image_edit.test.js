@@ -22,8 +22,10 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
   let urls = 0;
   const reads = [];
   const pictures = new Map();
+  const deadline = new AbortController();
   const ctx = loadScripts(SCRIPTS, {
     AbortController,
+    AbortSignal: { any: (signals) => AbortSignal.any(signals), timeout: () => deadline.signal },
     setTimeout: (done) => queueMicrotask(done),
     clearTimeout: () => {},
     FormData: class {
@@ -73,7 +75,7 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
   component.zoomLevel = 1;
   component.$nextTick = () => {};
   component.aiOpen = true;
-  return { component, calls, reads, pictures, seen };
+  return { component, calls, reads, pictures, seen, deadline };
 }
 
 function drawing(call) {
@@ -315,20 +317,35 @@ test('a read that gets no response is asked again, a few times', async () => {
   }
 });
 
-test('a task nobody finishes is given up on', async () => {
-  const { component, reads } = viewer({ refine: false, serve: slow(Infinity) });
+test('a task still running at the deadline is given up on', async () => {
+  let left = 3;
+  const { component, deadline } = viewer({
+    refine: false,
+    serve: (call) => {
+      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+      left -= 1;
+      if (left === 0) deadline.abort();
+      return answer({ uuid: 't', status: 'running' });
+    },
+  });
   await generate(component, 'something');
 
-  assert.equal(reads.length, 600);
   assert.equal(component.aiError, 'The image model took too long to answer.');
   assert.equal(component.aiStage, null);
 });
 
-test('a picture that lands on the last read is taken', async () => {
-  const pictured = () => answer({ uuid: 't', status: 'completed', content_url: 'content:last' });
-  const { component, pictures } = viewer({ refine: false, serve: slow(599, pictured) });
-  pictures.set('content:last', { picture: 'last' });
+test('the deadline cuts a read that never answers', async () => {
+  const { component, deadline } = viewer({
+    refine: false,
+    serve: (call) => {
+      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+      queueMicrotask(() => deadline.abort());
+      return new Promise((_resolve, reject) => {
+        call.signal.addEventListener('abort', () => reject(call.signal.reason));
+      });
+    },
+  });
   await generate(component, 'something');
 
-  assert.equal(component.aiVersions.length, 1);
+  assert.equal(component.aiError, 'The image model took too long to answer.');
 });

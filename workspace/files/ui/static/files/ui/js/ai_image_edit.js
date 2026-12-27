@@ -43,8 +43,8 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
 
   // How often a task is read again while a worker draws.
   const POLL_MS = 1000;
-  // Ten minutes of reads: past that, no worker is going to answer.
-  const POLL_LIMIT = 600;
+  // Past this, no worker is going to answer.
+  const WAIT_MS = 10 * 60 * 1000;
   // Reads in a row that may get no response: one more gives the edit up.
   const POLL_MISSES = 5;
 
@@ -73,28 +73,34 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
   // Starts an edit and waits for its task to end: the completed task, or an
   // Error worded for the user.
   async function completed(name, body, signal, fallback) {
-    let resp = await post(endpoint(name), body, signal);
-    let task = null;
-    let misses = 0;
-    for (let reads = 0; reads <= POLL_LIMIT; reads += 1) {
-      // The first turn has the answer to the POST.
-      if (reads > 0) {
-        await pause(signal);
-        signal.throwIfAborted();
-        resp = await read('/api/v1/ai/tasks/' + task.uuid, signal);
+    // Cuts a request or an answer that stalls, as well as the wait between two.
+    const expiry = AbortSignal.timeout(WAIT_MS);
+    const wait = AbortSignal.any([signal, expiry]);
+    try {
+      let resp = await post(endpoint(name), body, wait);
+      let task = null;
+      let misses = 0;
+      for (;;) {
+        if (resp && resp.ok) {
+          task = await resp.json();
+          misses = 0;
+          if (task.status === 'completed') return task;
+          if (task.status === 'failed') throw new Error(task.error || fallback);
+        } else {
+          misses += 1;
+          // Only a read that got no response is worth asking again.
+          if (resp || !task || misses > POLL_MISSES) throw await refusal(resp, fallback);
+        }
+        await pause(wait);
+        wait.throwIfAborted();
+        resp = await read('/api/v1/ai/tasks/' + task.uuid, wait);
       }
-      if (resp && resp.ok) {
-        task = await resp.json();
-        misses = 0;
-        if (task.status === 'completed') return task;
-        if (task.status === 'failed') throw new Error(task.error || fallback);
-      } else {
-        misses += 1;
-        // Only a read that got no response is worth asking again.
-        if (resp || !task || misses > POLL_MISSES) throw await refusal(resp, fallback);
+    } catch (err) {
+      if (expiry.aborted && !signal.aborted) {
+        throw new Error(gettext('The image model took too long to answer.'));
       }
+      throw err;
     }
-    throw new Error(gettext('The image model took too long to answer.'));
   }
 
   function measure(url) {

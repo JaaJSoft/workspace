@@ -10,8 +10,6 @@ EMAIL_TYPES = ("home", "work", "other")
 PHONE_TYPES = ("home", "work", "cell", "fax", "other")
 ADDRESS_TYPES = ("home", "work", "other")
 
-SEARCH_TEXT_MAX_LENGTH = 1024
-
 SOURCE_MANUAL = "manual"
 SOURCE_IMPORT = "import"
 SOURCE_CARDDAV = "carddav"
@@ -73,8 +71,7 @@ def search_text_for(person):
             for entry in getattr(person, name) or []
         ),
     ]
-    text = fold_text(" ".join(part.strip() for part in parts if part and part.strip()))
-    return text[:SEARCH_TEXT_MAX_LENGTH]
+    return fold_text(" ".join(part.strip() for part in parts if part and part.strip()))
 
 
 def initial_of(display_name):
@@ -141,9 +138,10 @@ class Person(models.Model):
         related_name="linked_persons",
     )
     has_avatar = models.BooleanField(default=False)
-    search_text = models.CharField(
-        max_length=SEARCH_TEXT_MAX_LENGTH, blank=True, default="", db_index=True
-    )
+    # Never cut: the lookup of a contact by email starts from this column. No
+    # index: every search is by substring, which none serves, and PostgreSQL
+    # refuses to index a long text.
+    search_text = models.TextField(blank=True, default="")
     # No index: the list sorts the rows of the few books its reader reaches,
     # and an index on the key alone would have it walk every user's contacts.
     sort_key = models.BinaryField(default=b"")

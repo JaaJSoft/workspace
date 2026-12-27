@@ -5,7 +5,7 @@ from rest_framework.test import APITestCase
 
 from workspace.ai.models import BotProfile
 from workspace.people.models import Person
-from workspace.people.queries import person_with_email
+from workspace.people.queries import person_with_email, user_persons
 from workspace.people.services.persons import create_person, promote_to_person
 
 User = get_user_model()
@@ -25,6 +25,18 @@ class PersonWithEmailTests(TestCase):
         )
         found = person_with_email(Person.objects.all(), "  bob@example.COM ")
         self.assertEqual(found, bob)
+
+    def test_matches_the_last_of_many_addresses(self):
+        person = create_person(
+            owner=self.alice,
+            display_name="Bob",
+            emails=[
+                {"value": f"address-{i}@example.com", "type": "work"}
+                for i in range(200)
+            ],
+        )
+        found = person_with_email(user_persons(self.alice), "address-199@example.com")
+        self.assertEqual(found, person)
 
     def test_substring_of_another_address_is_not_a_match(self):
         create_person(

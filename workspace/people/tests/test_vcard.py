@@ -320,6 +320,83 @@ class ParseEdgeCaseTests(SimpleTestCase):
         self.assertEqual(card.fields["addresses"][0]["type"], "work")
 
 
+class ParseVersion21Tests(SimpleTestCase):
+    """What an old phone or Outlook writes."""
+
+    def parse(self, *lines):
+        (card,) = parse_vcards(
+            "\n".join(["BEGIN:VCARD", "VERSION:2.1", *lines, "END:VCARD", ""])
+        )
+        return card.fields
+
+    def test_bare_types_are_read(self):
+        fields = self.parse(
+            "FN:X",
+            "TEL;CELL;VOICE:111",
+            "TEL;WORK;FAX:222",
+            "TEL;home:333",
+            "TEL;VOICE:444",
+            "EMAIL;INTERNET;HOME:x@example.com",
+            "ADR;WORK:;;3 Road;Town;;;",
+        )
+        self.assertEqual(
+            [phone["type"] for phone in fields["phones"]],
+            ["cell", "fax", "home", "other"],
+        )
+        self.assertEqual(fields["emails"][0]["type"], "home")
+        self.assertEqual(fields["addresses"][0]["type"], "work")
+
+    def test_quoted_printable_is_decoded_however_it_is_declared(self):
+        for declared in (
+            "ENCODING=QUOTED-PRINTABLE",
+            "encoding=quoted-printable",
+            "QUOTED-PRINTABLE",
+            "quoted-printable",
+            "ENCODING=8BIT;QUOTED-PRINTABLE",
+        ):
+            with self.subTest(declared=declared):
+                fields = self.parse(f"FN;CHARSET=UTF-8;{declared}:Jos=C3=A9")
+                self.assertEqual(fields["display_name"], "José")
+
+    def test_quoted_printable_is_read_in_its_charset(self):
+        fields = self.parse("FN;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:Jos=E9")
+        self.assertEqual(fields["display_name"], "José")
+
+    def test_a_charset_python_cannot_decode_is_read_as_utf_8(self):
+        for charset in ("X-UNKNOWN", "hex", "undefined", ""):
+            with self.subTest(charset=charset):
+                fields = self.parse(
+                    f"FN;CHARSET={charset};ENCODING=QUOTED-PRINTABLE:Jos=C3=A9"
+                )
+                self.assertEqual(fields["display_name"], "José")
+
+    def test_a_byte_that_does_not_decode_costs_its_character_only(self):
+        fields = self.parse("FN;ENCODING=QUOTED-PRINTABLE:Jos=E9 Diaz", "TITLE:CTO")
+        self.assertEqual(fields["display_name"], "Jos\ufffd Diaz")
+        self.assertEqual(fields["title"], "CTO")
+
+    def test_half_a_surrogate_pair_is_not_let_through(self):
+        fields = self.parse("FN;CHARSET=UTF-7;QUOTED-PRINTABLE:Jo+2AA-")
+        self.assertEqual(fields["display_name"], "Jo?")
+
+    def test_a_decoded_line_break_is_kept_in_its_written_form(self):
+        fields = self.parse(
+            "FN:X",
+            "LABEL;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:3 Road=0D=0AOrl=C3=A9ans",
+        )
+        self.assertEqual(
+            fields["extra_properties"], {"LABEL": [{"value": "3 Road\\nOrléans"}]}
+        )
+        text = serialize_cards([person_to_vcard(Person(**fields))])
+        self.assertIn("LABEL:3 Road\\nOrléans\r\n", text)
+        (again,) = parse_vcards(text)
+        self.assertEqual(again.fields["extra_properties"], fields["extra_properties"])
+
+    def test_a_byte_order_mark_is_skipped(self):
+        (card,) = parse_vcards("\ufeffBEGIN:VCARD\nVERSION:3.0\nFN:X\nEND:VCARD\n")
+        self.assertEqual(card.fields["display_name"], "X")
+
+
 def make_person(**overrides):
     fields = {
         "uuid": uuid.uuid4(),
@@ -479,3 +556,70 @@ class ExportTests(SimpleTestCase):
         text = serialize_cards([person_to_vcard(person)])
         for name in ("N", "ORG", "TITLE", "BDAY", "EMAIL", "TEL", "ADR", "NOTE"):
             self.assertNotIn("\r\n" + name, text)
+
+    def test_what_a_card_cannot_hold_is_left_out(self):
+        """A row written when the API checked less must not break the book."""
+        kept = {"X-KEPT": [{"value": "yes"}]}
+        for broken in (
+            {"VERSION": [{"value": "3.0"}]},
+            {"version": [{"value": "3.0"}]},
+            {"PRODID": [{"value": "a"}, {"value": "b"}]},
+            {"BEGIN": [{"value": "VCARD"}]},
+            {"END": [{"value": "VCARD"}]},
+            {"UID": [{"value": "other"}]},
+            {"X-FOO": "bar"},
+            {"X-FOO": ["bar"]},
+            {"X-FOO": [{}]},
+            {"X-FOO": [{"value": {"a": 1}}]},
+            {"X FOO": [{"value": "bar"}]},
+            {"X-FOO\nX-BAR": [{"value": "bar"}]},
+            {"N": "bar"},
+            {"N": [{}]},
+        ):
+            for version in ("3.0", "4.0"):
+                with self.subTest(broken=broken, version=version):
+                    person = make_person(extra_properties=broken | kept)
+                    text = person_to_vcard(person, version=version).serialize()
+                    (card,) = parse_vcards(text)
+                    self.assertEqual(card.fields["extra_properties"], kept)
+                    self.assertEqual(card.uid, f"urn:uuid:{person.uuid}")
+
+    def test_what_is_not_a_mapping_is_left_out(self):
+        for stored in (["bar"], "bar", None):
+            with self.subTest(stored=stored):
+                person = make_person(extra_properties=stored)
+                (card,) = parse_vcards(person_to_vcard(person).serialize())
+                self.assertEqual(card.fields["extra_properties"], {})
+
+    def test_a_property_keeps_what_can_be_written_of_it(self):
+        entry = {
+            "value": "one\r\ntwo\nthree\rfour",
+            "params": {
+                "TYPE": ['the "best"\none'],
+                "X BAD": ["x"],
+                "X-BAD": "x",
+                "X-WORSE": [1],
+            },
+            "group": "a\nb",
+        }
+        person = make_person(extra_properties={"X-FOO": [entry]})
+        (card,) = parse_vcards(person_to_vcard(person).serialize())
+        self.assertEqual(
+            card.fields["extra_properties"],
+            {
+                "X-FOO": [
+                    {
+                        "value": "one\\ntwo\\nthree\\nfour",
+                        "params": {"TYPE": ["the 'best' one"]},
+                    }
+                ]
+            },
+        )
+
+    def test_name_parts_kept_under_a_lowercase_name_are_written_once(self):
+        person = make_person(
+            extra_properties={"n": [{"value": "Doe;Jane;Marie;Dr.;PhD"}]}
+        )
+        text = person_to_vcard(person).serialize()
+        self.assertEqual(text.count("\r\nN:"), 1)
+        self.assertIn("N:Doe;Jane;Marie;Dr.;PhD\r\n", text)

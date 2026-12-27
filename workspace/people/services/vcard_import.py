@@ -14,6 +14,7 @@ from itertools import batched
 from operator import or_
 
 from django.db.models import Q
+from django.db.models.functions import Lower
 
 from workspace.common.text import fold_text
 
@@ -22,7 +23,7 @@ from .avatar import save_avatar_from_card
 from .lists import add_members, create_list
 from .persons import create_person, update_person
 from .sync_log import batched_changes
-from .vcard import own_uuid, parse_vcards, uid_key
+from .vcard import UUID_URN_PREFIX, own_uuid, parse_vcards, uid_key
 
 # SQLite refuses an OR chain of a thousand terms.
 _EMAILS_PER_QUERY = 500
@@ -57,6 +58,7 @@ class _Matches:
         self.scope = scope
         self._persons = {}
         self._by_import_uid = {}
+        self._by_uid_key = {}
         self._by_uuid = {}
         self._by_email = defaultdict(list)
         self._email_keys = {}
@@ -68,11 +70,17 @@ class _Matches:
         } - {""}
         if uids:
             own = {own_uuid(uid) for uid in uids} - {None}
-            for person in self._book().filter(Q(import_uid__in=uids) | Q(uuid__in=own)):
+            # The UIDs as _by_uid_key compares them, spelled both ways.
+            keys = {uid_key(uid) for uid in uids}
+            spellings = keys | {f"{UUID_URN_PREFIX}{key}" for key in keys}
+            near = self._book().annotate(import_uid_lower=Lower("import_uid"))
+            for person in near.filter(
+                Q(import_uid__in=uids)
+                | Q(import_uid_lower__in=spellings)
+                | Q(uuid__in=own)
+            ):
                 person = self._persons.setdefault(person.uuid, person)
-                self._by_uuid[person.uuid] = person
-                if person.import_uid:
-                    self._by_import_uid.setdefault(person.import_uid, person)
+                self._index_uids(person)
         for chunk in batched(sorted(self._emails), _EMAILS_PER_QUERY, strict=False):
             # The search_text prefilter of person_with_email, for every email at once.
             near = reduce(or_, (Q(search_text__contains=fold_text(e)) for e in chunk))
@@ -86,11 +94,20 @@ class _Matches:
     def _book(self):
         return Person.objects.filter(**self.scope)
 
+    def _index_uids(self, person):
+        self._by_uuid[person.uuid] = person
+        if person.import_uid:
+            self._by_import_uid.setdefault(person.import_uid, person)
+            self._by_uid_key.setdefault(uid_key(person.import_uid), person)
+
     def by_uid(self, uid):
-        person = self._by_import_uid.get(uid)
-        if person is None:
-            person = self._by_uuid.get(own_uuid(uid))
-        return person
+        """The person *uid* names: as it is written first, then with or without
+        ``urn:uuid:`` and in any case, the way Apple writes a list's members."""
+        return (
+            self._by_import_uid.get(uid)
+            or self._by_uuid.get(own_uuid(uid))
+            or self._by_uid_key.get(uid_key(uid))
+        )
 
     def by_email(self, emails):
         for entry in emails:
@@ -112,9 +129,7 @@ class _Matches:
     def stored(self, person):
         """Index *person* as its card left it."""
         self._persons[person.uuid] = person
-        self._by_uuid[person.uuid] = person
-        if person.import_uid:
-            self._by_import_uid.setdefault(person.import_uid, person)
+        self._index_uids(person)
         keys = _email_keys(person) & self._emails
         held = self._email_keys.get(person.uuid, set())
         for key in held - keys:

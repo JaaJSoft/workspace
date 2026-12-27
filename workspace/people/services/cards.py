@@ -20,6 +20,7 @@ from .avatar import avatar_jpeg, delete_avatar, save_avatar_from_card
 from .lists import create_list
 from .persons import create_person, delete_person, update_person
 from .vcard import (
+    UUID_URN_PREFIX,
     card_uid,
     list_to_vcard,
     own_uuid,
@@ -28,7 +29,6 @@ from .vcard import (
 )
 
 VCARD_SUFFIX = ".vcf"
-_URN_PREFIX = "urn:uuid:"
 
 
 class InvalidCard(ValueError):
@@ -94,7 +94,7 @@ def render_card(card, version):
 def _uid_q(uid):
     """Rows whose UID is *uid*, spelled with or without ``urn:uuid:``, any case."""
     key = uid_key(uid)
-    q = Q(import_uid__iexact=key) | Q(import_uid__iexact=f"{_URN_PREFIX}{key}")
+    q = Q(import_uid__iexact=key) | Q(import_uid__iexact=f"{UUID_URN_PREFIX}{key}")
     own = own_uuid(uid)
     if own is not None:
         q |= Q(uuid=own, import_uid="")

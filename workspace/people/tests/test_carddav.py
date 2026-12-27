@@ -394,6 +394,16 @@ class CardTests(CardDavTestCase):
                 self.assertIsNotNone(self.xml(response).find(f"{CR}valid-address-data"))
         self.assertFalse(Person.objects.exists())
 
+    def test_a_body_with_a_byte_order_mark_is_stored(self):
+        self.assertEqual(self.put("sam.vcf", "\ufeff" + _card("sam")).status_code, 201)
+
+    def test_an_unknown_charset_is_stored(self):
+        line = "NOTE;CHARSET=X-UNKNOWN;ENCODING=QUOTED-PRINTABLE:Caf=C3=A9"
+        self.assertEqual(
+            self.put("sam.vcf", _card("sam", "Sam", line)).status_code, 201
+        )
+        self.assertEqual(Person.objects.get().notes, "Café")
+
     def test_uid_used_by_another_card_is_a_conflict(self):
         self.put("one.vcf", _card("same-uid"))
         for uid in ("same-uid", "SAME-UID", "urn:uuid:same-uid"):
@@ -593,6 +603,26 @@ class ReportTests(CardDavTestCase):
         self.assertLessEqual(hrefs, set(entries))
         etags = {entries[href].findtext(f".//{D}getetag") for href in hrefs}
         self.assertEqual(len(etags), len(hrefs))
+
+    def test_a_contact_no_card_can_hold_leaves_the_book_readable(self):
+        create_person(
+            owner=self.user,
+            display_name="Broken",
+            extra_properties={"VERSION": [{"value": "3.0"}], "X-FOO": "bar"},
+        )
+        create_person(owner=self.user, display_name="Fine")
+        found = self.responses(
+            self.report(
+                f"<card:addressbook-query {XMLNS}>"
+                "<d:prop><card:address-data/></d:prop>"
+                "</card:addressbook-query>"
+            )
+        )
+        served = "".join(
+            r.findtext(f".//{CR}address-data") or "" for r in found.values()
+        )
+        self.assertIn("FN:Broken", served)
+        self.assertIn("FN:Fine", served)
 
     def test_multiget(self):
         response = self.report(

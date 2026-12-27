@@ -68,6 +68,17 @@ class PersonApiTests(APITestCase):
             {"X FOO": [{"value": "bar"}]},
             {"\ud800": [{"value": "bar"}]},
             {"X-FOO": [{"value": "bar", "params": {"\ud800": []}}]},
+            {"VERSION": [{"value": "3.0"}]},
+            {"version": [{"value": "3.0"}]},
+            {"PRODID": [{"value": "a"}, {"value": "b"}]},
+            {"BEGIN": [{"value": "VCARD"}]},
+            {"UID": [{"value": "x"}]},
+            {"FN": [{"value": "x"}]},
+            {"X-FOO": [{"value": "a\nb"}]},
+            {"X-FOO": [{"value": "a\rb"}]},
+            {"X-FOO": [{"value": "bar", "params": {"TYPE": ['a"b']}}]},
+            {"X-FOO": [{"value": "bar", "params": {"TYPE": ["a\nb"]}}]},
+            {"X-FOO": [{"value": "bar", "group": "a\nb"}]},
         ):
             with self.subTest(properties=properties):
                 response = self.client.patch(

@@ -3,13 +3,27 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-15 10:50+0000\n"
+"POT-Creation-Date: 2026-12-27 13:51+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n == 0 || n == 1) ? 0 : n != 0 && n % "
 "1000000 == 0 ? 1 : 2;\n"
+
+#: actions/contact.py
+msgctxt "contact action"
+msgid "Call"
+msgstr "Appeler"
+
+#: actions/contact.py
+msgid "Open on a map"
+msgstr "Voir sur une carte"
+
+#: actions/contact.py
+msgctxt "contact action"
+msgid "Map"
+msgstr "Carte"
 
 #: actions/person.py
 msgid "Unlink account"
@@ -32,15 +46,85 @@ msgstr "Afficher le QR code"
 msgid "Keep your contacts in one address book."
 msgstr "Rassemblez vos contacts dans un seul carnet d’adresses."
 
+#: apps.py
+msgctxt "command palette keyword"
+msgid "people"
+msgstr "personnes"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "contacts"
+msgstr "contacts"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "address book"
+msgstr "carnet d'adresses"
+
 #: apps.py ui/templates/people/ui/index.html
 #: ui/templates/people/ui/partials/dialogs.html
 msgid "New contact"
 msgstr "Nouveau contact"
 
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new contact"
+msgstr "nouveau contact"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "new person"
+msgstr "nouvelle personne"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "add contact"
+msgstr "ajouter un contact"
+
 #: apps.py ui/templates/people/ui/index.html
 #: ui/templates/people/ui/partials/dialogs.html
 msgid "Import contacts"
 msgstr "Importer des contacts"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "import contacts"
+msgstr "importer des contacts"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "vcard"
+msgstr "vcard"
+
+#: apps.py
+msgctxt "command palette keyword"
+msgid "vcf"
+msgstr "vcf"
+
+#: entry_types.py
+msgctxt "contact detail type"
+msgid "Home"
+msgstr "Domicile"
+
+#: entry_types.py
+msgctxt "contact detail type"
+msgid "Work"
+msgstr "Travail"
+
+#: entry_types.py
+msgctxt "contact detail type"
+msgid "Cell"
+msgstr "Mobile"
+
+#: entry_types.py
+msgctxt "contact detail type"
+msgid "Fax"
+msgstr "Fax"
+
+#: entry_types.py
+msgctxt "contact detail type"
+msgid "Other"
+msgstr "Autre"
 
 #: scopes.py
 msgid "Unknown scope."
@@ -55,6 +139,19 @@ msgid "An address needs at least one line."
 msgstr "Une adresse doit comporter au moins une ligne."
 
 #: serializers.py
+msgid "A line break is written as \\n."
+msgstr "Un saut de ligne s’écrit \\n."
+
+#: serializers.py
+msgid "A double quote is not allowed here."
+msgstr "Les guillemets doubles ne sont pas admis ici."
+
+#: serializers.py
+#, python-format
+msgid "%(name)s cannot be set here."
+msgstr "%(name)s ne peut pas être défini ici."
+
+#: serializers.py
 msgid "Another contact is already linked to this account."
 msgstr "Un autre contact est déjà associé à ce compte."
 
@@ -66,14 +163,48 @@ msgstr ""
 "de fiche."
 
 #: serializers.py
-msgid "Give either an email or a user."
-msgstr "Indiquez soit une adresse e-mail, soit un utilisateur."
-
-#: serializers.py
 msgid "A list cannot change scope; create one in the other address book."
 msgstr ""
 "Une liste ne peut pas changer de carnet d’adresses ; créez-en une dans "
 "l’autre carnet."
+
+#: serializers.py
+msgid "Give either an email or a user."
+msgstr "Indiquez soit une adresse e-mail, soit un utilisateur."
+
+#: serializers.py
+msgid "File too large. Maximum size is 20 MB."
+msgstr "Fichier trop volumineux. La taille maximale est de 20 Mo."
+
+#: services/ages.py
+msgid "Less than a month"
+msgstr "Moins d’un mois"
+
+#: services/ages.py
+#, python-format
+msgid "%(count)s month"
+msgid_plural "%(count)s months"
+msgstr[0] "%(count)s mois"
+msgstr[1] "%(count)s de mois"
+msgstr[2] "%(count)s mois"
+
+#: services/ages.py
+#, python-format
+msgid "%(count)s year"
+msgid_plural "%(count)s years"
+msgstr[0] "%(count)s an"
+msgstr[1] "%(count)s d’ans"
+msgstr[2] "%(count)s ans"
+
+#: services/preferences.py
+msgctxt "contact sort order"
+msgid "Recently added"
+msgstr "Ajoutés récemment"
+
+#: services/preferences.py
+msgctxt "contact sort order"
+msgid "Most contacted"
+msgstr "Plus contactés"
 
 #: ui/templates/people/ui/index.html
 msgid "Could not load that contact."
@@ -107,14 +238,6 @@ msgid "New"
 msgstr "Nouveau"
 
 #: ui/templates/people/ui/index.html
-msgid "People actions"
-msgstr "Actions des contacts"
-
-#: ui/templates/people/ui/index.html
-msgid "Contacts to show"
-msgstr "Contacts à afficher"
-
-#: ui/templates/people/ui/index.html
 #: ui/templates/people/ui/partials/dialogs.html
 msgid "Export contacts"
 msgstr "Exporter des contacts"
@@ -122,6 +245,14 @@ msgstr "Exporter des contacts"
 #: ui/templates/people/ui/index.html
 msgid "Search people..."
 msgstr "Rechercher des personnes..."
+
+#: ui/templates/people/ui/index.html
+msgid "Contacts to show"
+msgstr "Contacts à afficher"
+
+#: ui/templates/people/ui/index.html
+msgid "People actions"
+msgstr "Actions des contacts"
 
 #: ui/templates/people/ui/index.html
 msgid "Select a contact to see its details."
@@ -245,7 +376,7 @@ msgstr ""
 "Pointez l’appareil photo d’un autre téléphone vers ce code pour ajouter le "
 "contact."
 
-#: ui/templates/people/ui/partials/dialogs.html
+#: ui/templates/people/ui/partials/dialogs.html views/vcard.py
 msgid ""
 "This contact holds more than a QR code can carry. Export it as a .vcf file "
 "instead."
@@ -297,6 +428,39 @@ msgid ""
 msgstr ""
 "Associez un contact à un compte Workspace pour afficher la photo et le nom "
 "de ce compte."
+
+#: ui/templates/people/ui/partials/help_dialog.html
+msgid ""
+"The menu next to the search box sorts the list by name, by <strong>Recently "
+"added</strong> or by <strong>Most contacted</strong>: the messages exchanged "
+"with the contact in Mail. The choice is remembered."
+msgstr ""
+"Le menu à côté de la recherche trie la liste par nom, par <strong>Ajoutés "
+"récemment</strong> ou par <strong>Plus contactés</strong> : les messages "
+"échangés avec le contact dans Mail. Le choix est mémorisé."
+
+#: ui/templates/people/ui/partials/help_dialog.html
+#: ui/templates/people/ui/partials/person_panel.html
+msgid "Get in touch"
+msgstr "Joindre"
+
+#: ui/templates/people/ui/partials/help_dialog.html
+msgid ""
+"The buttons of a card write to the contact, call them, invite them to an "
+"event or open their address on a map. Each shows only when the contact has "
+"what it needs."
+msgstr ""
+"Les boutons d’une fiche servent à écrire au contact, à l’appeler, à "
+"l’inviter à un événement ou à voir son adresse sur une carte. Chacun "
+"n’apparaît que si le contact a ce qu’il faut."
+
+#: ui/templates/people/ui/partials/help_dialog.html
+msgid ""
+"With several emails or phones, pick one from the button, or use the icon "
+"next to it."
+msgstr ""
+"S’il y a plusieurs e-mails ou téléphones, choisissez-en un depuis le bouton, "
+"ou utilisez l’icône à côté."
 
 #: ui/templates/people/ui/partials/help_dialog.html
 msgid "Lists gather contacts of one address book: family, clients, a team."
@@ -509,30 +673,13 @@ msgstr "Ajouter"
 msgid "Crop the photo"
 msgstr "Recadrer la photo"
 
-#: entry_types.py
-msgctxt "contact detail type"
-msgid "Home"
-msgstr "Domicile"
-
-#: entry_types.py
-msgctxt "contact detail type"
-msgid "Work"
-msgstr "Travail"
-
-#: entry_types.py
-msgctxt "contact detail type"
-msgid "Cell"
-msgstr "Mobile"
-
-#: entry_types.py
-msgctxt "contact detail type"
-msgid "Fax"
-msgstr "Fax"
-
-#: entry_types.py
-msgctxt "contact detail type"
-msgid "Other"
-msgstr "Autre"
+#: ui/templates/people/ui/partials/person_row.html
+#, python-format
+msgid "%(counter)s message exchanged"
+msgid_plural "%(counter)s messages exchanged"
+msgstr[0] "%(counter)s message échangé"
+msgstr[1] "%(counter)s de messages échangés"
+msgstr[2] "%(counter)s messages échangés"
 
 #: ui/views.py
 msgid "Emails"
@@ -545,74 +692,6 @@ msgstr "Téléphones"
 #: ui/views.py
 msgid "Addresses"
 msgstr "Adresses"
-
-#: serializers.py
-msgid "File too large. Maximum size is 20 MB."
-msgstr "Fichier trop volumineux. La taille maximale est de 20 Mo."
-
-#: views/vcard.py
-msgid "This is not a vCard file."
-msgstr "Ce n’est pas un fichier vCard."
-
-#: views/lists.py
-msgid "A list with this name already exists."
-msgstr "Une liste de ce nom existe déjà."
-
-#: views/lists.py views/persons.py
-msgid "Every person must be in the same address book as the list."
-msgstr "Chaque contact doit être dans le même carnet d’adresses que la liste."
-
-#: views/avatar.py
-msgid "Could not process the image."
-msgstr "Impossible de traiter l’image."
-
-#: services/ages.py
-msgid "Less than a month"
-msgstr "Moins d’un mois"
-
-#: services/ages.py
-#, python-format
-msgid "%(count)s month"
-msgid_plural "%(count)s months"
-msgstr[0] "%(count)s mois"
-msgstr[1] "%(count)s de mois"
-msgstr[2] "%(count)s mois"
-
-#: services/ages.py
-#, python-format
-msgid "%(count)s year"
-msgid_plural "%(count)s years"
-msgstr[0] "%(count)s an"
-msgstr[1] "%(count)s d’ans"
-msgstr[2] "%(count)s ans"
-
-#: services/preferences.py
-msgctxt "contact sort order"
-msgid "Recently added"
-msgstr "Ajoutés récemment"
-
-#: services/preferences.py
-msgctxt "contact sort order"
-msgid "Most contacted"
-msgstr "Plus contactés"
-
-#: ui/templates/people/ui/partials/person_row.html
-#, python-format
-msgid "%(counter)s message exchanged"
-msgid_plural "%(counter)s messages exchanged"
-msgstr[0] "%(counter)s message échangé"
-msgstr[1] "%(counter)s de messages échangés"
-msgstr[2] "%(counter)s messages échangés"
-
-#: ui/templates/people/ui/partials/help_dialog.html
-msgid ""
-"The menu next to the search box sorts the list by name, by <strong>Recently "
-"added</strong> or by <strong>Most contacted</strong>: the messages exchanged "
-"with the contact in Mail. The choice is remembered."
-msgstr ""
-"Le menu à côté de la recherche trie la liste par nom, par <strong>Ajoutés "
-"récemment</strong> ou par <strong>Plus contactés</strong> : les messages "
-"échangés avec le contact dans Mail. Le choix est mémorisé."
 
 #: ui/views.py
 msgid "Last 7 days"
@@ -638,84 +717,18 @@ msgstr "1 à 9 messages"
 msgid "No messages"
 msgstr "Aucun message"
 
-#: apps.py
-msgctxt "command palette keyword"
-msgid "people"
-msgstr "personnes"
+#: views/avatar.py
+msgid "Could not process the image."
+msgstr "Impossible de traiter l’image."
 
-#: apps.py
-msgctxt "command palette keyword"
-msgid "contacts"
-msgstr "contacts"
+#: views/lists.py
+msgid "A list with this name already exists."
+msgstr "Une liste de ce nom existe déjà."
 
-#: apps.py
-msgctxt "command palette keyword"
-msgid "address book"
-msgstr "carnet d'adresses"
+#: views/lists.py views/persons.py
+msgid "Every person must be in the same address book as the list."
+msgstr "Chaque contact doit être dans le même carnet d’adresses que la liste."
 
-#: apps.py
-msgctxt "command palette keyword"
-msgid "new contact"
-msgstr "nouveau contact"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "new person"
-msgstr "nouvelle personne"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "add contact"
-msgstr "ajouter un contact"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "import contacts"
-msgstr "importer des contacts"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "vcard"
-msgstr "vcard"
-
-#: apps.py
-msgctxt "command palette keyword"
-msgid "vcf"
-msgstr "vcf"
-
-#: actions/contact.py
-msgctxt "contact action"
-msgid "Call"
-msgstr "Appeler"
-
-#: actions/contact.py
-msgid "Open on a map"
-msgstr "Voir sur une carte"
-
-#: ui/templates/people/ui/partials/help_dialog.html
-#: ui/templates/people/ui/partials/person_panel.html
-msgid "Get in touch"
-msgstr "Joindre"
-
-#: ui/templates/people/ui/partials/help_dialog.html
-msgid ""
-"The buttons of a card write to the contact, call them, invite them to an event "
-"or open their address on a map. Each shows only when the contact has what it "
-"needs."
-msgstr ""
-"Les boutons d’une fiche servent à écrire au contact, à l’appeler, à "
-"l’inviter à un événement ou à voir son adresse sur une carte. Chacun "
-"n’apparaît que si le contact a ce qu’il faut."
-
-#: ui/templates/people/ui/partials/help_dialog.html
-msgid ""
-"With several emails or phones, pick one from the button, or use the icon next "
-"to it."
-msgstr ""
-"S’il y a plusieurs e-mails ou téléphones, choisissez-en un depuis le bouton, "
-"ou utilisez l’icône à côté."
-
-#: actions/contact.py
-msgctxt "contact action"
-msgid "Map"
-msgstr "Carte"
+#: views/vcard.py
+msgid "This is not a vCard file."
+msgstr "Ce n’est pas un fichier vCard."

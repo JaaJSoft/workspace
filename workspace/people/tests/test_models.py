@@ -118,9 +118,13 @@ class SearchTextTests(TestCase):
         self.assertEqual(person.organization, "ACME")
         self.assertEqual(person.search_text, "bob acme")
 
-    def test_search_text_is_capped(self):
-        person = Person(owner=self.user, display_name="a" * 2000)
-        self.assertEqual(len(search_text_for(person)), 1024)
+    def test_search_text_holds_every_email(self):
+        emails = [{"value": f"address-{i}@example.com"} for i in range(200)]
+        person = Person.objects.create(
+            owner=self.user, display_name="Bob", emails=emails
+        )
+        stored = Person.objects.get(pk=person.pk).search_text
+        self.assertTrue(stored.endswith("address-199@example.com"))
 
 
 class SortKeyTests(TestCase):

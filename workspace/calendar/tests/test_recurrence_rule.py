@@ -774,6 +774,23 @@ class MoveRuleTests(SimpleTestCase):
             "RRULE:FREQ=DAILY\nEXDATE:20260329T073000Z",
         )
 
+    def test_a_time_the_rule_names_stays(self):
+        start = datetime(2026, 1, 1, 9, tzinfo=UTC)
+        rule = (
+            "RRULE:FREQ=DAILY;UNTIL=20260110T150000Z;BYHOUR=9,15\n"
+            "EXDATE:20260104T150000Z"
+        )
+        named = rr.named_parts(rule, rule)
+        self.assertEqual(named, {"BYHOUR"})
+        for moved, expected in (
+            # The hour comes from the rule, the minutes from the start.
+            (start.replace(hour=10), rule),
+            (start.replace(hour=10, minute=30), rule.replace("T150000Z", "T153000Z")),
+        ):
+            with self.subTest(moved=moved):
+                move = rr.SlotMove((start, False, UTC), (moved, False, UTC), named)
+                self.assertEqual(rr.move_rule(rule, move, UTC), expected)
+
     def test_a_period_keeps_its_length(self):
         start = datetime(2026, 1, 1, 9, tzinfo=UTC)
         self.assertEqual(

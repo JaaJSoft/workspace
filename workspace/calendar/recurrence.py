@@ -150,6 +150,38 @@ def next_occurrences_after(master, after, limit=None):
         yield dt.astimezone(UTC) if tz else dt
 
 
+def absent_slots(master, slots):
+    """Those of *slots* (aware UTC) the series is known not to have.
+
+    The listings above stop quietly on a series too long to walk, which shows
+    a little less of it. A slot past that point is not reported here: it may
+    well exist, and what is absent gets refused or deleted.
+    """
+    awaited = sorted(slots)
+    if not awaited:
+        return set()
+    tz = event_timezone(master)
+    rule = parse(master.recurrence_rule, _anchor(master, awaited[0], tz), tz)
+    if rule is None:
+        return set()
+    absent = set()
+    awaited.reverse()
+    try:
+        for walked, dt in enumerate(rule):
+            if walked >= 2 * MAX_ITERATIONS:
+                return absent
+            occurrence = dt.astimezone(UTC)
+            while awaited and awaited[-1] < occurrence:
+                absent.add(awaited.pop())
+            while awaited and awaited[-1] == occurrence:
+                awaited.pop()
+            if not awaited:
+                return absent
+    except TypeError, ValueError, LookupError, OverflowError:
+        return absent
+    return absent.union(awaited)
+
+
 def overlap_q(range_start, range_end):
     """Rows whose own time overlaps ``[range_start, range_end)``.
 

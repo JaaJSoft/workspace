@@ -10,7 +10,7 @@ side is how the two drift apart, so the whole decision tree lives here.
 turns "skip next Monday" into "delete the weekly meeting".
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -23,7 +23,7 @@ from workspace.users.queries import pickable_users
 
 from ..models import Calendar, Event, EventMember
 from ..models_external import ExternalCalendar
-from ..recurrence import occurrences_in_range
+from ..recurrence import absent_slots
 from .guests import copy_guests, sync_guests
 from .notifications import notify_in_languages
 from .recurrence_rule import (
@@ -32,7 +32,7 @@ from .recurrence_rule import (
     continue_after,
     drop_dates_before,
     move_rule,
-    names_days,
+    named_parts,
     parse,
     same_rule,
     truncate_before,
@@ -120,9 +120,15 @@ def _truncate_series(master, cut):
 
 
 def _shows_nothing_before(series, cut):
-    """Whether *series* has no occurrence left to see before *cut*."""
+    """Whether *series* has no occurrence left to see before *cut*.
+
+    The caller deletes the series on that answer, so it holds until the end of
+    its transaction: whoever brings a cancelled occurrence back writes the
+    series first, and waits here.
+    """
     if not series.is_recurring:
         return False
+    list(Event.objects.select_for_update().filter(pk=series.pk).values_list("pk"))
     earlier = series.exceptions.filter(original_start__lt=cut)
     if earlier.filter(is_cancelled=False).exists():
         return False
@@ -175,8 +181,7 @@ def _slot_move(before, event):
     return SlotMove(
         (before.start, before.all_day, origin or UTC),
         (event.start, event.all_day, event_timezone(event) or UTC),
-        keeps_days=same_rule(before.rule, event.recurrence_rule)
-        and names_days(before.rule),
+        named_parts(before.rule, event.recurrence_rule),
     )
 
 
@@ -185,7 +190,7 @@ def _move_exceptions(event, before, move):
     they replace, once the series moved.
 
     One whose time was its slot's follows it; one moved on its own stays where
-    it was put. One whose slot the series no longer has goes with it.
+    it was put. One whose slot the series is known to have lost goes with it.
     """
     exceptions = list(event.exceptions.exclude(original_start=None))
     if not exceptions:
@@ -193,12 +198,8 @@ def _move_exceptions(event, before, move):
     turned = before.all_day != event.all_day
     duration = event.end - event.start if event.end else None
     slots = {exc.pk: move(exc.original_start) for exc in exceptions}
-    in_series = set(
-        occurrences_in_range(
-            event, min(slots.values()), max(slots.values()) + timedelta(seconds=1)
-        )
-    )
-    kept = [exc for exc in exceptions if slots[exc.pk] in in_series]
+    absent = absent_slots(event, set(slots.values()))
+    kept = [exc for exc in exceptions if slots[exc.pk] not in absent]
     now = timezone.now()
     for exc in kept:
         slot = slots[exc.pk]
@@ -217,7 +218,7 @@ def _move_exceptions(event, before, move):
     Event.objects.bulk_update(
         kept, ["original_start", "start", "end", "all_day", "updated_at"]
     )
-    dropped = [exc.pk for exc in exceptions if slots[exc.pk] not in in_series]
+    dropped = [exc.pk for exc in exceptions if slots[exc.pk] in absent]
     if dropped:
         Event.objects.filter(pk__in=dropped).delete()
 

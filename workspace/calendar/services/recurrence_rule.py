@@ -937,19 +937,31 @@ class SlotMove:
     the first one did on that clock, so that one hour later stays one hour
     later on the other side of a clock change.
 
-    With *keeps_days*, only the time of day moves: a rule that names its days
-    (every Monday) gives the same ones whatever day the series starts on.
+    *named* are the BY parts the rule sets itself, before and after: one that
+    names its days (every Monday) or its hours gives the same ones whatever
+    the series starts on, and only the rest of the slot moves.
     """
 
-    def __init__(self, before, after, *, keeps_days=False):
+    def __init__(self, before, after, named=frozenset()):
         start, self.was_all_day, self.origin = before
         moved_start, self.all_day, self.zone = after
         self._old_start = self._wall(start)
         self._new_start = moved_start.astimezone(self.zone).replace(tzinfo=None)
         self._days = (
             timedelta()
-            if keeps_days
+            if not _DAY_PARTS.isdisjoint(named)
             else self._new_start.date() - self._old_start.date()
+        )
+        self._names_times = not named.isdisjoint(_TIMES_OF_DAY)
+        inherited = {
+            unit: getattr(self._new_start, unit) - getattr(self._old_start, unit)
+            for part, unit in zip(
+                _TIMES_OF_DAY, ("hour", "minute", "second"), strict=True
+            )
+            if part not in named
+        }
+        self._clock = timedelta(
+            **{f"{unit}s": change for unit, change in inherited.items()}
         )
 
     def _wall(self, instant):
@@ -967,11 +979,9 @@ class SlotMove:
         day = datetime.combine(wall.date(), time()) + self._days
         if self.all_day:
             return day.replace(tzinfo=UTC)
-        clock = (wall - datetime.combine(wall.date(), time())) + (
-            datetime.combine(datetime.min, self._new_start.time())
-            - datetime.combine(datetime.min, self._old_start.time())
-        )
-        return (day + clock).replace(tzinfo=self.zone).astimezone(UTC)
+        clock = wall - datetime.combine(wall.date(), time())
+        moved = day + clock + self._clock
+        return moved.replace(tzinfo=self.zone).astimezone(UTC)
 
     def until(self, value):
         """An UNTIL value, still on the last day it was on.
@@ -987,17 +997,32 @@ class SlotMove:
         wall = self._wall(value) if value.tzinfo else value
         if self.all_day:
             return wall.date()
+        if self._names_times:
+            # Any of the times it names may be that last occurrence's.
+            if not self._clock:
+                return value
+            return (wall + self._clock).replace(tzinfo=self.zone).astimezone(UTC)
         if self._old_start.time() <= wall.time() < self._new_start.time():
             wall = datetime.combine(wall.date(), self._new_start.time())
             return wall.replace(tzinfo=self.zone).astimezone(UTC)
         return value
 
 
-def names_days(rule_text):
-    """Whether a rule says itself on which days it falls, not its start."""
-    return any(
-        not _DAY_PARTS.isdisjoint(_recur_parts(body) or ())
-        for body in _rrule_bodies(rule_text)
+def named_parts(rule_text, other):
+    """The BY parts two rules both hold, with the same values: what they say
+    themselves of their slots, rather than take from the start of the series."""
+
+    def named(text):
+        found = {}
+        for body in _rrule_bodies(text):
+            for part, values in (_recur_parts(body) or {}).items():
+                if part.startswith("BY"):
+                    found.setdefault(part, []).append(values)
+        return found
+
+    kept = named(other)
+    return frozenset(
+        part for part, values in named(rule_text).items() if kept.get(part) == values
     )
 
 

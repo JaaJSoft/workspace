@@ -640,6 +640,61 @@ class SeriesMovedInTimeTests(SeriesTestCase):
             self._starts(), ["01-05 11:00", "01-15 11:00", "01-19 11:00", "01-26 11:00"]
         )
 
+    def test_the_hours_a_rule_names_do_not_move(self):
+        series = self._series(self.first, "RRULE:FREQ=DAILY;BYHOUR=9,15;COUNT=6")
+        afternoon = self.first.replace(hour=15)
+        self._cancel(series, afternoon)
+        self._edit(series, {"title": "Demo"}, afternoon + timedelta(days=1))
+
+        self._edit(
+            series,
+            {"start": self.first + timedelta(hours=1, minutes=30)},
+            self.first,
+            scope="all",
+        )
+
+        # The hours are the rule's, the minutes those of the start.
+        self.assertEqual(
+            self._shown(),
+            [
+                ("Standup", "01-06 09:30"),
+                ("Demo", "01-06 15:30"),
+                ("Standup", "01-07 09:30"),
+                ("Standup", "01-07 15:30"),
+                ("Standup", "01-08 09:30"),
+            ],
+        )
+
+    def test_days_named_by_both_rules_stay_when_the_rest_changes(self):
+        series = self._series(self.first, "RRULE:FREQ=WEEKLY;BYDAY=MO,TU")
+        self._cancel(series, datetime(2026, 1, 12, 9, tzinfo=UTC))
+
+        self._edit(
+            series,
+            {
+                "start": datetime(2026, 1, 6, 9, tzinfo=UTC),
+                "recurrence_rule": "RRULE:FREQ=WEEKLY;BYDAY=MO,TU;COUNT=3",
+            },
+            self.first,
+            scope="all",
+        )
+
+        self.assertEqual(self._starts(), ["01-06 09:00", "01-13 09:00"])
+
+    def test_a_slot_too_far_to_check_is_kept(self):
+        hours = ",".join(map(str, range(24)))
+        first = datetime(2026, 1, 1, tzinfo=UTC)
+        series = self._series(first, f"RRULE:FREQ=DAILY;BYHOUR={hours}")
+        self._cancel(series, first + timedelta(days=1))
+        self._cancel(series, first + timedelta(days=1200))
+
+        self._edit(series, {"start": first + timedelta(days=1)}, first, scope="all")
+
+        self.assertEqual(
+            set(series.exceptions.values_list("original_start", flat=True)),
+            {first + timedelta(days=2), first + timedelta(days=1201)},
+        )
+
     def test_a_slot_the_new_rule_does_not_have_is_dropped(self):
         series = self._series(self.first, "RRULE:FREQ=DAILY")
         self._edit(series, {"title": "Demo"}, self.first + timedelta(days=1))

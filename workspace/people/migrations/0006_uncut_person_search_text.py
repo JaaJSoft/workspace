@@ -48,7 +48,18 @@ def rebuild_cut_texts(apps, schema_editor):
     # Listed first: rebuilding a row leaves it among the long ones.
     uuids = list(_long_texts(apps, schema_editor).values_list("uuid", flat=True))
     for batch in batched(uuids, 500, strict=False):
-        persons = list(Person.objects.using(db).filter(uuid__in=batch))
+        persons = list(
+            Person.objects.using(db)
+            .filter(uuid__in=batch)
+            .only(
+                "display_name",
+                "given_name",
+                "family_name",
+                "organization",
+                "emails",
+                "phones",
+            )
+        )
         for person in persons:
             person.search_text = _search_text(person)
         Person.objects.using(db).bulk_update(persons, ["search_text"])

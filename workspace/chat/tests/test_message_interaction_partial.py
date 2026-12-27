@@ -10,6 +10,8 @@ from workspace.chat.models import (
     Message,
     MessageInteraction,
 )
+from workspace.chat.services.rendering import render_message_body
+from workspace.common.html_text import html_to_text
 
 User = get_user_model()
 
@@ -117,6 +119,82 @@ class MessageInteractionPartialTests(TestCase):
         self.message.refresh_from_db()
         html = self._render(self.message)
         self.assertNotIn("Answered by", html)
+
+
+class InteractionQuestionTests(TestCase):
+    """What the buttons answer is on the page, whatever the model wrote."""
+
+    QUESTION = "Send this email to bob@example.com?\nSubject: Q3 figures"
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pw")
+        self.bot = User.objects.create_user(username="bot", password="pw")
+        self.conv = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=self.user
+        )
+        for member in (self.user, self.bot):
+            ConversationMember.objects.create(conversation=self.conv, user=member)
+
+    def _ask(self, body, question=QUESTION, *, answered=False):
+        message = Message.objects.create(
+            conversation=self.conv,
+            author=self.bot,
+            body=body,
+            body_html=render_message_body(body),
+        )
+        MessageInteraction.objects.create(
+            message=message,
+            kind=MessageInteraction.Kind.QUESTION,
+            payload={"question": question, "options": ["Yes, send it", "No, cancel"]},
+            **(
+                {
+                    "interacted_at": timezone.now(),
+                    "interacted_by": self.user,
+                    "state": {"selected_index": 0, "answer_message_id": "abc"},
+                }
+                if answered
+                else {}
+            ),
+        )
+
+    def _page(self):
+        """The messages as the reader gets them, without the attributes that
+        carry the body for the scripts."""
+        self.client.force_login(self.user)
+        response = self.client.get(f"/chat/{self.conv.uuid}/messages")
+        self.assertEqual(response.status_code, 200)
+        return html_to_text(response.content.decode())
+
+    def test_an_empty_reply_shows_the_question_above_its_buttons(self):
+        self._ask("")
+        page = self._page()
+        self.assertIn("Send this email to bob@example.com?", page)
+        self.assertIn("Subject: Q3 figures", page)
+        self.assertLess(page.index("bob@example.com"), page.index("Yes, send it"))
+
+    def test_the_question_stays_once_it_is_answered(self):
+        self._ask("", answered=True)
+        self.assertIn("Send this email to bob@example.com?", self._page())
+
+    def test_a_reply_that_says_something_else_does_not_replace_the_question(self):
+        self._ask("I drafted the message to your colleague.")
+        self.assertIn("Send this email to bob@example.com?", self._page())
+
+    def test_a_reply_that_is_the_question_is_not_repeated(self):
+        self._ask("Send this email to **bob@example.com**?\n\nSubject: Q3 figures")
+        self.assertEqual(self._page().count("bob@example.com"), 1)
+
+    def test_a_reply_whose_formatting_eats_the_question_does_not_replace_it(self):
+        question = 'Replace the content of "a_*b*_c.md"?'
+        self._ask(question, question)
+        self.assertIn(question, self._page())
+
+    def test_the_question_is_escaped(self):
+        self._ask("", 'Cancel "<img src=x onerror=alert(1)>"?')
+        self.client.force_login(self.user)
+        response = self.client.get(f"/chat/{self.conv.uuid}/messages")
+        self.assertNotContains(response, "<img src=x")
+        self.assertContains(response, "&lt;img src=x onerror=alert(1)&gt;")
 
 
 class MessageInteractionQueryCountTests(TestCase):

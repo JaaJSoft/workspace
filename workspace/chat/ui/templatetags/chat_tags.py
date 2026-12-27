@@ -4,6 +4,7 @@ from django import template
 
 from workspace.ai.services.reasoning import ReasoningEffort
 from workspace.chat.services.calls import call_duration_label
+from workspace.chat.services.interactions import question_to_show
 from workspace.chat.services.person_section import person_conversations
 from workspace.chat.services.rendering import DIAGRAM_LANGUAGE
 from workspace.chat.services.system_messages import (
@@ -16,6 +17,8 @@ from workspace.chat.services.system_messages import (
 )
 
 register = template.Library()
+
+register.filter(question_to_show)
 
 _SYSTEM_ICONS = {
     MEMBER_ADDED: "user-plus",

@@ -3,6 +3,7 @@
 from django.db import transaction
 from django.utils import timezone
 
+from workspace.common.html_text import html_to_text
 from workspace.core.events import emit
 
 from ..events import InteractionUpdated
@@ -13,6 +14,19 @@ from .rendering import render_message_body
 
 class AlreadyAnswered(Exception):
     """Someone else answered the question, or the same person another way."""
+
+
+def question_to_show(interaction):
+    """The question to write above the options of *interaction*, or an empty
+    string when its message reads as that question already.
+
+    The message is compared as it is displayed, not as it was written:
+    Markdown can drop characters of an address or a file name, and the reader
+    then has not seen what they are asked to approve.
+    """
+    question = (interaction.payload or {}).get("question") or ""
+    displayed = html_to_text(interaction.message.body_html)
+    return "" if displayed.split() == question.split() else question
 
 
 def answer_question(question, interaction, user, option_index):

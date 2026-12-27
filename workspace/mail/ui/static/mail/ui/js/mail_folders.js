@@ -169,6 +169,15 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       return this._switchScope(null, null);
     },
 
+    // What the list showed was deleted. Its rows go first: they would stay
+    // under All Inboxes if that one failed to load.
+    _leaveDeletedScope() {
+      this.messages = [];
+      this.totalMessages = 0;
+      this.hasMoreMessages = false;
+      return this.selectUnifiedInbox();
+    },
+
     selectFolder(folder) {
       return this._switchScope(folder, null);
     },
@@ -439,8 +448,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         if (this.selectedFolder?.uuid === folder.uuid) {
           this.selectedFolder = null;
           this.messages = [];
-          this.selectedMessage = null;
-          this.messageDetail = null;
+          this._clearMessage();
           window.navHistory.replace(this._mailUrl());
         }
 
@@ -548,8 +556,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         if (this.selectedFolder?.uuid === folder.uuid) {
           this.selectedFolder = null;
           this.messages = [];
-          this.selectedMessage = null;
-          this.messageDetail = null;
+          this._clearMessage();
           window.navHistory.replace(this._mailUrl());
         }
 

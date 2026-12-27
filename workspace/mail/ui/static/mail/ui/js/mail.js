@@ -45,7 +45,6 @@ function mailApp() {
     currentPage: 1,
     totalMessages: 0,
     _messagesRequestId: 0,
-    _openingMessageUuid: null,
 
     // Add / Edit account
     newAccount: _defaultNewAccount(),

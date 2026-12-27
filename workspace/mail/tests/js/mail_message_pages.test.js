@@ -303,6 +303,22 @@ for (const [name, enter, change] of leaving) {
   });
 }
 
+test('reading the messages of a label leaves the next page one request away', async () => {
+  const rows = mails(220, 1).map((m) => ({ ...m, is_read: false, labels: [{ uuid: LABEL }] }));
+  const app = makeApp(listing(() => rows));
+  app.unifiedInbox = false;
+  app.selectedLabel = { uuid: LABEL };
+  await app.loadMessages();
+  await app.loadMoreMessages();
+  for (const shown of app.messages) shown.is_read = true;
+  app.requested = [];
+
+  await app.loadMoreMessages();
+
+  assert.deepEqual(Array.from(app.requested), [3]);
+  assert.deepEqual(uuids(app), everyUuid(220, 71));
+});
+
 test('a list loaded over a page being added leaves Load more usable', async () => {
   const app = makeApp(listing(() => mails(120, 1)));
   await app.loadMessages();

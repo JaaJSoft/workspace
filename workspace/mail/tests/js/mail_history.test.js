@@ -272,10 +272,12 @@ test('signing in again to a listed account replaces it in place', async () => {
   assert.deepEqual(synced, [ACCOUNT, NEW_ACCOUNT]);
 });
 
-async function removing({ search = '', open } = {}) {
+async function removing({ search = '', open, rows = [] } = {}) {
   const { app, writes } = makeApp(search);
   await app.init();
   app.accounts = [{ uuid: ACCOUNT }, { uuid: OTHER_ACCOUNT }];
+  app.messages = rows;
+  app.selectedMessages = rows.map((m) => m.uuid);
   if (open) {
     app.selectedMessage = { uuid: MSG_A, account: { uuid: open } };
     app.messageDetail = app.selectedMessage;
@@ -301,6 +303,25 @@ test('removing an account keeps the open message of another one', async () => {
 
   assert.equal(reloads, 1);
   assert.equal(app.selectedMessage.uuid, MSG_A);
+});
+
+// The list to come is never read here, as when its request fails.
+test('removing an account takes its rows off a list of every inbox', async () => {
+  const { app } = await removing({
+    rows: [{ uuid: MSG_A, account: { uuid: ACCOUNT } }, { uuid: MSG_B, account: { uuid: OTHER_ACCOUNT } }],
+  });
+
+  assert.deepEqual(Array.from(app.messages, (m) => m.uuid), [MSG_B]);
+  assert.deepEqual(Array.from(app.selectedMessages), [MSG_B]);
+});
+
+test('removing the account of the open folder leaves none of its rows', async () => {
+  const { app } = await removing({
+    search: `?folder=${SENT}`,
+    rows: [{ uuid: MSG_A, account: { uuid: ACCOUNT } }],
+  });
+
+  assert.equal(app.messages.length, 0);
 });
 
 test('removing the account of the open folder lists every inbox', async () => {

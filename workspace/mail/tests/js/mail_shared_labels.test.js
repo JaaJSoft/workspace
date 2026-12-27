@@ -35,6 +35,7 @@ function makeApp() {
       document: { getElementById: () => ({ showModal() {} }) },
       sidebarPreference: sidebarPreferenceStub(),
       AppDialog: { confirm: async () => true, message: async () => {} },
+      getCSRFToken: () => 'csrf',
       AppAlert: { error: (message) => calls.errors.push(message), warning() {} },
       fetch: async (url) => { calls.requests.push(url); return { ok: true, status: 200, json: async () => [] }; },
       console: { ...console, warn() {} },
@@ -79,6 +80,20 @@ test('refreshing a label lists its messages once, however many accounts are sync
 
   assert.deepEqual(queued, ['/api/v1/mail/accounts/acc-1/sync', '/api/v1/mail/accounts/acc-2/sync']);
   assert.equal(calls.messageLoads, 1);
+});
+
+test('deleting the label on screen leaves none of its rows under All Inboxes', async () => {
+  const { app } = makeApp();
+  app.selectedLabel = { uuid: 'label-1' };
+  app.labelModal = { uuid: 'label-1', name: 'Invoices' };
+  app.closeLabelModal = () => {};
+  app.messages = [{ uuid: 'm1' }];
+
+  // loadMessages() reads nothing here, as when the request fails.
+  await app.deleteLabelConfirm();
+
+  assert.equal(app.unifiedInbox, true);
+  assert.equal(app.messages.length, 0);
 });
 
 test('removing an account reloads the labels it leaves behind', async () => {

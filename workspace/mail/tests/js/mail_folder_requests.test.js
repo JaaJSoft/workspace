@@ -43,6 +43,7 @@ const noContent = () => ({
 function makeApp({ dialog = {}, answer = () => json({}) } = {}) {
   const calls = {
     requests: [], dialogs: [], folderLoads: [], labelLoads: [], reloads: 0, closed: [], replaced: [], warnings: [],
+    cleared: 0,
   };
   const ask = (kind) => async (options) => {
     calls.dialogs.push({ kind, options });
@@ -66,6 +67,7 @@ function makeApp({ dialog = {}, answer = () => json({}) } = {}) {
     expandedFolders: {},
     messages: [],
     messageDetail: null,
+    _clearMessage() { calls.cleared += 1; },
     selectedFolder: null,
     hiddenFolders: [],
     hiddenFoldersSearch: '',
@@ -413,5 +415,6 @@ test('hiding the folder on screen takes it out of its account and leaves it', as
   ]);
   assert.deepEqual(Array.from(app.folders[ACCOUNT], (f) => f.uuid), ['inbox-uuid', 'work-uuid', 'projects-uuid']);
   assert.equal(app.selectedFolder, null);
+  assert.equal(calls.cleared, 1);
   assert.deepEqual(calls.replaced, ['/mail']);
 });

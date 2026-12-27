@@ -20,14 +20,16 @@ const MAIL_BATCH_REQUESTS = {
 
 let mailRefusedAlert = null;
 
-// What a filter, a search or a label can list a message for, and the page can
-// change.
+// What a search can list a message for, and the page can change.
 function _mailListedState(msg) {
   return [!!msg.is_read, !!msg.is_starred, ...(msg.labels || []).map(l => l.uuid)].join();
 }
 
 window.mailMessagesMixin = function mailMessagesMixin() {
   return {
+    // The message being opened, so a late answer is told from the current one.
+    _messageOpenings: window.latestOnly(),
+
     // A flag the server refused stays applied here, and the next sync puts
     // its value back. One warning at a time: opening messages on an
     // unreachable server would stack them.
@@ -124,13 +126,18 @@ window.mailMessagesMixin = function mailMessagesMixin() {
 
     // How many of the rows on screen the server still lists, which is where
     // the next page starts. A message read under the Unread filter stays on
-    // screen and leaves the listing, so a row changed since it was read is not
-    // counted where that may matter. Counting too few only asks again for rows
-    // the list holds; counting too many would skip messages.
+    // screen and leaves the listing. Only the server reads a search, so any
+    // row changed since is taken for gone there: counting too few only asks
+    // again for rows the list holds, counting too many would skip messages.
     _rowsStillListed() {
       const f = this.filters;
-      if (!f.unread && !f.starred && !f.search && !this.selectedLabel) return this.messages.length;
-      return this.messages.filter(m => m._listedAs === _mailListedState(m)).length;
+      const label = f.everywhere ? null : this.selectedLabel;
+      return this.messages.filter(m => (
+        !(f.unread && m.is_read)
+        && !(f.starred && !m.is_starred)
+        && !(label && !(m.labels || []).some(l => l.uuid === label.uuid))
+        && !(f.search && m._listedAs !== _mailListedState(m))
+      )).length;
     },
 
     async loadMessages() {
@@ -279,7 +286,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // to another one while a message is open only rewrites it.
     async selectMessage(msg) {
       const wasOpen = !!this.selectedMessage;
-      this._openingMessageUuid = null;
+      const opening = this._messageOpenings.start();
       this._resetAi();
       this.selectedMessage = msg;
       this.loadingDetail = true;
@@ -287,10 +294,11 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       if (wasOpen) window.navHistory.replace(url);
       else window.navHistory.push(url);
       const data = await this._fetchMessage(msg.uuid);
-      // Bail if the user has selected another message in the meantime: a late
-      // answer must not overwrite messageDetail/aiSummary for a different
-      // selection, nor mark the wrong message read via toggleRead.
-      if (this.selectedMessage?.uuid !== msg.uuid) return;
+      // Bail if another message, or this one again, was opened in the
+      // meantime: a late answer must not overwrite messageDetail/aiSummary for
+      // a different selection, mark the wrong message read via toggleRead, nor
+      // close what the later request opened.
+      if (!opening.isCurrent()) return;
       if (!data) {
         // The pane still shows the message open before, and its buttons
         // would act on that one.
@@ -313,12 +321,10 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     async _openMessageById(uuid, { adoptFolder = false } = {}) {
       this._clearMessage();
       this._resetAi();
-      const opening = isValidUuid(uuid) ? uuid : null;
-      this._openingMessageUuid = opening;
-      const data = opening ? await this._fetchMessage(uuid) : null;
+      const opening = this._messageOpenings.start();
+      const data = isValidUuid(uuid) ? await this._fetchMessage(uuid) : null;
       // A later open, close or restore took over while this one was in flight.
-      if (this._openingMessageUuid !== opening) return;
-      this._openingMessageUuid = null;
+      if (!opening.isCurrent()) return;
       if (data) {
         this.messageDetail = data;
         this.selectedMessage = data;
@@ -345,7 +351,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     },
 
     _clearMessage() {
-      this._openingMessageUuid = null;
+      this._messageOpenings.cancel();
       this.selectedMessage = null;
       this.messageDetail = null;
       this.loadingDetail = false;

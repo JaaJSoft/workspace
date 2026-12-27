@@ -331,6 +331,25 @@ for (const [name, answer] of unreadable) {
   });
 }
 
+test('a message opened twice stays open when the first request fails last', async () => {
+  const app = makeApp();
+  const answer = opened(row(MSG_A));
+  const failFirst = [];
+  let first = true;
+  app._fetch = (url) => (first
+    ? new Promise((resolve, reject) => { failFirst.push(() => reject(new TypeError('Failed to fetch'))); })
+    : answer(url));
+  const opening = app.selectMessage(row(MSG_A));
+  first = false;
+  await app.selectMessage(row(MSG_A));
+
+  for (const fail of failFirst) fail();
+  await opening;
+
+  assert.equal(app.messageDetail.uuid, MSG_A);
+  assert.deepEqual(app.errors, []);
+});
+
 test('a message that fails to load after another was opened leaves that one', async () => {
   const app = makeApp();
   let failFirst;

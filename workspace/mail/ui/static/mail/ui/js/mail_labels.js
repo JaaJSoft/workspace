@@ -118,7 +118,7 @@ window.mailLabelsMixin = function mailLabelsMixin() {
       }
       this.closeLabelModal();
       await this.fetchLabels();
-      if (this.selectedLabel?.uuid === m.uuid) await this.selectUnifiedInbox();
+      if (this.selectedLabel?.uuid === m.uuid) await this._leaveDeletedScope();
     },
 
     openLabelContextMenu(event, label) {

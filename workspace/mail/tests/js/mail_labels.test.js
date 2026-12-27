@@ -33,7 +33,7 @@ function makeApp(answer = () => ({ ok: true, status: 200, json: async () => ({})
     selectedLabel: null,
     $nextTick: (fn) => fn(),
     closeLabelModal() { calls.closed += 1; },
-    async selectUnifiedInbox() { calls.unifiedInbox += 1; },
+    async _leaveDeletedScope() { calls.unifiedInbox += 1; },
   });
   // Recorded after the first load, which the tests below do not look at.
   const fetchLabels = app.fetchLabels.bind(app);

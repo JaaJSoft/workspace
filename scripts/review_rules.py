@@ -47,6 +47,16 @@ NOT_ABOUT_THE_CODE = frozenset(
 # as shipped without one.
 TESTS = ["**/tests/**/*.{py,js}"]
 
+# What the reviewer is shown. It leaves out the rest without a word: a compiled
+# catalog, an image, a document, a lockfile.
+SHOWN = frozenset(
+    {".css", ".html", ".js", ".json", ".po", ".py", ".toml", ".yaml", ".yml"}
+)
+
+UNSEEN = """\
+These files are changed too, although you may not be shown them. Never report
+one of them as missing or forgotten:"""
+
 INTRODUCTION = """\
 These are the project's own conventions. Report a change that breaks one of
 them, and name the convention. Each topic says which files it is about: do not
@@ -106,6 +116,21 @@ def general_guidelines(text):
     )
 
 
+def unseen(names):
+    """The part of the rules that names the changed files the reviewer does not see.
+
+    Only those: a rule that changes has the whole pull request reviewed again,
+    and the list of all the files would change with most pushes.
+    """
+    hidden = [
+        name
+        for name in names
+        if PurePosixPath(name).suffix not in SHOWN
+        or "vendor" in PurePosixPath(name).parts
+    ]
+    return [f"{UNSEEN}\n" + "\n".join(f"- {name}" for name in hidden)] if hidden else []
+
+
 def rules_for(names):
     """The rule file of the review, for the changed files *names*."""
     topics = [
@@ -138,6 +163,7 @@ def rules_for(names):
                             for topic, paths, body in topics
                             if any(is_about(paths, name) for name in changed)
                         ),
+                        *unseen(names),
                     ]
                 ),
                 "merge_system_rule": True,

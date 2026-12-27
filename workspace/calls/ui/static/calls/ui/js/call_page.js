@@ -95,7 +95,8 @@
           callsApi.read(`/${callUuid}`),
           callsApi.read('/ice-servers'),
         ]);
-        if (!call || !iceServers) {
+        // Empty when the server no longer counts this page in it.
+        if (!call?.live_since || !iceServers) {
           this.leave(NOT_JOINED);
           return;
         }

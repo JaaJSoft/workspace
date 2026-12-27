@@ -174,12 +174,16 @@ test('a call that lets nobody in says why, and the microphone is let go', async 
   assert.equal(seen.requests.length, 1);
 });
 
-test('a page that cannot read the call it came into leaves it', async () => {
-  const { page, seen } = await enter({ answers: { '/call-1': () => null } });
+test('a page that cannot read the call it came into, or is not in it, leaves it', async () => {
+  // Empty: so long after coming in that the server no longer counts it.
+  const empty = { participants: [], live_since: null };
+  for (const call of [null, empty]) {
+    const { page, seen } = await enter({ answers: { '/call-1': () => call } });
 
-  assert.equal(page.stage, 'out');
-  assert.equal(page.why, 'Could not join the call.');
-  assert.equal(seen.sent('/participants/p2')[0].method, 'DELETE');
+    assert.equal(page.stage, 'out');
+    assert.equal(page.why, 'Could not join the call.');
+    assert.equal(seen.sent('/participants/p2')[0].method, 'DELETE');
+  }
 });
 
 test('whatever breaks on the way in, the page says so and holds nothing', async () => {

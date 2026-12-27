@@ -37,7 +37,7 @@ jobs:
   review:
     name: OpenCodeReview
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     # A pull request from a fork or from Dependabot is given no secret.
     if: >-
       vars.OCR_LLM_MODEL != ''
@@ -79,6 +79,9 @@ jobs:
           # the tool doubles it for its two rounds.
           llm_timeout: '900'
           review_task_timeout: '30'
+          # Groups reviewed at a time, 8 by default. The others wait, which the
+          # job's own limit has to leave room for.
+          review_concurrency: '2'
           rule: ${{ runner.temp }}/review-rules.json
           background: ${{ github.event.pull_request.title }}
           # A push is reviewed from the last commit covered, and a finding

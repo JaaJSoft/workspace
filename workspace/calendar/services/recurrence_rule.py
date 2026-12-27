@@ -15,15 +15,16 @@ and value, ``vRecur`` reads an RRULE body into already-typed parts and writes
 one back, ``vDDDLists`` reads an RDATE's values. Re-serializing an RRULE
 reorders its parts (``FREQ;BYDAY;COUNT`` comes back as ``FREQ;COUNT;BYDAY`` -
 identical meaning, different bytes), so a rule an operation does not have to
-change is returned untouched rather than round-tripped: ``continue_after``
-returns early when there is no COUNT to recount, and ``truncate_before`` leaves
-every line but the ones it cuts alone. ``_normalize_for_parse`` is the one place
+change is returned untouched rather than round-tripped: ``continue_after``,
+``truncate_before`` and ``move_rule`` leave every line but the ones they have to
+rewrite alone. ``_normalize_for_parse`` is the one place
 that reorders freely - its output goes straight to dateutil and is discarded.
 """
 
 import logging
 import re
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
+from itertools import islice
 from math import prod
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -47,6 +48,10 @@ logger = logging.getLogger(__name__)
 # bounding a dense hostile one to a few milliseconds.
 MAX_ITERATIONS = 10_000
 
+# Occurrences come in the order of the wall clock, which a clock change can
+# make go back in time: one this far past an instant settles it.
+CLOCK_SLACK = timedelta(days=2)
+
 # How far past its start a series is walked. Occurrences decades apart, or all
 # excluded, take seconds to walk to the year 9999 and never reach
 # MAX_ITERATIONS.
@@ -62,18 +67,16 @@ MAX_VALUES = 100
 MAX_POSITIONS = 10
 _SUB_DAILY = {"HOURLY", "MINUTELY", "SECONDLY"}
 _TIMES_OF_DAY = ("BYHOUR", "BYMINUTE", "BYSECOND")
+_DAY_PARTS = {"BYDAY", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO"}
 _RECUR_PARTS = {
     "FREQ",
     "INTERVAL",
     "COUNT",
     "UNTIL",
     "WKST",
-    "BYDAY",
     "BYMONTH",
-    "BYMONTHDAY",
-    "BYYEARDAY",
-    "BYWEEKNO",
     "BYSETPOS",
+    *_DAY_PARTS,
     *_TIMES_OF_DAY,
 }
 
@@ -124,7 +127,17 @@ def _ical_utc(value):
 
 
 def _rule_lines(rule_text):
-    return [line.strip() for line in rule_text.splitlines() if line.strip()]
+    """The recurrence lines, each a complete property.
+
+    A line that names no property is an RRULE, as dateutil reads it.
+    """
+    lines = filter(None, map(str.strip, rule_text.splitlines()))
+    return [line if ":" in line else f"RRULE:{line}" for line in lines]
+
+
+def same_rule(rule_text, other):
+    """Whether two texts hold the same recurrence lines."""
+    return _rule_lines(rule_text) == _rule_lines(other)
 
 
 def contentline(line):
@@ -180,6 +193,11 @@ def _rrule_bodies(rule_text):
         if parsed is not None and parsed[0] == "RRULE":
             bodies.append(parsed[2])
     return bodies
+
+
+def _recur_body(parts):
+    """An RRULE body written back from its ``_recur_parts``."""
+    return vRecur(parts).to_ical().decode()
 
 
 def _single(parts, key, default=None):
@@ -281,7 +299,7 @@ def _normalized_rrule_body(value, zone):
     until = _single(parts, "UNTIL")
     if until is not None:
         parts["UNTIL"] = [_until_instant(until, zone)]
-    return vRecur(parts).to_ical().decode()
+    return _recur_body(parts)
 
 
 def _normalize_for_parse(rule_text, zone):
@@ -385,7 +403,7 @@ def _ever_matches(body, anchor):
     parts = _recur_parts(body)
     for bound in ("COUNT", "UNTIL"):
         parts.pop(bound, None)
-    rule = rrulestr(vRecur(parts).to_ical().decode(), dtstart=anchor)
+    rule = rrulestr(_recur_body(parts), dtstart=anchor)
     return next(iter(rule), None) is not None
 
 
@@ -423,10 +441,6 @@ def parse(rule_text, dtstart, tz=None):
     """
     if not rule_text:
         return None
-    # A line that names no property is an RRULE, as dateutil reads it.
-    rule_text = "\n".join(
-        line if ":" in line else f"RRULE:{line}" for line in _rule_lines(rule_text)
-    )
     refusal = _refusal(rule_text)
     if refusal:
         logger.warning(
@@ -448,6 +462,33 @@ def parse(rule_text, dtstart, tz=None):
         )
         return None
     return rule
+
+
+def known_absent(rule, slots):
+    """Those of *slots* (aware UTC) that *rule*, a parsed one, is known not to
+    have. One past where the walk had to stop is not among them: it may exist.
+    """
+    awaited = set(slots)
+    if not awaited:
+        return awaited
+    end = max(awaited) + CLOCK_SLACK
+    reached = None
+    try:
+        for walked, occurrence in enumerate(rule):
+            if walked >= 2 * MAX_ITERATIONS:
+                break
+            reached = occurrence.astimezone(UTC)
+            awaited.discard(reached)
+            if not awaited or reached > end:
+                return awaited
+        else:
+            return awaited
+    except TypeError, ValueError, LookupError, OverflowError:
+        # Unwalkable from there on: only what comes before is settled.
+        pass
+    if reached is None:
+        return set()
+    return {slot for slot in awaited if slot < reached - CLOCK_SLACK}
 
 
 def _is_bounded(rule_text):
@@ -778,90 +819,114 @@ def describe(rule_text):
     return described if described is not None else rule_text
 
 
-def continue_after(rule_text, dtstart, instant, tz=None):
-    """Return *rule_text* rewritten for the second half of a series split.
+def _cut_line(body, anchor, instant):
+    """How one RRULE stands at *instant*, whatever the other lines say.
 
-    Only COUNT needs rewriting. An UNTIL rule, or an unbounded one, re-anchored
-    at the split point already yields exactly the remaining tail. A COUNT
-    restarts its tally from the new anchor instead, so splitting COUNT=10 after
-    three occurrences would leave 3 + 10 rather than 10.
-
-    The recount walks the original series, so it only runs once every RRULE is
-    bounded. A COUNT on one line does not bound the set: a rule pairing
-    ``FREQ=DAILY;COUNT=3`` with a bare ``FREQ=WEEKLY`` contains the text
-    ``COUNT=`` while recurring forever, and counting it would never return.
-    ``_is_bounded`` asks the question the substring cannot.
-
-    A rule with nothing to recount comes back byte-identical: the early return
-    is what keeps an UNTIL or unbounded rule out of the re-serializer, which
-    would reorder its parts for no gain.
+    ``(how many of its candidates come before, the last of them, whether it
+    has more)``. The candidates are the ones COUNT counts: what an EXDATE
+    leaves out is one of them, what an RDATE adds is not. None when it takes
+    too long to walk that far.
     """
-    if "COUNT=" not in rule_text.upper() or not _is_bounded(rule_text):
-        return rule_text
-    rule = parse(rule_text, dtstart, tz)
-    if rule is None:
-        return rule_text
-
-    remaining = 0
+    rules = rrulestr(_normalized_rrule_body(body, anchor.tzinfo), dtstart=anchor)
+    before, last = 0, None
     try:
-        for index, occurrence in enumerate(rule):
-            # Second guard, in case a rule reads bounded but walks like it is
-            # not: leaving the COUNT alone costs a longer continuation, hanging
-            # the request costs the worker.
-            if index >= MAX_ITERATIONS:
-                return rule_text
-            if occurrence >= instant:
-                remaining += 1
+        for candidate in _Series(rules, (), anchor):
+            if candidate >= instant:
+                return before, last, True
+            if before >= MAX_ITERATIONS:
+                return None
+            before, last = before + 1, candidate
     except ValueError, TypeError, LookupError, OverflowError:
-        # Too long to walk to its end: the same.
-        return rule_text
-    remaining = max(remaining, 1)
+        return None
+    return before, last, False
 
+
+def _with_dates(line, keep, zone):
+    """An RDATE or EXDATE *line* with the values *keep* accepts, or None."""
+    name, _sep, body = line.partition(":")
+    _name, params, _value = contentline(line)
+    values = body.split(",")
+    kept = [
+        value
+        for value in values
+        if all(map(keep, _date_list_instants(value, params, zone)))
+    ]
+    if len(kept) == len(values):
+        return line
+    return f"{name}:" + ",".join(kept) if any(kept) else None
+
+
+def drop_dates_before(rule_text, instant, tz=None):
+    """*rule_text* without the RDATE and EXDATE values before *instant*.
+
+    They are the first half's once a series is split, whoever wrote the rule
+    of the second one.
+    """
     out = []
     for line in _rule_lines(rule_text):
-        name = line.partition(":")[0]
         parsed = contentline(line)
-        parts = _recur_parts(parsed[2]) if parsed and parsed[0] == "RRULE" else None
-        if parts is None or "COUNT" not in parts:
+        if parsed is not None and parsed[0] in ("RDATE", "EXDATE"):
+            try:
+                line = _with_dates(line, lambda date: date >= instant, tz or UTC)
+            except ValueError:
+                # Not a series: ``parse`` refuses the text as it stands.
+                pass
+        if line is not None:
             out.append(line)
-            continue
-        parts["COUNT"] = [remaining]
-        out.append(f"{name}:" + vRecur(parts).to_ical().decode())
     return "\n".join(out)
 
 
-def last_before(rule_text, dtstart, instant, tz=None):
-    """The last occurrence of *rule_text* before *instant*, or None.
+def continue_after(rule_text, dtstart, instant, tz=None):
+    """Return *rule_text* rewritten for the second half of a series split.
 
-    None too when the series takes too long to walk that far.
+    An UNTIL rule, or an unbounded one, re-anchored at the split point already
+    yields exactly the remaining tail. A COUNT restarts its tally from the new
+    anchor instead, so splitting COUNT=10 after three occurrences would leave
+    3 + 10 rather than 10: each counted line is recounted on its own, and one
+    that was over by then is left out.
+
+    A line with nothing to rewrite comes back byte-identical, which keeps it
+    out of the re-serializer that would reorder its parts for no gain.
     """
-    rule = parse(rule_text, dtstart, tz)
-    if rule is None:
-        return None
-    last = None
-    try:
-        for index, occurrence in enumerate(rule):
-            if occurrence >= instant:
-                break
-            if index >= MAX_ITERATIONS:
-                return None
-            last = occurrence
-    except ValueError, TypeError, LookupError, OverflowError:
-        return None
-    return last
+    if parse(rule_text, dtstart, tz) is None:
+        return rule_text
+    anchor = dtstart.astimezone(tz) if tz else dtstart
+    out = []
+    for line in _rule_lines(drop_dates_before(rule_text, instant, tz)):
+        prop, _params, body = contentline(line)
+        parts = _recur_parts(body) if prop == "RRULE" else {}
+        if "UNTIL" in parts:
+            until = _until_instant(_single(parts, "UNTIL"), anchor.tzinfo)
+            if until < instant:
+                continue
+        elif "COUNT" in parts:
+            cut = _cut_line(body, anchor, instant)
+            if cut is not None:
+                before, _last, has_more = cut
+                if not has_more:
+                    continue
+                if before:
+                    parts["COUNT"] = [_single(parts, "COUNT") - before]
+                    line = f"{line.partition(':')[0]}:{_recur_body(parts)}"
+        out.append(line)
+    if all(contentline(line)[0] == "EXDATE" for line in out):
+        # Nothing left to exclude them from.
+        return ""
+    return "\n".join(out)
 
 
-def truncate_before(rule_text, instant, *, all_day=False):
-    """Return *rule_text* rewritten so the series stops at or before *instant*.
+def truncate_before(rule_text, dtstart, instant, tz=None, *, all_day=False):
+    """Return *rule_text* rewritten so the series stops before *instant*.
 
-    Used by the "this and all following occurrences" split. UNTIL is inclusive
-    per RFC 5545, so the caller passes the last instant to KEEP, not the first
-    to drop.
+    Used by the "this and all following occurrences" split. Each RRULE is cut
+    on its own last occurrence: one that ends before *instant* keeps its bound,
+    which a later one would revive up to the cut. UNTIL names the last
+    occurrence kept, not the instant before the cut: that one is on the day of
+    the first occurrence dropped, which the picker would show as the end of the
+    series and write back.
 
-    COUNT is dropped wherever it appears: RFC 5545 forbids COUNT and UNTIL in
-    the same RRULE, so a counted series has to be re-expressed as a dated one
-    to be truncatable at all, and appending an UNTIL beside a COUNT produces a
-    rule clients reject.
+    COUNT is dropped where a line is cut: RFC 5545 forbids COUNT and UNTIL in
+    the same RRULE, and clients reject a rule that carries both.
 
     *instant* arrives as the clock of whoever made the cut shows it, while the
     rule is read in the series' zone, so UNTIL is written in UTC. An all-day
@@ -869,52 +934,211 @@ def truncate_before(rule_text, instant, *, all_day=False):
     DATE-TIME on the reader's day, east of UTC the first day dropped, and
     saving it would bring that day back.
     """
-    until = instant.astimezone(UTC)
-    if all_day:
-        until = until.date()
+    if parse(rule_text, dtstart, tz) is None:
+        return rule_text
+    anchor = dtstart.astimezone(tz) if tz else dtstart
     out = []
     for line in _rule_lines(rule_text):
-        name, _sep, body = line.partition(":")
-        parsed = contentline(line)
-        prop, params = (parsed[0], parsed[1]) if parsed else ("", {})
-        parts = _recur_parts(parsed[2]) if prop == "RRULE" else None
-        if parts is not None:
+        prop, _params, body = contentline(line)
+        if prop != "RRULE":
+            line = _with_dates(line, lambda date: date < instant, anchor.tzinfo)
+            if line is not None:
+                out.append(line)
+            continue
+        cut = _cut_line(body, anchor, instant)
+        _before, last, has_more = cut or (0, None, True)
+        if has_more:
+            parts = _recur_parts(body)
+            until = (last or instant - timedelta(seconds=1)).astimezone(UTC)
+            if cut is None and "UNTIL" in parts:
+                # Never walked to its end, which may well be the earlier one.
+                bound = _until_instant(_single(parts, "UNTIL"), anchor.tzinfo)
+                until = min(until, bound)
             parts.pop("COUNT", None)
-            parts["UNTIL"] = [until]
-            out.append(f"{name}:" + vRecur(parts).to_ical().decode())
-        elif prop == "RRULE":
-            # A body icalendar cannot read is a body ``parse`` refuses too, so
-            # there is no series here to stop. A second bound beside the
-            # broken one would only make the text harder to repair.
-            out.append(line)
-        elif prop in ("RDATE", "EXDATE"):
-            # Rebuilt from the line's own name-and-parameters segment: a
-            # TZID says the values are local wall-clock times, so dropping it
-            # would move every surviving date by the zone's offset. It also
-            # means they carry no trailing Z, so they are resolved in that
-            # zone before comparing to *instant*, a UTC-anchored cutoff.
-            zone = _zone_or_utc(params.get("TZID"))
-            surviving = []
-            for value in body.split(","):
-                try:
-                    # A PERIOD value ("<start>/<end>") is compared on its
-                    # start; anything else is a bare DATE or DATE-TIME.
-                    occurrence = _value_instant(
-                        vDDDLists.from_ical(value.strip())[0], zone
-                    )
-                except ValueError, IndexError:
-                    # Unreadable here means unreadable to parse() too, so the
-                    # value fires nothing. Keep it rather than silently
-                    # deleting a date the user wrote.
-                    surviving.append(value)
-                    continue
-                if occurrence <= instant:
-                    surviving.append(value)
-            if surviving:
-                out.append(f"{name}:" + ",".join(surviving))
-        else:
-            out.append(line)
+            parts["UNTIL"] = [until.date() if all_day else until]
+            line = f"{line.partition(':')[0]}:{_recur_body(parts)}"
+        out.append(line)
     return "\n".join(out)
+
+
+class SlotMove:
+    """Where the slots of a series are once its start was moved.
+
+    *before* and *after* are the series as ``(start, all_day, zone)``, the zone
+    being the one its wall clock is read in: every occurrence moves as far as
+    the first one did on that clock, so that one hour later stays one hour
+    later on the other side of a clock change.
+
+    *named* are the BY parts the rule sets itself, before and after: one that
+    names its days (every Monday) or its hours gives the same ones whatever
+    the series starts on, and only the rest of the slot moves.
+    """
+
+    def __init__(self, before, after, named=frozenset()):
+        start, self.was_all_day, self.origin = before
+        moved_start, self.all_day, self.zone = after
+        self._old_start = self._wall(start)
+        self._new_start = moved_start.astimezone(self.zone).replace(tzinfo=None)
+        self._days = (
+            timedelta()
+            if not _DAY_PARTS.isdisjoint(named)
+            else self._new_start.date() - self._old_start.date()
+        )
+        self._names_times = not named.isdisjoint(_TIMES_OF_DAY)
+        inherited = {
+            unit: getattr(self._new_start, unit) - getattr(self._old_start, unit)
+            for part, unit in zip(
+                _TIMES_OF_DAY, ("hour", "minute", "second"), strict=True
+            )
+            if part not in named
+        }
+        self._clock = timedelta(
+            **{f"{unit}s": change for unit, change in inherited.items()}
+        )
+
+    def _wall(self, instant):
+        zone = UTC if self.was_all_day else self.origin
+        return instant.astimezone(zone).replace(tzinfo=None)
+
+    def __call__(self, slot):
+        wall = self._wall(slot)
+        usual = datetime.combine(wall.date(), self._old_start.time())
+        zone = UTC if self.was_all_day else self.origin
+        # Compared in UTC: a wall clock that does not exist equals no instant.
+        if usual.replace(tzinfo=zone).astimezone(UTC) == slot:
+            # In the hour a clock change skips, the slot reads an hour late.
+            wall = usual
+        day = datetime.combine(wall.date(), time()) + self._days
+        if self.all_day:
+            return day.replace(tzinfo=UTC)
+        clock = wall - datetime.combine(wall.date(), time())
+        moved = day + clock + self._clock
+        return moved.replace(tzinfo=self.zone).astimezone(UTC)
+
+    def until(self, value):
+        """An UNTIL value, still on the last day it was on.
+
+        It is the end the picker shows, so a move leaves it alone - unless it
+        names the very time of the last occurrence, which a later time of day
+        would then put past it.
+        """
+        if not isinstance(value, datetime):
+            if self.all_day:
+                return value
+            return _until_instant(value, self.zone)
+        wall = self._wall(value) if value.tzinfo else value
+        if self.all_day:
+            if self.was_all_day:
+                return wall.date()
+            # The day of the last occurrence it lets through.
+            late = self._names_times or wall.time() >= self._old_start.time()
+            return wall.date() + self._days - timedelta(days=0 if late else 1)
+        if self._names_times:
+            # Any of the times it names may be that last occurrence's.
+            if not self._clock:
+                return value
+            return (wall + self._clock).replace(tzinfo=self.zone).astimezone(UTC)
+        if self._old_start.time() <= wall.time() < self._new_start.time():
+            wall = datetime.combine(wall.date(), self._new_start.time())
+            return wall.replace(tzinfo=self.zone).astimezone(UTC)
+        return value
+
+
+def _named_parts(body, other):
+    """The BY parts two RRULEs both hold, with the same values: what they say
+    themselves of their slots, rather than take from the start of the series."""
+    parts, kept = _recur_parts(body) or {}, _recur_parts(other) or {}
+    return frozenset(
+        part
+        for part, values in parts.items()
+        if part.startswith("BY") and kept.get(part) == values
+    )
+
+
+class SeriesMove:
+    """Where the slots of a series are once its start was moved.
+
+    *before* and *after* are those of ``SlotMove``, *rule_text* and *other* the
+    rule before and after. Each RRULE moves its own slots: one that names its
+    hours keeps them, next to one that takes them from the start.
+    """
+
+    def __init__(self, before, after, rule_text, other):
+        bodies, others = _rrule_bodies(rule_text), _rrule_bodies(other)
+        if len(bodies) == len(others):
+            named = list(map(_named_parts, bodies, others, strict=True))
+        else:
+            # Nothing tells which line became which.
+            named = [frozenset()] * len(bodies)
+        self.lines = [SlotMove(before, after, parts) for parts in named]
+        self._other = SlotMove(before, after)
+        self.all_day = self._other.all_day
+        self._slots = None
+        if len(set(named)) == 1:
+            self._other = self.lines[0]
+        elif named:
+            start, _all_day, zone = before
+            self._slots = [
+                (line, self._walked(f"RRULE:{body}", start, zone))
+                for line, body in zip(self.lines, bodies, strict=True)
+            ]
+
+    @staticmethod
+    def _walked(line, start, zone):
+        try:
+            return {
+                slot.astimezone(UTC)
+                for slot in islice(parse(line, start, zone) or (), 2 * MAX_ITERATIONS)
+            }
+        except TypeError, ValueError, LookupError, OverflowError:
+            return set()
+
+    def __call__(self, slot):
+        for line, slots in self._slots or ():
+            if slot in slots:
+                return line(slot)
+        return self._other(slot)
+
+
+def move_rule(rule_text, move, tz=None):
+    """*rule_text* once the series moved by *move*, a ``SeriesMove``.
+
+    The dates it names are slots of the series: left where they were, an
+    excluded one would come back at the new time. *tz* is the zone the series
+    had, which those that name none are read in.
+    """
+    out = []
+    lines = iter(move.lines)
+    for line in _rule_lines(rule_text):
+        prop, params, body = contentline(line)
+        if prop == "RRULE":
+            own_move = next(lines)
+            parts = _recur_parts(body)
+            until = _single(parts, "UNTIL")
+            moved = own_move.until(until) if until is not None else None
+            if moved != until:
+                parts["UNTIL"] = [moved]
+                line = f"{line.partition(':')[0]}:{_recur_body(parts)}"
+        elif body.strip().strip(","):
+            line = f"{prop}{_moved_dates(body, params, move, tz or UTC)}"
+        out.append(line)
+    return "\n".join(out)
+
+
+def _moved_dates(body, params, move, zone):
+    """The parameters and value of an RDATE or EXDATE moved by *move*."""
+    slots = [move(slot) for slot in _date_list_instants(body, params, zone)]
+    if move.all_day:
+        return ";VALUE=DATE:" + ",".join(f"{slot:%Y%m%d}" for slot in slots)
+    values = vDDDLists.from_ical(body.strip().strip(","))
+    if not any(isinstance(value, tuple) for value in values):
+        return ":" + ",".join(map(_ical_utc, slots))
+    periods = []
+    for slot, value in zip(slots, values, strict=True):
+        start, end = value
+        length = end if isinstance(end, timedelta) else end - start
+        periods.append(f"{_ical_utc(slot)}/{_ical_utc(slot + length)}")
+    return ";VALUE=PERIOD:" + ",".join(periods)
 
 
 def is_simple_stepping(rule_text):

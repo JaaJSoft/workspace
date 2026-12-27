@@ -695,6 +695,30 @@ class RecurrenceExceptionTests(CalendarTestMixin, APITestCase):
         self.assertFalse(exc.is_recurring)
         self.assertIsNone(exc.recurrence_until)
 
+    def test_an_occurrence_is_refused_another_calendar_the_same_way_twice(self):
+        master = self._create_weekly()
+        other = Calendar.objects.create(name="Other", owner=self.owner)
+        slot = (master.start + timedelta(weeks=1)).isoformat()
+        self.client.force_authenticate(self.owner)
+
+        def edit(**data):
+            return self.client.patch(
+                self.url(master.uuid),
+                {"title": "Modified", **data},
+                format="json",
+                query_params={"occurrences": "this", "original_start": slot},
+            )
+
+        unchanged = edit(calendar=str(other.pk))
+        self.assertEqual(edit(calendar=str(self.calendar.pk)).status_code, 200)
+        changed = edit(calendar=str(other.pk))
+
+        self.assertEqual(unchanged.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            (unchanged.status_code, unchanged.content),
+            (changed.status_code, changed.content),
+        )
+
     def test_edit_future_creates_new_master(self):
         master = self._create_weekly()
         occ_start = (master.start + timedelta(weeks=2)).isoformat()

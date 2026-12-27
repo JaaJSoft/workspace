@@ -10,7 +10,9 @@ side is how the two drift apart, so the whole decision tree lives here.
 turns "skip next Monday" into "delete the weekly meeting".
 """
 
-from datetime import UTC, timedelta
+from datetime import UTC, datetime
+from typing import NamedTuple
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -21,17 +23,24 @@ from workspace.users.queries import pickable_users
 
 from ..models import Calendar, Event, EventMember
 from ..models_external import ExternalCalendar
+from ..recurrence import absent_slots
 from .guests import copy_guests, sync_guests
 from .notifications import notify_in_languages
 from .recurrence_rule import (
+    CLOCK_SLACK,
+    SeriesMove,
     apply_rule,
     continue_after,
-    last_before,
+    drop_dates_before,
+    move_rule,
+    parse,
+    same_rule,
     truncate_before,
 )
 from .timezones import (
     current_timezone_name,
     event_timezone,
+    local_day_start,
     normalize_all_day,
     typed_day_label,
 )
@@ -99,15 +108,129 @@ def _truncate_series(master, cut):
     The rule text is authoritative, so a split has to edit it: moving only the
     derived bound would leave clients importing a series that never ends.
     """
-    # The last occurrence kept, not the instant before the cut: that one is on
-    # the day of the first occurrence dropped, which the picker would show as
-    # the end of the series and write back.
-    last = last_before(
-        master.recurrence_rule, master.start, cut, event_timezone(master)
-    ) or cut - timedelta(seconds=1)
-    rule = truncate_before(master.recurrence_rule, last, all_day=master.all_day)
+    rule = truncate_before(
+        master.recurrence_rule,
+        master.start,
+        cut,
+        event_timezone(master),
+        all_day=master.all_day,
+    )
     apply_rule(master, rule)
     master.save(update_fields=["recurrence_rule", "is_recurring", "recurrence_until"])
+
+
+def _shows_nothing_before(series, cut):
+    """Whether *series* has no occurrence left to see before *cut*.
+
+    The caller deletes the series on that answer, so *series* is read again
+    and locked until the end of its transaction: a calendar client that moves
+    it or brings a cancelled occurrence back writes the series first.
+    """
+    try:
+        series.refresh_from_db(from_queryset=Event.objects.select_for_update())
+    except Event.DoesNotExist:
+        raise EventScopeError(_("Event not found."), 404) from None
+    if not series.is_recurring:
+        return False
+    earlier = series.exceptions.filter(original_start__lt=cut)
+    if earlier.filter(is_cancelled=False).exists():
+        return False
+    cancelled = set(earlier.values_list("original_start", flat=True))
+    rule = parse(series.recurrence_rule, series.start, event_timezone(series))
+    try:
+        for occurrence in rule or ():
+            if occurrence >= cut + CLOCK_SLACK:
+                break
+            if occurrence < cut and occurrence.astimezone(UTC) not in cancelled:
+                return False
+    except ValueError, TypeError, LookupError, OverflowError:
+        # Too long to walk: nothing says it is empty.
+        return False
+    return rule is not None
+
+
+class _Times(NamedTuple):
+    """When a series takes place, as it was before an edit."""
+
+    start: datetime
+    end: datetime | None
+    all_day: bool
+    zone: ZoneInfo | None
+    rule: str
+
+    @classmethod
+    def of(cls, event):
+        return cls(
+            event.start,
+            event.end,
+            event.all_day,
+            event_timezone(event),
+            event.recurrence_rule,
+        )
+
+    @property
+    def duration(self):
+        return self.end - self.start if self.end else None
+
+
+def _slot_move(before, event):
+    """Where the edit that took a series from *before* to *event* moved its
+    slots, or None when they stayed."""
+    if (before.start, before.all_day) == (event.start, event.all_day):
+        return None
+    return SeriesMove(
+        (before.start, before.all_day, before.zone or UTC),
+        (event.start, event.all_day, event_timezone(event) or UTC),
+        before.rule,
+        event.recurrence_rule,
+    )
+
+
+def _move_exceptions(event, before, move):
+    """Keep the occurrences changed or cancelled on their own in the slots
+    they replace, once the series moved.
+
+    One whose time was its slot's follows it; one moved on its own stays where
+    it was put. One whose slot the series is known to have lost goes with it.
+    A slot holds one change: a move that a clock change makes bring two of them
+    to one instant is refused, rather than losing one.
+    """
+    exceptions = list(event.exceptions.exclude(original_start=None))
+    if not exceptions:
+        return
+    turned = before.all_day != event.all_day
+    duration = event.end - event.start if event.end else None
+    slots = {exc.pk: move(exc.original_start) for exc in exceptions}
+    absent = absent_slots(event, set(slots.values()))
+    kept = [exc for exc in exceptions if slots[exc.pk] not in absent]
+    if len({slots[exc.pk] for exc in kept}) < len(kept):
+        raise EventScopeError(
+            _(
+                "Two occurrences changed on their own would become one there. "
+                "Choose another day or time."
+            )
+        )
+    now = timezone.now()
+    for exc in kept:
+        slot = slots[exc.pk]
+        if exc.is_cancelled or (
+            (exc.start, exc.all_day) == (exc.original_start, before.all_day)
+        ):
+            own = exc.end - exc.start if exc.end else None
+            if turned or own == before.duration:
+                own = duration
+            exc.start, exc.all_day = slot, event.all_day
+            exc.end = slot + own if own is not None else None
+        exc.original_start = slot
+        exc.updated_at = now
+    # No signal: the series was saved in the same transaction, and stamped
+    # their calendar object for them.
+    Event.objects.bulk_update(
+        kept, ["original_start", "start", "end", "all_day", "updated_at"]
+    )
+    dropped = slots.keys() - {exc.pk for exc in kept}
+    if dropped:
+        Event.objects.filter(pk__in=dropped).delete()
 
 
 def _move_target(calendar_id, user):
@@ -129,8 +252,10 @@ def _apply_fields(event, data, user):
         data = {
             name: value for name, value in data.items() if name != "recurrence_rule"
         }
+    before = _Times.of(event)
     # apply_rule below always re-derives the recurrence columns.
     changed = {"recurrence_rule", "is_recurring", "recurrence_until", "updated_at"}
+    left_calendar = event.calendar_id
     if "calendar_id" in data:
         event.calendar = _move_target(data["calendar_id"], user)
         changed.add("calendar")
@@ -154,16 +279,23 @@ def _apply_fields(event, data, user):
                 setattr(event, field, typed_day_label(timezone.localtime(value)))
         event.timezone = ""
         changed.update(("start", "end", "timezone"))
-    elif event.recurrence_rule and not had_recurrence and not event.timezone:
+    elif (
+        event.recurrence_rule
+        and not event.timezone
+        and (was_all_day or not had_recurrence)
+    ):
         # Checked against the raw field, not is_recurring: apply_rule (which
         # recomputes is_recurring) runs after this block, so is_recurring
         # still reflects the pre-edit state here. Only a series GAINING
-        # recurrence anchors its wall clock in the editing zone. Legacy
-        # recurring series (blank timezone) must keep UTC expansion:
+        # recurrence, or a time of day, anchors its wall clock in the editing
+        # zone. Legacy recurring series (blank timezone) must keep UTC expansion:
         # stamping them on an unrelated edit would shift future occurrences
         # and orphan their exceptions.
         event.timezone = current_timezone_name()
         changed.add("timezone")
+    move = _slot_move(before, event) if had_recurrence else None
+    if move is not None and same_rule(before.rule, event.recurrence_rule):
+        event.recurrence_rule = move_rule(before.rule, move, before.zone)
     # One call, after every field has settled: the bound is derived from the
     # rule AND from start/end/timezone, any of which the loop above may have
     # moved. The plain setattr in the loop is what this call then normalizes.
@@ -171,6 +303,16 @@ def _apply_fields(event, data, user):
     # Invitation replies and ICS processing write the same rows: a whole-row
     # save would put back what they wrote since this event was loaded.
     event.save(update_fields=sorted(changed))
+    if move is not None and event.is_recurring:
+        _move_exceptions(event, before, move)
+    if event.calendar_id != left_calendar:
+        # An occurrence lives in the calendar of its series, whose readers see
+        # it and which takes it along when deleted. Only on a move: a page
+        # sends the calendar with every save, and one filed elsewhere would
+        # be shown to new readers unasked. No signal: see above.
+        event.exceptions.exclude(calendar=event.calendar).update(
+            calendar=event.calendar
+        )
 
 
 @transaction.atomic
@@ -317,15 +459,27 @@ def _data_for_series(series, data, original_start):
     if "start" not in data and "end" not in data:
         return data
     all_day = data.get("all_day", series.all_day)
-    zone = UTC if all_day else event_timezone(series) or UTC
+    here = timezone.get_current_timezone()
+    if all_day:
+        zone = UTC
+    elif series.all_day:
+        # Its days take the caller's clock, the one it repeats on from now on.
+        zone = here
+    else:
+        zone = event_timezone(series) or UTC
 
     def times_of(start, end, was_all_day):
-        if all_day and not was_all_day:
-            return tuple(
-                typed_day_label(timezone.localtime(value)) if value else None
-                for value in (start, end)
+        if all_day == was_all_day:
+            return start, end
+        return tuple(
+            value
+            and (
+                typed_day_label(timezone.localtime(value))
+                if all_day
+                else local_day_start(value.astimezone(UTC).date(), here)
             )
-        return start, end
+            for value in (start, end)
+        )
 
     def wall_clock(value):
         return value.astimezone(zone).replace(tzinfo=None)
@@ -363,7 +517,7 @@ def _data_for_series(series, data, original_start):
     end = start + duration if duration is not None else None
 
     rest = {name: value for name, value in data.items() if name not in ("start", "end")}
-    if (start, end) == (first_start, first_end):
+    if (start, end) == (series.start, series.end):
         return rest
     return {**rest, "start": start, "end": end}
 
@@ -438,6 +592,16 @@ def _update_single_occurrence(master, data, user, original_start):
     exc = Event.objects.filter(
         recurrence_parent=master, original_start=original_start
     ).first()
+    # Calendar clients and feeds read a series and its occurrences as one
+    # object of one calendar: elsewhere, this one would show in both.
+    current = (exc or master).calendar_id
+    if data.get("calendar_id", current) not in (current, master.calendar_id):
+        raise EventScopeError(
+            _(
+                "An occurrence stays in the calendar of its series. "
+                "Move the whole series instead."
+            )
+        )
     if exc:
         _apply_fields(exc, data, user)
         if "member_ids" in data:
@@ -469,10 +633,22 @@ def _update_future_occurrences(master, data, user, original_start):
     """Split the series: truncate the old master, start a new one at *original_start*."""
     _require_original_start(original_start, "future")
 
-    # Captured before truncation: the new master continues the series past
-    # the split, so it must inherit the rule as it stood before the OLD
-    # master got its UNTIL rewritten, not the now-truncated text.
-    original_rule = master.recurrence_rule
+    nothing_before = _shows_nothing_before(master, original_start)
+    if nothing_before and original_start <= master.start:
+        data = _data_for_series(master, data, original_start)
+        return _update_whole_event(master, data, user)
+
+    # Read before truncation: the new master continues the series past the
+    # split, so it must inherit the rule as it stood before the OLD master got
+    # its UNTIL rewritten, not the now-truncated text.
+    zone = event_timezone(master)
+    rule = master.recurrence_rule
+    # A form sends back the rule it read: that one is inherited, COUNT and all.
+    inherits = same_rule(data.get("recurrence_rule", rule), rule)
+    if inherits:
+        rule = continue_after(rule, master.start, original_start, zone)
+    else:
+        rule = drop_dates_before(data["recurrence_rule"], original_start, zone)
 
     _truncate_series(master, original_start)
 
@@ -481,6 +657,15 @@ def _update_future_occurrences(master, data, user, original_start):
     ).delete()
 
     start, end, all_day = _derived_times(master, data, original_start)
+    if all_day:
+        zone_name = ""
+    elif master.all_day:
+        zone_name = current_timezone_name()
+    else:
+        # Without the series' zone the split half falls back to legacy
+        # fixed-step UTC expansion, shifting every later occurrence by an
+        # hour across a DST boundary.
+        zone_name = master.timezone
     new_master = Event(
         calendar=master.calendar,
         title=data.get("title", master.title),
@@ -490,17 +675,15 @@ def _update_future_occurrences(master, data, user, original_start):
         all_day=all_day,
         location=data.get("location", master.location),
         owner=master.owner,
-        # Without the series' zone the split half falls back to legacy
-        # fixed-step UTC expansion, shifting every later occurrence by an
-        # hour across a DST boundary.
-        timezone="" if all_day else master.timezone,
+        timezone=zone_name,
+        recurrence_rule=rule,
     )
-    # The continuation inherits the pre-truncation rule, re-bounded so a COUNT
-    # counts what is left rather than starting over from the split point.
-    inherited = continue_after(
-        original_rule, master.start, original_start, event_timezone(master)
-    )
-    apply_rule(new_master, data.get("recurrence_rule", inherited))
+    if inherits:
+        split = _Times(original_start, None, master.all_day, zone, rule)
+        move = _slot_move(split, new_master)
+        if move is not None:
+            rule = move_rule(rule, move, zone)
+    apply_rule(new_master, rule)
     new_master.save()
 
     if "calendar_id" in data:
@@ -513,6 +696,10 @@ def _update_future_occurrences(master, data, user, original_start):
             pass
 
     _copy_members(master, new_master, data, user)
+    if nothing_before:
+        # Every occurrence it had left was cancelled: nobody could see it in
+        # the calendar anymore, let alone delete it.
+        master.delete()
     return new_master
 
 
@@ -523,8 +710,11 @@ def cancel_event(event, user, *, scope, original_start=None):
     ``all`` deletes the row (and its exceptions, by cascade), ``this``
     materializes a cancelled exception so the occurrence disappears from the
     expansion, and ``future`` truncates the series just before
-    *original_start*.
+    *original_start* - or deletes it when that leaves none to see.
     """
+    if scope == "future" and original_start is not None:
+        if _shows_nothing_before(event, original_start):
+            scope = "all"
     if scope == "all" or not names_occurrence(event, original_start):
         member_users = list(
             User.objects.filter(calendar_invitations__event=event).exclude(id=user.id)

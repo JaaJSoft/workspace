@@ -37,7 +37,7 @@ const series = (over = {}) => occurrence({
   ...over,
 });
 
-function makeApp({ opened, part, saved = series(), form = {} }) {
+function makeApp({ opened, part, saved = series(), form = {}, missing = false, answers = {} }) {
   const requests = [];
   const mixinStub = () => ({});
   const ctx = loadScripts([
@@ -60,7 +60,7 @@ function makeApp({ opened, part, saved = series(), form = {} }) {
     AppAlert: { error: (message) => { throw new Error(message); } },
     fetch: async (url, options = {}) => {
       requests.push({ method: options.method || 'GET', url: new URL(url, 'https://workspace.test') });
-      return { ok: true, status: 200, json: async () => saved };
+      return answers[options.method || 'GET'] || { ok: true, status: 200, json: async () => saved };
     },
   });
   ctx.getUserTimeZone = () => 'UTC';
@@ -75,7 +75,11 @@ function makeApp({ opened, part, saved = series(), form = {} }) {
     openScopeDialog: async () => part,
   });
   app.openViewPanel(opened, true);
-  app.openEventById = async (...args) => { reopened.push(args); };
+  app.loadEventById = app.openEventById;
+  app.openEventById = async (...args) => {
+    reopened.push(args);
+    return args[2] && missing ? false : undefined;
+  };
   app.modalMode = 'edit';
   app.showModal = true;
   Object.assign(app.form, form);
@@ -116,6 +120,38 @@ test('an occurrence changed on its own is found again by its slot, not its dates
   await app.saveEvent();
 
   assert.deepEqual(reopened, [[SERIES, true, SLOT]]);
+});
+
+test('an occurrence changed on its own gives way to the series once moved', async () => {
+  // Only the server knows the slot it has now: a rule that names its days or
+  // hours keeps them.
+  const opened = occurrence({ is_exception: true, start: '2026-07-16T14:00:00Z', end: '2026-07-16T15:00:00Z' });
+  for (const form of [
+    { start: '2026-07-16T15:30', end: '2026-07-16T16:30' },
+    { start: '2026-07-16', end: '2026-07-16', all_day: true },
+  ]) {
+    const { app, reopened } = makeApp({ opened, part: 'all', form });
+    await app.saveEvent();
+    assert.deepEqual(reopened, []);
+    assert.equal(app.form.start, '2026-07-01T09:00');
+  }
+});
+
+test('the panel shows the series when the rule has no occurrence there', async () => {
+  const { app, reopened } = makeApp({
+    opened: occurrence(), part: 'all', form: { start: '2026-07-16T09:00', end: '2026-07-16T10:00' }, missing: true,
+  });
+
+  await app.saveEvent();
+
+  assert.deepEqual(reopened, [[SERIES, true, '2026-07-16T09:00:00Z'], [SERIES, true]]);
+});
+
+test('opening an occurrence tells when it is not there', async () => {
+  const { app } = makeApp({ opened: occurrence(), part: 'all', answers: { GET: { ok: false, status: 404 } } });
+
+  assert.equal(await app.loadEventById(SERIES, true, SLOT), false);
+  assert.equal(app.showPanel, false);
 });
 
 test('another rule shows the series: the occurrence may be gone', async () => {

@@ -75,10 +75,11 @@ class EndlessRuleTests(SimpleTestCase):
 
         self.assertEqual(listed[0], datetime(2028, 2, 29, 9, tzinfo=UTC))
         self.assertLessEqual(listed[-1].year, START.year + MAX_YEARS)
-        # No bound rather than one before its end, and no wrong recount.
+        # No bound rather than one before its end.
         self.assertIsNone(last_occurrence_end(rare, START))
-        self.assertEqual(
-            continue_after(rare, START, START + timedelta(days=2000)), rare
+        # The split only walks up to the cut.
+        self.assertIn(
+            "COUNT=1999", continue_after(rare, START, START + timedelta(days=2000))
         )
 
     def test_what_is_excluded_is_not_walked_any_further(self):

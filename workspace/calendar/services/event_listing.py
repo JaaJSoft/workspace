@@ -19,7 +19,12 @@ from workspace.common.serializers import InstantField
 
 from ..models import Event, EventMember, Poll
 from ..queries import undeclined_events, visible_events_q
-from ..recurrence import next_occurrences_after, occurrences_in_range, overlap_q
+from ..recurrence import (
+    absent_slots,
+    next_occurrences_after,
+    occurrences_in_range,
+    overlap_q,
+)
 from ..serializers import EventSerializer
 from .timezones import all_day_label, local_day_start
 
@@ -375,7 +380,13 @@ def find_occurrence(user, uuid, original_start=None):
     if original_start is None:
         return Occurrence(row, None, None)
     if not row.exceptions.filter(original_start=original_start).exists():
-        return Occurrence(row, None, original_start if row.is_recurring else None)
+        if not row.is_recurring:
+            return Occurrence(row, None, None)
+        # A link from before the series was moved names a slot it left: taking
+        # it for an occurrence would answer the invitation to another one.
+        if absent_slots(row, {original_start}):
+            return None
+        return Occurrence(row, None, original_start)
     changed = visible.filter(
         recurrence_parent=row, original_start=original_start, is_cancelled=False
     ).first()

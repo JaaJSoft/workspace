@@ -131,58 +131,72 @@ class SimpleRoundTripTests(SimpleTestCase):
 
 
 class TruncateBeforeTests(SimpleTestCase):
-    def test_adds_until(self):
+    DTSTART = datetime(2026, 1, 1, 9, tzinfo=UTC)
+
+    def _cut(self, rule, instant, tz=None, **kwargs):
+        return rr.truncate_before(rule, self.DTSTART, instant, tz, **kwargs)
+
+    def test_until_names_the_last_occurrence_kept(self):
+        for rule in (
+            "RRULE:FREQ=WEEKLY",
+            "RRULE:FREQ=WEEKLY;UNTIL=20261231T000000Z",
+            # RFC 5545 forbids COUNT beside UNTIL.
+            "RRULE:FREQ=WEEKLY;COUNT=10",
+        ):
+            with self.subTest(rule=rule):
+                self.assertEqual(
+                    self._cut(rule, datetime(2026, 1, 22, 9, tzinfo=UTC)),
+                    "RRULE:FREQ=WEEKLY;UNTIL=20260115T090000Z",
+                )
+
+    def test_a_rule_without_its_property_name_is_cut_too(self):
         self.assertEqual(
-            rr.truncate_before(
-                "RRULE:FREQ=WEEKLY", datetime(2026, 5, 1, 9, tzinfo=UTC)
-            ),
-            "RRULE:FREQ=WEEKLY;UNTIL=20260501T090000Z",
+            self._cut("FREQ=WEEKLY;COUNT=10", datetime(2026, 1, 22, 9, tzinfo=UTC)),
+            "RRULE:FREQ=WEEKLY;UNTIL=20260115T090000Z",
         )
 
-    def test_replaces_an_existing_until(self):
-        self.assertEqual(
-            rr.truncate_before(
-                "RRULE:FREQ=WEEKLY;UNTIL=20261231T000000Z",
-                datetime(2026, 5, 1, 9, tzinfo=UTC),
-            ),
-            "RRULE:FREQ=WEEKLY;UNTIL=20260501T090000Z",
-        )
+    def test_a_rule_over_before_the_cut_keeps_its_own_end(self):
+        cut = datetime(2026, 1, 10, 9, tzinfo=UTC)
+        extra = "RDATE:20260108T090000Z,20260110T090000Z"
+        for bound in ("COUNT=3", "UNTIL=20260103T090000Z"):
+            with self.subTest(bound=bound):
+                rule = self._cut(f"RRULE:FREQ=DAILY;{bound}\n{extra}", cut)
+                self.assertEqual(
+                    rule, f"RRULE:FREQ=DAILY;{bound}\nRDATE:20260108T090000Z"
+                )
+                days = [day.day for day in rr.parse(rule, self.DTSTART)]
+                self.assertEqual(days, [1, 2, 3, 8])
 
-    def test_count_is_dropped_because_rfc5545_forbids_count_with_until(self):
-        result = rr.truncate_before(
-            "RRULE:FREQ=WEEKLY;COUNT=10", datetime(2026, 5, 1, 9, tzinfo=UTC)
-        )
-        self.assertEqual(result, "RRULE:FREQ=WEEKLY;UNTIL=20260501T090000Z")
-        self.assertNotIn("COUNT", result)
-
-    def test_rdates_after_the_cut_are_dropped(self):
-        result = rr.truncate_before(
-            "RRULE:FREQ=WEEKLY\nRDATE:20260401T090000Z,20260601T090000Z",
+    def test_dates_from_the_cut_on_are_dropped(self):
+        result = self._cut(
+            "RRULE:FREQ=WEEKLY\nRDATE:20260401T100000Z,20260601T100000Z",
             datetime(2026, 5, 1, 9, tzinfo=UTC),
         )
-        self.assertIn("RDATE:20260401T090000Z", result)
-        self.assertNotIn("20260601T090000Z", result)
+        self.assertIn("RDATE:20260401T100000Z", result)
+        self.assertNotIn("20260601T100000Z", result)
 
-    def test_rdate_with_tzid_param_is_still_recognised_and_kept(self):
-        # RFC 5545 3.8.5.2 allows a TZID parameter on RDATE. The property
-        # name in the raw line is "RDATE;TZID=America/New_York", not
-        # "RDATE" - matching on the full string used to miss this branch
-        # entirely and pass the line through unmodified.
-        result = rr.truncate_before(
-            "RRULE:FREQ=WEEKLY\nRDATE;TZID=America/New_York:20260401T090000",
-            datetime(2026, 4, 1, 18, tzinfo=UTC),
+    def test_a_date_with_a_tzid_is_compared_in_that_zone(self):
+        # 09:00 in New York on 1 April is 13:00 UTC, whatever the digits say.
+        rule = "RRULE:FREQ=WEEKLY\nRDATE;TZID=America/New_York:20260401T090000"
+        extra = "RDATE;TZID=America/New_York:20260401T090000"
+        self.assertIn(extra, self._cut(rule, datetime(2026, 4, 1, 18, tzinfo=UTC)))
+        self.assertNotIn(
+            "RDATE", self._cut(rule, datetime(2026, 4, 1, 12, 30, tzinfo=UTC))
         )
-        self.assertIn("RDATE;TZID=America/New_York:20260401T090000", result)
 
-    def test_rdate_with_tzid_is_compared_in_local_time_not_utc(self):
-        # 09:00 America/New_York on 2026-04-01 is 13:00 UTC (EDT, UTC-4). A
-        # comparison that read the literal digits as UTC would consider it
-        # before a 12:30 UTC cutoff on the same date; it is actually after.
-        result = rr.truncate_before(
-            "RRULE:FREQ=WEEKLY\nRDATE;TZID=America/New_York:20260401T090000",
-            datetime(2026, 4, 1, 12, 30, tzinfo=UTC),
-        )
-        self.assertNotIn("RDATE", result)
+    def test_a_floating_date_is_read_on_the_clock_of_the_series(self):
+        rule = "RRULE:FREQ=WEEKLY\nRDATE:20260110T090000"
+        for name, kept_until in (
+            ("America/New_York", datetime(2026, 1, 10, 14, tzinfo=UTC)),
+            ("Asia/Tokyo", datetime(2026, 1, 10, 0, tzinfo=UTC)),
+        ):
+            with self.subTest(zone=name):
+                zone = ZoneInfo(name)
+                self.assertNotIn("RDATE", self._cut(rule, kept_until, zone))
+                self.assertIn(
+                    "RDATE:20260110T090000",
+                    self._cut(rule, kept_until + timedelta(minutes=1), zone),
+                )
 
 
 class DescribeTests(SimpleTestCase):
@@ -574,6 +588,7 @@ class TruncateBeforePeriodTests(SimpleTestCase):
         result = rr.truncate_before(
             "RRULE:FREQ=DAILY\n"
             "RDATE;VALUE=PERIOD:20260401T090000Z/PT1H,20260501T090000Z/PT1H",
+            datetime(2026, 3, 1, 9, tzinfo=UTC),
             datetime(2026, 4, 15, tzinfo=UTC),
         )
         self.assertIn("20260401T090000Z/PT1H", result)
@@ -582,6 +597,7 @@ class TruncateBeforePeriodTests(SimpleTestCase):
     def test_unreadable_value_is_kept_rather_than_deleted(self):
         result = rr.truncate_before(
             "RRULE:FREQ=DAILY\nRDATE:nonsense",
+            datetime(2026, 3, 1, 9, tzinfo=UTC),
             datetime(2026, 4, 15, tzinfo=UTC),
         )
         self.assertIn("RDATE:nonsense", result)
@@ -651,23 +667,60 @@ class ContinueAfterTests(SimpleTestCase):
     def test_split_halves_sum_to_the_original_length(self):
         rule = "RRULE:FREQ=DAILY;COUNT=10"
         cut = self._cut(rule, 3)
-        kept = list(
-            rr.parse(rr.truncate_before(rule, cut - timedelta(seconds=1)), self.DTSTART)
-        )
+        kept = list(rr.parse(rr.truncate_before(rule, self.DTSTART, cut), self.DTSTART))
         rest = list(rr.parse(rr.continue_after(rule, self.DTSTART, cut), cut))
         self.assertEqual(len(kept) + len(rest), 10)
 
-    def test_a_counted_rule_beside_an_unbounded_one_is_left_alone(self):
-        """A COUNT on one line does not bound the set.
+    def test_each_counted_rule_is_recounted_on_its_own(self):
+        """The rule beside them may well recur forever."""
+        rule = "RRULE:FREQ=DAILY;COUNT=3\nRRULE:FREQ=WEEKLY\nRRULE:FREQ=MONTHLY;COUNT=5"
+        self.assertEqual(
+            rr.continue_after(rule, self.DTSTART, self.DTSTART + timedelta(days=1)),
+            "RRULE:FREQ=DAILY;COUNT=2\nRRULE:FREQ=WEEKLY\nRRULE:FREQ=MONTHLY;COUNT=4",
+        )
+        self.assertEqual(
+            rr.continue_after(rule, self.DTSTART, self.DTSTART + timedelta(days=7)),
+            "RRULE:FREQ=WEEKLY\nRRULE:FREQ=MONTHLY;COUNT=4",
+        )
 
-        The set recurs forever, so recounting it would never return. The
-        substring guard sees ``COUNT=`` and lets it through; ``_is_bounded``
-        is what stops it. Left unchanged rather than recounted: a longer
-        continuation beats a wedged request.
-        """
-        rule = "RRULE:FREQ=DAILY;COUNT=3\nRRULE:FREQ=WEEKLY"
-        cut = self.DTSTART + timedelta(days=1)
-        self.assertEqual(rr.continue_after(rule, self.DTSTART, cut), rule)
+    def test_excluded_and_extra_dates_do_not_enter_the_count(self):
+        rule = (
+            "RRULE:FREQ=DAILY;COUNT=10\n"
+            "EXDATE:20260102T090000Z,20260107T090000Z\n"
+            "RDATE:20260103T150000Z,20260120T150000Z"
+        )
+        whole = list(rr.parse(rule, self.DTSTART))
+        cut = datetime(2026, 1, 5, 9, tzinfo=UTC)
+
+        rest = rr.continue_after(rule, self.DTSTART, cut)
+
+        self.assertEqual(
+            rest,
+            "RRULE:FREQ=DAILY;COUNT=6\nEXDATE:20260107T090000Z\nRDATE:20260120T150000Z",
+        )
+        kept = rr.truncate_before(rule, self.DTSTART, cut)
+        self.assertEqual(
+            [*rr.parse(kept, self.DTSTART), *rr.parse(rest, cut)],
+            whole,
+        )
+
+    def test_a_rule_over_by_the_split_is_left_out(self):
+        cut = datetime(2026, 1, 10, 9, tzinfo=UTC)
+        for bound in ("COUNT=3", "UNTIL=20260103T090000Z"):
+            with self.subTest(bound=bound):
+                rule = f"RRULE:FREQ=DAILY;{bound}\nRDATE:20260110T090000Z"
+                self.assertEqual(
+                    rr.continue_after(rule, self.DTSTART, cut),
+                    "RDATE:20260110T090000Z",
+                )
+
+    def test_a_rule_without_its_property_name_is_recounted(self):
+        self.assertEqual(
+            rr.continue_after(
+                "FREQ=DAILY;COUNT=10", self.DTSTART, self.DTSTART + timedelta(days=3)
+            ),
+            "RRULE:FREQ=DAILY;COUNT=7",
+        )
 
     def test_until_rules_are_left_alone(self):
         rule = "RRULE:FREQ=DAILY;UNTIL=20260110T090000Z"
@@ -680,3 +733,135 @@ class ContinueAfterTests(SimpleTestCase):
             rr.continue_after(rule, self.DTSTART, self.DTSTART + timedelta(days=21)),
             rule,
         )
+
+
+class MoveRuleTests(SimpleTestCase):
+    """The dates a rule names move with its series."""
+
+    def _move(self, rule, start, moved, zone=UTC, *, all_day=(False, False), here=None):
+        was, now = all_day
+        before = (start.astimezone(UTC), was, here or zone)
+        after = (moved.astimezone(UTC), now, zone)
+        return rr.move_rule(rule, rr.SeriesMove(before, after, rule, rule), zone)
+
+    def test_dates_move_on_the_clock_of_the_series(self):
+        paris = ZoneInfo("Europe/Paris")
+        start = datetime(2026, 3, 16, 9, tzinfo=paris)
+        # One on each side of the clock change of 29 March.
+        rule = (
+            "RRULE:FREQ=WEEKLY\n"
+            "EXDATE;TZID=Europe/Paris:20260323T090000,20260330T090000\n"
+            "RDATE:20260401T090000"
+        )
+        self.assertEqual(
+            self._move(rule, start, start.replace(hour=10), paris),
+            "RRULE:FREQ=WEEKLY\n"
+            "EXDATE:20260323T090000Z,20260330T080000Z\n"
+            "RDATE:20260401T080000Z",
+        )
+
+    def test_a_slot_in_the_hour_a_clock_change_skips(self):
+        paris = ZoneInfo("Europe/Paris")
+        start = datetime(2026, 3, 28, 2, 30, tzinfo=paris)
+        # 02:30 does not exist on 29 March: that occurrence is at 03:30.
+        self.assertEqual(
+            self._move(
+                "RRULE:FREQ=DAILY\nEXDATE:20260329T013000Z",
+                start,
+                start.replace(hour=9),
+                paris,
+            ),
+            "RRULE:FREQ=DAILY\nEXDATE:20260329T073000Z",
+        )
+
+    def test_a_time_the_rule_names_stays(self):
+        start = datetime(2026, 1, 1, 9, tzinfo=UTC)
+        rule = (
+            "RRULE:FREQ=DAILY;UNTIL=20260110T150000Z;BYHOUR=9,15\n"
+            "EXDATE:20260104T150000Z"
+        )
+        for moved, expected in (
+            # The hour comes from the rule, the minutes from the start.
+            (start.replace(hour=10), rule),
+            (start.replace(hour=10, minute=30), rule.replace("T150000Z", "T153000Z")),
+        ):
+            with self.subTest(moved=moved):
+                self.assertEqual(self._move(rule, start, moved), expected)
+
+    def test_each_rule_moves_its_own_slots(self):
+        start = datetime(2026, 1, 5, 9, tzinfo=UTC)
+        self.assertEqual(
+            self._move(
+                "RRULE:FREQ=DAILY;BYHOUR=15;COUNT=15\n"
+                "RRULE:FREQ=WEEKLY;COUNT=3\n"
+                "EXDATE:20260106T150000Z,20260112T090000Z",
+                start,
+                start.replace(hour=10),
+            ),
+            "RRULE:FREQ=DAILY;BYHOUR=15;COUNT=15\n"
+            "RRULE:FREQ=WEEKLY;COUNT=3\n"
+            "EXDATE:20260106T150000Z,20260112T100000Z",
+        )
+
+    def test_an_end_follows_the_days_the_series_turned_all_day_falls_on(self):
+        # 20:00 in Los Angeles is the next day in Paris, where it was edited.
+        los_angeles = ZoneInfo("America/Los_Angeles")
+        for until in (
+            # The last occurrence itself, and the end of its day in Paris.
+            "20260110T040000Z",
+            "20260110T225959Z",
+        ):
+            with self.subTest(until=until):
+                self.assertEqual(
+                    self._move(
+                        f"RRULE:FREQ=DAILY;UNTIL={until}",
+                        datetime(2026, 1, 1, 20, tzinfo=los_angeles),
+                        datetime(2026, 1, 2, tzinfo=UTC),
+                        UTC,
+                        all_day=(False, True),
+                        here=los_angeles,
+                    ),
+                    "RRULE:FREQ=DAILY;UNTIL=20260110",
+                )
+
+    def test_a_period_keeps_its_length(self):
+        start = datetime(2026, 1, 1, 9, tzinfo=UTC)
+        self.assertEqual(
+            self._move(
+                "RDATE;VALUE=PERIOD:20260110T090000Z/PT1H,"
+                "20260111T090000Z/20260111T110000Z",
+                start,
+                start.replace(hour=10),
+            ),
+            "RDATE;VALUE=PERIOD:20260110T100000Z/20260110T110000Z,"
+            "20260111T100000Z/20260111T120000Z",
+        )
+
+    def test_dates_of_a_series_turned_all_day_become_days(self):
+        tokyo = ZoneInfo("Asia/Tokyo")
+        self.assertEqual(
+            self._move(
+                "RRULE:FREQ=DAILY;UNTIL=20260109T230000Z\nEXDATE:20260104T230000Z",
+                datetime(2026, 1, 1, 8, tzinfo=tokyo),
+                datetime(2026, 1, 1, tzinfo=UTC),
+                UTC,
+                all_day=(False, True),
+                here=tokyo,
+            ),
+            "RRULE:FREQ=DAILY;UNTIL=20260110\nEXDATE;VALUE=DATE:20260105",
+        )
+
+    def test_an_end_naming_the_last_occurrence_keeps_it(self):
+        start = datetime(2026, 1, 1, 9, tzinfo=UTC)
+        for until, moved in (
+            ("20260110T090000Z", "20260110T110000Z"),
+            # The end of a day, as the picker writes it.
+            ("20260110T235959Z", "20260110T235959Z"),
+        ):
+            with self.subTest(until=until):
+                self.assertEqual(
+                    self._move(
+                        f"RRULE:FREQ=DAILY;UNTIL={until}", start, start.replace(hour=11)
+                    ),
+                    f"RRULE:FREQ=DAILY;UNTIL={moved}",
+                )

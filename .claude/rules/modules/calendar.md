@@ -29,7 +29,8 @@ events = undeclined_events(events, user)      # without the invitations the user
 # What a person sees over time, recurring series expanded into occurrences:
 rows = EventListing(user, start=window_start, end=window_end)[:1000]   # each row has .data
 
-# One event, or with a slot one occurrence of a series - None when out of reach:
+# One event, or with a slot one occurrence of a series - None when out of reach,
+# or when the series has no such slot (it was moved since the link was made):
 occurrence = find_occurrence(user, event_uuid, original_start)
 ```
 

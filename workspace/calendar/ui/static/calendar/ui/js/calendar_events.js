@@ -878,7 +878,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
     // `restoring`: the URL already names this event and its date, so neither
     // the history nor the calendar's date moves. `originalStart`: the slot of
-    // one occurrence of a recurring event.
+    // one occurrence of a recurring event. Resolves to false when the event
+    // is not there.
     async openEventById(eventId, restoring = false, originalStart = null) {
       if (!isValidUuid(eventId)) return;
       const load = this._eventLoad = (this._eventLoad || 0) + 1;
@@ -903,7 +904,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       if (!event) {
         this.showPanel = false;
         if (!restoring) this._syncUrl();
-        return;
+        return false;
       }
       if (!restoring && this.calendar && event.start) {
         this.calendar.gotoDate(event.start);
@@ -951,7 +952,13 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     _slotAfterSeriesEdit(edited, saved, payload) {
       if (!edited.original_start) return null;
       if (JSON.stringify(saved.recurrence_simple) !== JSON.stringify(edited.recurrence_simple)) return null;
-      if (edited.is_exception) return edited.original_start;
+      if (edited.is_exception) {
+        // Its slot is not on screen, and where a move takes it depends on the
+        // rule, which only the server reads.
+        const moved = payload.is_all_day !== edited.is_all_day
+          || Date.parse(payload.start) !== Date.parse(edited.start);
+        return moved ? null : edited.original_start;
+      }
       return payload.is_all_day ? `${payload.start}T00:00:00Z` : payload.start;
     },
 
@@ -1023,7 +1030,9 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           if (this.modalMode === 'edit' && this.showPanel && slot) {
             // The answer is the series, which starts at its first occurrence:
             // the panel stays on the one that was open.
-            await this.openEventById(saved.uuid, true, slot);
+            // A rule that names its days or hours may have none there.
+            const found = await this.openEventById(saved.uuid, true, slot);
+            if (found === false) await this.openEventById(saved.uuid, true);
           } else if (this.modalMode === 'edit' && this.showPanel) {
             this._panelRaw = saved;
             // Match openViewPanel(): all-day events keep date-only values to

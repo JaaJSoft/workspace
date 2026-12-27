@@ -4,8 +4,10 @@ from datetime import UTC, datetime, timedelta
 from workspace.common.logging import scrub
 
 from .services.recurrence_rule import (
+    CLOCK_SLACK,
     MAX_ITERATIONS,
     is_simple_stepping,
+    known_absent,
     parse,
     simple_stepping_frequency,
 )
@@ -148,6 +150,21 @@ def next_occurrences_after(master, after, limit=None):
             _iteration_cap_warning(master, "expanding the window")
             return
         yield dt.astimezone(UTC) if tz else dt
+
+
+def absent_slots(master, slots):
+    """Those of *slots* (aware UTC) the series is known not to have.
+
+    The listings above stop quietly on a series too long to walk, which shows
+    a little less of it. A slot past that point is not reported here: it may
+    well exist, and what is absent gets refused or deleted.
+    """
+    if not slots:
+        return set()
+    tz = event_timezone(master)
+    floor = min(slots) - CLOCK_SLACK
+    rule = parse(master.recurrence_rule, _anchor(master, floor, tz), tz)
+    return known_absent(rule, slots) if rule is not None else set()
 
 
 def overlap_q(range_start, range_end):

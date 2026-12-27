@@ -1,6 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -15,6 +16,7 @@ from workspace.calendar.models import Calendar, CalendarSubscription, Event, Eve
 from workspace.calendar.models_external import ExternalCalendar
 from workspace.calendar.search import search_events
 from workspace.calendar.services import recurrence_rule
+from workspace.calendar.services.event_scope import update_event
 from workspace.calendar.services.recurrence_rule import apply_rule
 from workspace.users.services.settings import set_setting
 
@@ -580,6 +582,32 @@ class EventResponseTests(CalendarTestMixin, APITestCase):
                 self.assertEqual(resp.content, b"")
                 self.assertEqual(self._status(), answer)
 
+    def test_a_slot_the_series_left_is_not_answered_for_the_series(self):
+        """The panel was opened before the owner moved the series."""
+        self.event.start = self.event.start.replace(microsecond=0)
+        slot = self.event.start + timedelta(weeks=1)
+        apply_rule(self.event, "RRULE:FREQ=WEEKLY")
+        self.event.save()
+        update_event(
+            self.event, {"title": "Demo"}, self.owner, scope="this", original_start=slot
+        )
+        update_event(
+            self.event,
+            {"start": self.event.start + timedelta(hours=1)},
+            self.owner,
+            scope="all",
+        )
+        self.client.force_authenticate(self.member)
+
+        resp = self.client.put(
+            f"{self.url(self.event.uuid)}?{urlencode({'original_start': slot})}",
+            {"status": "accepted"},
+            format="json",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self._status(), EventMember.Status.PENDING)
+
     def test_answering_twice_changes_nothing_more(self):
         self.client.force_authenticate(self.member)
         for _ in range(2):
@@ -654,7 +682,7 @@ class EventResponseTests(CalendarTestMixin, APITestCase):
     def test_an_occurrence_changed_on_its_own_takes_its_own_answer(self):
         """Its invitees are its own rows: an answer given for its slot lands
         on them, and the series keeps the answer it had."""
-        start = timezone.now() + timedelta(days=1)
+        start = timezone.now().replace(microsecond=0) + timedelta(days=1)
         series = Event(
             calendar=self.calendar,
             title="Weekly",

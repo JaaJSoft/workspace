@@ -10,9 +10,11 @@ The hooks are model signals rather than calls in each writer because events
 are written from a dozen places (REST views, AI tools, invitations, feed
 sync, CalDAV itself) and a writer that forgot to call in would leave phones
 showing stale events with nothing to tell anyone. The flip side: a queryset
-``update()`` sends no signal, so it must not touch a field CalDAV serves.
-``calendar_recheck_recurrence`` is the one bulk writer, and it only rewrites
-the derived index columns, which are never rendered.
+``update()`` sends no signal, so it must not touch a field CalDAV serves,
+unless the same transaction saves the master of the object it changes.
+``calendar_recheck_recurrence`` only rewrites the derived index columns, which
+are never rendered; ``event_scope`` moves the occurrences of a series along
+with the series it has just saved.
 """
 
 from django.db.models import F, QuerySet

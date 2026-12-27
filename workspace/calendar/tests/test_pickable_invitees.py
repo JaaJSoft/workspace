@@ -72,6 +72,7 @@ class UnpickableInviteesTests(CalendarTestMixin, APITestCase):
         )
 
     def test_editing_one_occurrence_ignores_bots_and_inactive_accounts(self):
+        self.event.start = self.event.start.replace(microsecond=0)
         apply_rule(self.event, "FREQ=WEEKLY;COUNT=4")
         self.event.save()
         occurrence = (self.event.start + timedelta(weeks=1)).isoformat()

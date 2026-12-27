@@ -43,6 +43,10 @@ FETCH_BATCH_BYTES = 20 * 1024 * 1024
 # now and then, a folder that drifted for a reason nobody thought of comes
 # back in line within the day.
 FULL_READ_INTERVAL = timedelta(days=1)
+# How many passes try to store a message before giving up on it: an hour at
+# the default MAIL_SYNC_INTERVAL. Enough for a full disk to be noticed, and an
+# end to downloading a message that can never be stored.
+MAX_STORE_ATTEMPTS = 12
 
 
 def sync_folders(account):
@@ -177,8 +181,16 @@ def sync_folder_messages(account, folder):
     with imap_session(account) as client:
         # Read before anything is asked of the server, and not left to the
         # caller's copy, which a whole account pass may have loaded minutes
-        # ago: a state forgotten since then is one this pass must not use.
-        folder.refresh_from_db(fields=["remote_state", "remote_state_version"])
+        # ago: a state forgotten since then is one this pass must not use, and
+        # a message that failed since then is one it must fetch again.
+        folder.refresh_from_db(
+            fields=[
+                "last_sync_uid",
+                "failed_uids",
+                "remote_state",
+                "remote_state_version",
+            ]
+        )
         try:
             selected = client.select_folder(folder.name, readonly=True)
         except ConnectionLost:
@@ -191,8 +203,14 @@ def sync_folder_messages(account, folder):
 
         state = remote_state(selected)
         known = _trusted_state(folder)
-        if state is not None and known is not None and state.items() <= known.items():
-            # Nothing arrived, left or changed flags since the last pass.
+        if (
+            state is not None
+            and known is not None
+            and state.items() <= known.items()
+            and not folder.failed_uids
+        ):
+            # Nothing arrived, left or changed flags since the last pass, and
+            # that pass left no message to fetch again.
             return
 
         was_initial_sync, new_message_uuids, error = _read_mailbox(
@@ -228,12 +246,14 @@ def _read_mailbox(client, account, folder, selected, state, known):
             MailMessage.objects.filter(folder=folder).delete()
             folder.uid_validity = uid_validity
             folder.last_sync_uid = 0
+            folder.failed_uids = {}
             folder.first_synced_at = None
             folder.remote_state = None
             folder.save(
                 update_fields=[
                     "uid_validity",
                     "last_sync_uid",
+                    "failed_uids",
                     "first_synced_at",
                     "remote_state",
                     "updated_at",
@@ -265,31 +285,37 @@ def _read_mailbox(client, account, folder, selected, state, known):
 
     new_message_uuids = []
     error = None
-    complete = True
     try:
         if was_initial_sync:
             remote_uids = sorted(client.search("ALL"))
             new_uids = remote_uids[-INITIAL_SYNC_LIMIT:]
         else:
-            # One SEARCH for both questions: which messages are new, and
-            # which of the stored ones are still there. Its command line is
-            # the same length whatever the size of the folder.
-            first_new = folder.last_sync_uid + 1
-            oldest = min(min(local_uids, default=first_new), first_new)
+            # One SEARCH for every question: which messages are new, and
+            # which of the stored ones and of those that failed are still
+            # there. Its command line is the same length whatever the size
+            # of the folder.
+            failed = {int(uid) for uid in folder.failed_uids}
+            oldest = min({folder.last_sync_uid + 1} | local_uids | failed)
             remote_uids = sorted(client.search(["UID", f"{oldest}:*"]))
-            new_uids = [uid for uid in remote_uids if uid > folder.last_sync_uid]
+            new_uids = [
+                uid
+                for uid in remote_uids
+                if uid > folder.last_sync_uid or uid in failed
+            ]
+            for uid in failed.difference(remote_uids):
+                del folder.failed_uids[str(uid)]
 
         for batch in _fetch_batches(client, new_uids):
-            imported, stored_all = _import_batch(client, account, folder, batch)
-            new_message_uuids += imported
-            complete = complete and stored_all
+            new_message_uuids += _import_batch(client, account, folder, batch)
             # Saved batch by batch: a pass that dies further on (a worker
             # killed for its memory, a connection lost) resumes here instead
             # of downloading everything again. Not on a first pass, which
             # starts over: resumed, it would no longer be a first pass and
             # would notify for mail that is weeks old.
             if not was_initial_sync:
-                folder.save(update_fields=["last_sync_uid", "updated_at"])
+                folder.save(
+                    update_fields=["last_sync_uid", "failed_uids", "updated_at"]
+                )
 
         # Reconciliation: detect messages deleted/moved by other clients
         _reconcile_folder(
@@ -300,16 +326,17 @@ def _read_mailbox(client, account, folder, selected, state, known):
         error = e
         if was_initial_sync:
             folder.last_sync_uid = 0
+            folder.failed_uids = {}
 
     if was_initial_sync and error is None:
         folder.first_synced_at = dj_timezone.now()
-    refresh_folder_counts(folder, also_save=["last_sync_uid", "first_synced_at"])
+    refresh_folder_counts(
+        folder, also_save=["last_sync_uid", "failed_uids", "first_synced_at"]
+    )
 
-    # A message that could not be stored (a locked database, a storage
-    # error on an attachment) is fetched again by the next pass, as long as
-    # there is one: a stored state would let the folder be skipped with the
-    # message still missing.
-    if error is None and complete:
+    # With a message left to fetch again, the folder is not in the state the
+    # server described.
+    if error is None and not folder.failed_uids:
         new_state = None
         if state is not None:
             # CHANGEDSINCE read part of the flags: the last full read stays
@@ -340,10 +367,11 @@ def _store_state(folder, state):
 
 
 def _import_batch(client, account, folder, batch):
-    """Fetch and store the messages `batch` names, moving the folder's
-    cursor (unsaved) past the last one stored.
+    """Fetch and store the messages `batch` names, and return the UUIDs of
+    the new ones.
 
-    Returns their UUIDs, and whether every message fetched was stored.
+    Moves the folder's cursor past them and notes in its `failed_uids` the
+    ones that could not be stored, both unsaved.
     """
     from ..models import MailMessage
 
@@ -359,13 +387,13 @@ def _import_batch(client, account, folder, batch):
     )
 
     new_message_uuids = []
-    stored_all = True
-    max_uid = folder.last_sync_uid
     for uid in batch:
         data = fetched.get(uid)
         if data is None or data.get(b"BODY[]") is None:
             # Expunged between the SEARCH and the FETCH.
+            folder.failed_uids.pop(str(uid), None)
             continue
+        stored = True
         try:
             msg = _parse_message(
                 data[b"BODY[]"],
@@ -375,12 +403,8 @@ def _import_batch(client, account, folder, batch):
                 _flags(data),
                 known_uids=known_uids,
             )
-            # Advance max_uid even when msg is None (already present in
-            # DB): otherwise last_sync_uid never moves past UIDs we've
-            # confirmed, and every future sync re-FETCHes the same
-            # messages - happens after a crash mid-sync where some
-            # messages were persisted but last_sync_uid wasn't updated.
-            max_uid = max(max_uid, uid)
+            # None when it is already here: a crash mid-sync stored it and
+            # did not get to save the cursor.
             if msg:
                 new_message_uuids.append(str(msg.uuid))
         except IntegrityError:
@@ -388,24 +412,43 @@ def _import_batch(client, account, folder, batch):
             # folder: the batch existence snapshot above predates
             # the other sync's insert, so the (folder, imap_uid)
             # unique constraint fires. The message is stored, just
-            # not by us - skip it and keep the cursor moving.
-            if MailMessage.objects.filter(folder=folder, imap_uid=uid).exists():
-                max_uid = max(max_uid, uid)
-            else:
-                stored_all = False
+            # not by us.
+            stored = MailMessage.objects.filter(folder=folder, imap_uid=uid).exists()
+            if not stored:
                 logger.exception(
                     "Failed to parse message UID %d in %s",
                     uid,
                     scrub(folder.name),
                 )
         except Exception:
-            stored_all = False
+            stored = False
             logger.exception(
                 "Failed to parse message UID %d in %s", uid, scrub(folder.name)
             )
+        if stored:
+            folder.failed_uids.pop(str(uid), None)
+        else:
+            _note_failure(folder, uid)
+        # Past the ones that failed too: `failed_uids` remembers them.
+        folder.last_sync_uid = max(folder.last_sync_uid, uid)
 
-    folder.last_sync_uid = max(folder.last_sync_uid, max_uid)
-    return new_message_uuids, stored_all
+    return new_message_uuids
+
+
+def _note_failure(folder, uid):
+    """Have the next pass fetch message `uid` again, unless it has failed
+    MAX_STORE_ATTEMPTS times."""
+    attempts = folder.failed_uids.get(str(uid), 0) + 1
+    if attempts < MAX_STORE_ATTEMPTS:
+        folder.failed_uids[str(uid)] = attempts
+        return
+    folder.failed_uids.pop(str(uid), None)
+    logger.error(
+        "Giving up on message UID %d in %s after %d attempts",
+        uid,
+        scrub(folder.name),
+        attempts,
+    )
 
 
 def _flags(fetched):

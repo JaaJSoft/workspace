@@ -27,12 +27,12 @@ from ..recurrence import absent_slots
 from .guests import copy_guests, sync_guests
 from .notifications import notify_in_languages
 from .recurrence_rule import (
-    SlotMove,
+    CLOCK_SLACK,
+    SeriesMove,
     apply_rule,
     continue_after,
     drop_dates_before,
     move_rule,
-    named_parts,
     parse,
     same_rule,
     truncate_before,
@@ -122,13 +122,16 @@ def _truncate_series(master, cut):
 def _shows_nothing_before(series, cut):
     """Whether *series* has no occurrence left to see before *cut*.
 
-    The caller deletes the series on that answer, so it holds until the end of
-    its transaction: whoever brings a cancelled occurrence back writes the
-    series first, and waits here.
+    The caller deletes the series on that answer, so *series* is read again
+    and locked until the end of its transaction: a calendar client that moves
+    it or brings a cancelled occurrence back writes the series first.
     """
+    try:
+        series.refresh_from_db(from_queryset=Event.objects.select_for_update())
+    except Event.DoesNotExist:
+        raise EventScopeError(_("Event not found."), 404) from None
     if not series.is_recurring:
         return False
-    list(Event.objects.select_for_update().filter(pk=series.pk).values_list("pk"))
     earlier = series.exceptions.filter(original_start__lt=cut)
     if earlier.filter(is_cancelled=False).exists():
         return False
@@ -136,9 +139,9 @@ def _shows_nothing_before(series, cut):
     rule = parse(series.recurrence_rule, series.start, event_timezone(series))
     try:
         for occurrence in rule or ():
-            if occurrence >= cut:
+            if occurrence >= cut + CLOCK_SLACK:
                 break
-            if occurrence.astimezone(UTC) not in cancelled:
+            if occurrence < cut and occurrence.astimezone(UTC) not in cancelled:
                 return False
     except ValueError, TypeError, LookupError, OverflowError:
         # Too long to walk: nothing says it is empty.
@@ -175,13 +178,11 @@ def _slot_move(before, event):
     slots, or None when they stayed."""
     if (before.start, before.all_day) == (event.start, event.all_day):
         return None
-    # A timed series turned all-day falls on the days its editor saw it on.
-    turned_all_day = event.all_day and not before.all_day
-    origin = timezone.get_current_timezone() if turned_all_day else before.zone
-    return SlotMove(
-        (before.start, before.all_day, origin or UTC),
+    return SeriesMove(
+        (before.start, before.all_day, before.zone or UTC),
         (event.start, event.all_day, event_timezone(event) or UTC),
-        named_parts(before.rule, event.recurrence_rule),
+        before.rule,
+        event.recurrence_rule,
     )
 
 
@@ -190,16 +191,24 @@ def _move_exceptions(event, before, move):
     they replace, once the series moved.
 
     One whose time was its slot's follows it; one moved on its own stays where
-    it was put. One whose slot the series is known to have lost goes with it.
+    it was put. One whose slot the series is known to have lost goes with it,
+    and so does the second of two that a clock change brings to one instant:
+    a slot holds one change.
     """
-    exceptions = list(event.exceptions.exclude(original_start=None))
+    exceptions = list(
+        event.exceptions.exclude(original_start=None).order_by("original_start")
+    )
     if not exceptions:
         return
     turned = before.all_day != event.all_day
     duration = event.end - event.start if event.end else None
     slots = {exc.pk: move(exc.original_start) for exc in exceptions}
     absent = absent_slots(event, set(slots.values()))
-    kept = [exc for exc in exceptions if slots[exc.pk] not in absent]
+    first_at = {}
+    for exc in exceptions:
+        if slots[exc.pk] not in absent:
+            first_at.setdefault(slots[exc.pk], exc)
+    kept = list(first_at.values())
     now = timezone.now()
     for exc in kept:
         slot = slots[exc.pk]
@@ -218,7 +227,7 @@ def _move_exceptions(event, before, move):
     Event.objects.bulk_update(
         kept, ["original_start", "start", "end", "all_day", "updated_at"]
     )
-    dropped = [exc.pk for exc in exceptions if slots[exc.pk] in absent]
+    dropped = slots.keys() - {exc.pk for exc in kept}
     if dropped:
         Event.objects.filter(pk__in=dropped).delete()
 
@@ -245,6 +254,7 @@ def _apply_fields(event, data, user):
     before = _Times.of(event)
     # apply_rule below always re-derives the recurrence columns.
     changed = {"recurrence_rule", "is_recurring", "recurrence_until", "updated_at"}
+    left_calendar = event.calendar_id
     if "calendar_id" in data:
         event.calendar = _move_target(data["calendar_id"], user)
         changed.add("calendar")
@@ -294,9 +304,11 @@ def _apply_fields(event, data, user):
     event.save(update_fields=sorted(changed))
     if move is not None and event.is_recurring:
         _move_exceptions(event, before, move)
-    if "calendar_id" in data:
+    if event.calendar_id != left_calendar:
         # An occurrence lives in the calendar of its series, whose readers see
-        # it and which takes it along when deleted. No signal: see above.
+        # it and which takes it along when deleted. Only on a move: a page
+        # sends the calendar with every save, and one filed elsewhere would
+        # be shown to new readers unasked. No signal: see above.
         event.exceptions.exclude(calendar=event.calendar).update(
             calendar=event.calendar
         )

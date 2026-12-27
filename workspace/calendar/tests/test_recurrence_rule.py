@@ -742,7 +742,7 @@ class MoveRuleTests(SimpleTestCase):
         was, now = all_day
         before = (start.astimezone(UTC), was, here or zone)
         after = (moved.astimezone(UTC), now, zone)
-        return rr.move_rule(rule, rr.SlotMove(before, after), zone)
+        return rr.move_rule(rule, rr.SeriesMove(before, after, rule, rule), zone)
 
     def test_dates_move_on_the_clock_of_the_series(self):
         paris = ZoneInfo("Europe/Paris")
@@ -780,16 +780,49 @@ class MoveRuleTests(SimpleTestCase):
             "RRULE:FREQ=DAILY;UNTIL=20260110T150000Z;BYHOUR=9,15\n"
             "EXDATE:20260104T150000Z"
         )
-        named = rr.named_parts(rule, rule)
-        self.assertEqual(named, {"BYHOUR"})
         for moved, expected in (
             # The hour comes from the rule, the minutes from the start.
             (start.replace(hour=10), rule),
             (start.replace(hour=10, minute=30), rule.replace("T150000Z", "T153000Z")),
         ):
             with self.subTest(moved=moved):
-                move = rr.SlotMove((start, False, UTC), (moved, False, UTC), named)
-                self.assertEqual(rr.move_rule(rule, move, UTC), expected)
+                self.assertEqual(self._move(rule, start, moved), expected)
+
+    def test_each_rule_moves_its_own_slots(self):
+        start = datetime(2026, 1, 5, 9, tzinfo=UTC)
+        self.assertEqual(
+            self._move(
+                "RRULE:FREQ=DAILY;BYHOUR=15;COUNT=15\n"
+                "RRULE:FREQ=WEEKLY;COUNT=3\n"
+                "EXDATE:20260106T150000Z,20260112T090000Z",
+                start,
+                start.replace(hour=10),
+            ),
+            "RRULE:FREQ=DAILY;BYHOUR=15;COUNT=15\n"
+            "RRULE:FREQ=WEEKLY;COUNT=3\n"
+            "EXDATE:20260106T150000Z,20260112T100000Z",
+        )
+
+    def test_an_end_follows_the_days_the_series_turned_all_day_falls_on(self):
+        # 20:00 in Los Angeles is the next day in Paris, where it was edited.
+        los_angeles = ZoneInfo("America/Los_Angeles")
+        for until in (
+            # The last occurrence itself, and the end of its day in Paris.
+            "20260110T040000Z",
+            "20260110T225959Z",
+        ):
+            with self.subTest(until=until):
+                self.assertEqual(
+                    self._move(
+                        f"RRULE:FREQ=DAILY;UNTIL={until}",
+                        datetime(2026, 1, 1, 20, tzinfo=los_angeles),
+                        datetime(2026, 1, 2, tzinfo=UTC),
+                        UTC,
+                        all_day=(False, True),
+                        here=los_angeles,
+                    ),
+                    "RRULE:FREQ=DAILY;UNTIL=20260110",
+                )
 
     def test_a_period_keeps_its_length(self):
         start = datetime(2026, 1, 1, 9, tzinfo=UTC)

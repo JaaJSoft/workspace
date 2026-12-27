@@ -24,6 +24,7 @@ that reorders freely - its output goes straight to dateutil and is discarded.
 import logging
 import re
 from datetime import UTC, datetime, time, timedelta
+from itertools import islice
 from math import prod
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -46,6 +47,10 @@ logger = logging.getLogger(__name__)
 # daily series fires ~365 times a year, so this clears any real calendar while
 # bounding a dense hostile one to a few milliseconds.
 MAX_ITERATIONS = 10_000
+
+# Occurrences come in the order of the wall clock, which a clock change can
+# make go back in time: one this far past an instant settles it.
+CLOCK_SLACK = timedelta(days=2)
 
 # How far past its start a series is walked. Occurrences decades apart, or all
 # excluded, take seconds to walk to the year 9999 and never reach
@@ -457,6 +462,32 @@ def parse(rule_text, dtstart, tz=None):
         )
         return None
     return rule
+
+
+def known_absent(rule, slots):
+    """Those of *slots* (aware UTC) that *rule*, a parsed one, is known not to
+    have. One past where the walk had to stop is not among them: it may exist.
+    """
+    awaited = set(slots)
+    if not awaited:
+        return awaited
+    end = max(awaited) + CLOCK_SLACK
+    reached = None
+    try:
+        for walked, occurrence in enumerate(rule):
+            if walked >= 2 * MAX_ITERATIONS:
+                break
+            reached = occurrence.astimezone(UTC)
+            awaited.discard(reached)
+            if not awaited or reached > end:
+                return awaited
+        else:
+            return awaited
+    except TypeError, ValueError, LookupError, OverflowError:
+        pass
+    if reached is None:
+        return set()
+    return {slot for slot in awaited if slot < reached - CLOCK_SLACK}
 
 
 def _is_bounded(rule_text):
@@ -996,7 +1027,11 @@ class SlotMove:
             return _until_instant(value, self.zone)
         wall = self._wall(value) if value.tzinfo else value
         if self.all_day:
-            return wall.date()
+            if self.was_all_day:
+                return wall.date()
+            # The day of the last occurrence it lets through.
+            late = self._names_times or wall.time() >= self._old_start.time()
+            return wall.date() + self._days - timedelta(days=0 if late else 1)
         if self._names_times:
             # Any of the times it names may be that last occurrence's.
             if not self._clock:
@@ -1008,38 +1043,78 @@ class SlotMove:
         return value
 
 
-def named_parts(rule_text, other):
-    """The BY parts two rules both hold, with the same values: what they say
+def _named_parts(body, other):
+    """The BY parts two RRULEs both hold, with the same values: what they say
     themselves of their slots, rather than take from the start of the series."""
-
-    def named(text):
-        found = {}
-        for body in _rrule_bodies(text):
-            for part, values in (_recur_parts(body) or {}).items():
-                if part.startswith("BY"):
-                    found.setdefault(part, []).append(values)
-        return found
-
-    kept = named(other)
+    parts, kept = _recur_parts(body) or {}, _recur_parts(other) or {}
     return frozenset(
-        part for part, values in named(rule_text).items() if kept.get(part) == values
+        part
+        for part, values in parts.items()
+        if part.startswith("BY") and kept.get(part) == values
     )
 
 
+class SeriesMove:
+    """Where the slots of a series are once its start was moved.
+
+    *before* and *after* are those of ``SlotMove``, *rule_text* and *other* the
+    rule before and after. Each RRULE moves its own slots: one that names its
+    hours keeps them, next to one that takes them from the start.
+    """
+
+    def __init__(self, before, after, rule_text, other):
+        bodies, others = _rrule_bodies(rule_text), _rrule_bodies(other)
+        if len(bodies) == len(others):
+            named = list(map(_named_parts, bodies, others, strict=True))
+        else:
+            # Nothing tells which line became which.
+            named = [frozenset()] * len(bodies)
+        self.lines = [SlotMove(before, after, parts) for parts in named]
+        self._other = SlotMove(before, after)
+        self.all_day = self._other.all_day
+        self._slots = None
+        if len(set(named)) == 1:
+            self._other = self.lines[0]
+        elif named:
+            start, _all_day, zone = before
+            self._slots = [
+                (line, self._walked(f"RRULE:{body}", start, zone))
+                for line, body in zip(self.lines, bodies, strict=True)
+            ]
+
+    @staticmethod
+    def _walked(line, start, zone):
+        try:
+            return {
+                slot.astimezone(UTC)
+                for slot in islice(parse(line, start, zone) or (), 2 * MAX_ITERATIONS)
+            }
+        except TypeError, ValueError, LookupError, OverflowError:
+            return set()
+
+    def __call__(self, slot):
+        for line, slots in self._slots or ():
+            if slot in slots:
+                return line(slot)
+        return self._other(slot)
+
+
 def move_rule(rule_text, move, tz=None):
-    """*rule_text* once the series moved by *move*, a ``SlotMove``.
+    """*rule_text* once the series moved by *move*, a ``SeriesMove``.
 
     The dates it names are slots of the series: left where they were, an
     excluded one would come back at the new time. *tz* is the zone the series
     had, which those that name none are read in.
     """
     out = []
+    lines = iter(move.lines)
     for line in _rule_lines(rule_text):
         prop, params, body = contentline(line)
         if prop == "RRULE":
+            own_move = next(lines)
             parts = _recur_parts(body)
             until = _single(parts, "UNTIL")
-            moved = move.until(until) if until is not None else None
+            moved = own_move.until(until) if until is not None else None
             if moved != until:
                 parts["UNTIL"] = [moved]
                 line = f"{line.partition(':')[0]}:{_recur_body(parts)}"

@@ -544,6 +544,28 @@ class SeriesMovedToAnotherCalendarTests(SeriesTestCase):
         self.calendar.delete()
         self.assertEqual(self._shown(days=30), shown)
 
+    def test_one_filed_elsewhere_stays_there_until_the_series_moves(self):
+        first = datetime(2026, 1, 5, 9, tzinfo=UTC)
+        series = self._series(first)
+        private = self._edit(series, {"title": "Doctor"}, first)
+        Event.objects.filter(pk=private.pk).update(calendar=self.other)
+        third = Calendar.objects.create(name="Team", owner=self.user)
+
+        # The page sends the calendar whether or not it was changed.
+        for calendar, expected in (
+            (self.calendar, self.other),
+            (third, third),
+        ):
+            with self.subTest(calendar=calendar.name):
+                update_event(
+                    series,
+                    {"title": "Sync", "calendar_id": calendar.pk},
+                    self.user,
+                    scope="all",
+                )
+                private.refresh_from_db()
+                self.assertEqual(private.calendar, expected)
+
     def test_one_occurrence_is_refused_another_calendar_every_time(self):
         first = datetime(2026, 1, 5, 9, tzinfo=UTC)
         series = self._series(first)
@@ -680,6 +702,88 @@ class SeriesMovedInTimeTests(SeriesTestCase):
         )
 
         self.assertEqual(self._starts(), ["01-06 09:00", "01-13 09:00"])
+
+    def test_two_rules_each_move_their_own_occurrences(self):
+        series = self._series(
+            self.first,
+            "RRULE:FREQ=DAILY;BYHOUR=15;COUNT=9\nRRULE:FREQ=WEEKLY;COUNT=3",
+        )
+        self._cancel(series, self.first + timedelta(weeks=1))
+        self._cancel(series, self.first + timedelta(hours=6))
+
+        self._edit(
+            series, {"start": self.first.replace(hour=10)}, self.first, scope="all"
+        )
+
+        starts = self._starts()
+        self.assertEqual(
+            [start for start in starts if not start.endswith("15:00")],
+            ["01-05 10:00", "01-19 10:00"],
+        )
+        self.assertNotIn("01-05 15:00", starts)
+
+    def test_a_slot_the_walk_reaches_out_of_order_is_kept(self):
+        paris = ZoneInfo(PARIS)
+        first = datetime(2026, 3, 29, tzinfo=paris)
+        # 02:30 does not exist that day: read an hour late, it comes out
+        # before 03:00, which is earlier.
+        series = self._series(
+            first.astimezone(UTC),
+            "RRULE:FREQ=WEEKLY;COUNT=4;BYDAY=SU;BYHOUR=2,3;BYMINUTE=0,30;BYSETPOS=2,3",
+            timezone=PARIS,
+        )
+        slot = datetime(2026, 3, 29, 1, tzinfo=UTC)
+        self._cancel(series, slot)
+
+        update_event(series, {"start": first.replace(hour=1)}, self.user, scope="all")
+
+        self.assertEqual(series.exceptions.get().original_start, slot)
+
+    def test_a_series_turned_all_day_keeps_its_changes_on_their_own_days(self):
+        paris = ZoneInfo(PARIS)
+        first = datetime(2026, 3, 28, 1, 30, tzinfo=paris)
+        series = self._series(
+            first.astimezone(UTC), "RRULE:FREQ=DAILY;COUNT=4", timezone=PARIS
+        )
+        # Read in UTC, the zone of the edit, both are on 29 March.
+        for day, title in ((29, "Demo"), (30, "Retro")):
+            self._edit(series, {"title": title}, first.replace(day=day))
+
+        with override_timezone("UTC"):
+            update_event(
+                series,
+                {
+                    "all_day": True,
+                    "start": datetime(2026, 3, 28, tzinfo=UTC),
+                    "end": datetime(2026, 3, 29, tzinfo=UTC),
+                },
+                self.user,
+                scope="all",
+            )
+
+        self.assertEqual(
+            self._shown(days=120),
+            [
+                ("Standup", "2026-03-28"),
+                ("Demo", "2026-03-29"),
+                ("Retro", "2026-03-30"),
+                ("Standup", "2026-03-31"),
+            ],
+        )
+
+    def test_two_slots_brought_to_one_instant_keep_one_change(self):
+        paris = ZoneInfo(PARIS)
+        first = datetime(2026, 3, 28, 2, tzinfo=paris)
+        series = self._series(
+            first.astimezone(UTC), "RRULE:FREQ=WEEKLY;BYHOUR=2,3", timezone=PARIS
+        )
+        self._edit(series, {"title": "Demo"}, first)
+        self._edit(series, {"title": "Retro"}, first.replace(hour=3))
+
+        # On 29 March 02:00 does not exist, and is 03:00.
+        update_event(series, {"start": first.replace(day=29)}, self.user, scope="all")
+
+        self.assertEqual(series.exceptions.get().title, "Demo")
 
     def test_a_slot_too_far_to_check_is_kept(self):
         hours = ",".join(map(str, range(24)))
@@ -855,6 +959,41 @@ class SplitAtTheFirstOccurrenceTests(SeriesTestCase):
         self._cancel(self.series, self.second, scope="future")
 
         self.assertEqual(self._starts(), ["01-06 09:00"])
+
+
+class SplitOfASeriesChangedSinceTests(SeriesTestCase):
+    """A calendar client moved the series between the read and the split."""
+
+    def setUp(self):
+        super().setUp()
+        self.first = datetime(2026, 1, 5, 9, tzinfo=UTC)
+        self.cut = self.first + timedelta(weeks=1)
+        stored = self._series(self.cut)
+        self.stale = Event.objects.get(pk=stored.pk)
+        Event.objects.filter(pk=stored.pk).update(
+            start=self.first, end=self.first + timedelta(hours=1)
+        )
+
+    def test_deleting_the_following_ones_keeps_the_earlier_one(self):
+        self._cancel(self.stale, self.cut, scope="future")
+        self.assertEqual(self._starts(), ["01-05 09:00"])
+
+    def test_editing_the_following_ones_keeps_the_earlier_one(self):
+        self._edit(self.stale, {"title": "Demo"}, self.cut, scope="future")
+        self.assertEqual(
+            self._shown(days=20),
+            [
+                ("Standup", "01-05 09:00"),
+                ("Demo", "01-12 09:00"),
+                ("Demo", "01-19 09:00"),
+            ],
+        )
+
+    def test_a_series_deleted_since_is_not_found(self):
+        Event.objects.filter(pk=self.stale.pk).delete()
+        with self.assertRaises(EventScopeError) as refused:
+            self._cancel(self.stale, self.cut, scope="future")
+        self.assertEqual(refused.exception.status_code, 404)
 
 
 class SplitHalvesTests(SeriesTestCase):

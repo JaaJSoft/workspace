@@ -4,8 +4,10 @@ from datetime import UTC, datetime, timedelta
 from workspace.common.logging import scrub
 
 from .services.recurrence_rule import (
+    CLOCK_SLACK,
     MAX_ITERATIONS,
     is_simple_stepping,
+    known_absent,
     parse,
     simple_stepping_frequency,
 )
@@ -157,29 +159,12 @@ def absent_slots(master, slots):
     a little less of it. A slot past that point is not reported here: it may
     well exist, and what is absent gets refused or deleted.
     """
-    awaited = sorted(slots)
-    if not awaited:
+    if not slots:
         return set()
     tz = event_timezone(master)
-    rule = parse(master.recurrence_rule, _anchor(master, awaited[0], tz), tz)
-    if rule is None:
-        return set()
-    absent = set()
-    awaited.reverse()
-    try:
-        for walked, dt in enumerate(rule):
-            if walked >= 2 * MAX_ITERATIONS:
-                return absent
-            occurrence = dt.astimezone(UTC)
-            while awaited and awaited[-1] < occurrence:
-                absent.add(awaited.pop())
-            while awaited and awaited[-1] == occurrence:
-                awaited.pop()
-            if not awaited:
-                return absent
-    except TypeError, ValueError, LookupError, OverflowError:
-        return absent
-    return absent.union(awaited)
+    floor = min(slots) - CLOCK_SLACK
+    rule = parse(master.recurrence_rule, _anchor(master, floor, tz), tz)
+    return known_absent(rule, slots) if rule is not None else set()
 
 
 def overlap_q(range_start, range_end):

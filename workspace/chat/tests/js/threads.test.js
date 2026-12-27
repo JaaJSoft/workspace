@@ -458,7 +458,7 @@ test('switching conversations closes the thread panel', async () => {
   Object.assign(app, {
     activeConversation: { uuid: 'c1' },
     messageBody: '',
-    pendingFiles: [],
+    clearAttachments() {},
     generatingConversations: new Set(),
     $nextTick: async (fn) => {
       if (fn) fn();

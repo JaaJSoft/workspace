@@ -28,7 +28,7 @@ function buildApp({ nearBottom, focusedMeanwhile = ROW }) {
   Object.assign(app, {
     refreshConversationList() {},
     messageBody: '',
-    pendingFiles: [],
+    clearAttachments() {},
     $nextTick: async (fn) => {
       if (fn) fn();
     },

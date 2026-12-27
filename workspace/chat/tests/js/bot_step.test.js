@@ -441,7 +441,7 @@ function buildAppWithConversations() {
     botCtx.chatBotMixin(),
     {
       activeConversation: null,
-      pendingFiles: [],
+      clearAttachments() {},
       $refs: {},
       $nextTick: async () => {},
       _isNearBottom: () => true,

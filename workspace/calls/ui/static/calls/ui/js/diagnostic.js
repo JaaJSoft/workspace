@@ -59,7 +59,7 @@
       stop() {
         run.abort();
         for (const step of this.steps) Object.assign(step, { status: 'pending', detail: '' });
-        Object.assign(this, { running: false, summary: '', level: null, hearing: false });
+        Object.assign(this, { running: false, summary: '', hearing: false });
       },
 
       async start() {
@@ -75,9 +75,9 @@
         const microphone = await this._testMicrophone(signal, report);
         const iceServers = (await callsApi.read('/ice-servers')) ?? [];
         if (signal.aborted) return;
-        await this._testNetwork(iceServers, report);
+        const accepted = await this._testNetwork(iceServers, report);
         if (signal.aborted) return;
-        const connected = await this._testCall({ iceServers, microphone, signal, report });
+        const connected = accepted && await this._testCall({ iceServers, microphone, signal, report });
         if (signal.aborted) return;
 
         this.running = false;
@@ -109,13 +109,22 @@
         return microphone;
       },
 
+      // Whether the browser takes the servers: it opens no connection at all
+      // with an address it cannot read, or a TURN server without credentials.
       async _testNetwork(iceServers, report) {
         report('network', 'running', gettext('Gathering ICE candidates...'));
-        const types = await candidateTypes(iceServers);
+        let types;
+        try {
+          types = await candidateTypes(iceServers);
+        } catch {
+          report('network', 'fail', gettext('ICE servers refused by the browser.'));
+          return false;
+        }
         if (types.has('relay')) report('network', 'pass', gettext('TURN reachable.'));
         else if (types.has('srflx')) report('network', 'pass', gettext('STUN reachable (no TURN).'));
         else if (types.has('host')) report('network', 'warn', gettext('Local network only.'));
         else report('network', 'fail', gettext('No candidates gathered.'));
+        return true;
       },
 
       // Whether the two ends reached each other.
@@ -154,9 +163,9 @@
           };
           signal.addEventListener('abort', () => {
             route = () => {};
-            clearTimeout(timer);
             caller.close();
             callee.close();
+            finish(false);
           });
           callee.connect('caller', false);
           caller.connect('callee', true);
@@ -177,6 +186,7 @@
         signal.addEventListener('abort', () => {
           clearInterval(timer);
           audio.close();
+          this.level = null;
           this.$refs.monitor.srcObject = null;
         });
       },

@@ -13,6 +13,6 @@ window.callsApi = {
   // What is at `path`, null when it cannot be read.
   async read(path) {
     const response = await callsApi.send(path, { method: 'GET' });
-    return response?.ok ? response.json() : null;
+    return response?.ok ? response.json().catch(() => null) : null;
   },
 };

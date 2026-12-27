@@ -41,11 +41,17 @@ test('a request nobody answered has no answer, and does not throw', async () => 
   assert.equal(await api.read('/ice-servers'), null);
 });
 
-test('reading gives what is there, null when it is refused', async () => {
-  const answers = { '/api/v1/calls/c1': { ok: true, json: async () => ({ uuid: 'c1' }) }, '/api/v1/calls/c2': { ok: false } };
+test('reading gives what is there, null when it is refused or makes no sense', async () => {
+  const answers = {
+    '/api/v1/calls/c1': { ok: true, json: async () => ({ uuid: 'c1' }) },
+    '/api/v1/calls/c2': { ok: false },
+    // A page a proxy put in the way.
+    '/api/v1/calls/c3': { ok: true, json: async () => JSON.parse('<html>') },
+  };
   const { api, requests } = build(async (url) => answers[url]);
 
   assert.deepStrictEqual(await api.read('/c1'), { uuid: 'c1' });
   assert.equal(await api.read('/c2'), null);
+  assert.equal(await api.read('/c3'), null);
   assert.equal(requests[0].method, 'GET');
 });

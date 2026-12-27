@@ -68,6 +68,9 @@ CHAT_CALL_TURN_USERNAME=workspace
 CHAT_CALL_TURN_CREDENTIAL=...
 ```
 
+A TURN server without credentials makes browsers refuse the whole list, and
+no call connects. The connection diagnostic says so.
+
 ### API
 
 All endpoints are under `/api/v1/calls`. See the [Swagger UI](/api/schema/swagger-ui).

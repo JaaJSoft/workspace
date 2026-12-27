@@ -24,9 +24,10 @@ const someone = (uuid, mediaState = {}) => ({
 
 const answer = (status, body) => ({ ok: status < 400, status, json: async () => body });
 
-// The page of participant p2. `others` are in the call when it comes in, and
-// `answers` replaces what the server says to a path.
-function build({ others = [], answers = {}, devices = {}, sounds = true } = {}) {
+// The page of participant p2. `others` are in the call when it comes in,
+// `answers` replaces what the server says to a path, and the browser refuses
+// every connection unless `connects`.
+function build({ others = [], answers = {}, devices = {}, sounds = true, connects = true } = {}) {
   const seen = {
     requests: [], mesh: [], cues: [], alerts: [], captured: [],
     volume: 0,
@@ -81,7 +82,10 @@ function build({ others = [], answers = {}, devices = {}, sounds = true } = {}) 
         seen.connection = options;
       }
 
-      connect(uuid, leads) { seen.mesh.push(['connect', uuid, leads]); }
+      connect(uuid, leads) {
+        if (!connects) throw new Error('refused');
+        seen.mesh.push(['connect', uuid, leads]);
+      }
 
       receive(uuid, signal) { seen.mesh.push(['receive', uuid, signal]); }
 
@@ -167,6 +171,19 @@ test('a page that cannot read the call it came into leaves it', async () => {
   assert.equal(page.stage, 'out');
   assert.equal(page.why, 'Could not join the call.');
   assert.equal(seen.sent('/participants/p2')[0].method, 'DELETE');
+});
+
+test('whatever breaks on the way in, the page says so and holds nothing', async () => {
+  const cutShort = { ok: true, status: 201, json: async () => JSON.parse('{"uuid":') };
+  for (const broken of [
+    { answers: { '/call-1/participants': () => cutShort } },
+    { others: [someone('p1')], connects: false },
+  ]) {
+    const { page, seen } = await enter(broken);
+    assert.equal(page.stage, 'out');
+    assert.equal(page.why, 'Could not join the call.');
+    assert.equal(seen.captured[0].stopped, true);
+  }
 });
 
 test('coming in again after leaving starts from nothing', async () => {

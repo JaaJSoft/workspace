@@ -11,10 +11,13 @@ const { FakeStream, FakeTrack, settled } = require('./rtc');
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'setInterval'] }));
 afterEach(() => mock.timers.reset());
 
-// `candidates` are the types of those the browser finds. The server sends a
-// signal back unless `relays` is false, and the two ends reach each other
-// unless `connects` is.
-function build({ candidates = ['host', 'srflx'], refused = false, relays = true, connects = true } = {}) {
+// `candidates` are the types of those the browser finds, when it takes the ICE
+// servers: it refuses them if `accepts` is false. The server sends a signal back
+// unless `relays` is false, and the two ends reach each other unless `connects`
+// is.
+function build({
+  candidates = ['host', 'srflx'], refused = false, accepts = true, relays = true, connects = true,
+} = {}) {
   const seen = { microphones: [], meshes: [], signals: [], contexts: [] };
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
@@ -47,6 +50,10 @@ function build({ candidates = ['host', 'srflx'], refused = false, relays = true,
     },
     audioLevelOf: () => () => 0.125,
     RTCPeerConnection: class {
+      constructor() {
+        if (!accepts) throw new Error('refused');
+      }
+
       createDataChannel() {}
 
       async createOffer() { return {}; }
@@ -75,14 +82,13 @@ function build({ candidates = ['host', 'srflx'], refused = false, relays = true,
         if (leads) this.send(uuid, 'offer');
       }
 
+      // What the other end sends is announced by its description, whether or
+      // not the two ever reach each other.
       receive(uuid, signal) {
         this.received.push(signal);
+        this.onStream(uuid, new FakeStream([new FakeTrack('audio')]));
         if (signal === 'offer') this.send(uuid, 'answer');
-        if (signal !== 'answer' || !connects) return;
-        for (const mesh of seen.meshes.slice(-2)) {
-          mesh.onStream('other', new FakeStream([new FakeTrack('audio')]));
-          mesh.onConnected('other');
-        }
+        else if (connects) seen.meshes.slice(-2).forEach((mesh) => mesh.onConnected(uuid));
       }
 
       close() { this.closed = true; }
@@ -148,6 +154,18 @@ test('calls that work with something amiss are said to need attention', async ()
   assert.match(app.summary, /some checks need attention/);
 });
 
+test('ICE servers the browser refuses are named, and no call is tried', async () => {
+  const { app, seen, statuses } = build({ accepts: false });
+
+  await app.start();
+
+  assert.deepStrictEqual(statuses(), ['pass', 'fail', 'pending']);
+  assert.equal(app.steps[1].detail, 'ICE servers refused by the browser.');
+  assert.match(app.summary, /^Connection problem detected/);
+  assert.equal(app.running, false);
+  assert.equal(seen.microphones[0].stopped, true);
+});
+
 test('a refused microphone does not stop the rest of the test', async () => {
   const { app, statuses } = build({ refused: true });
 
@@ -181,12 +199,13 @@ test('a server that answers over a network that lets nothing through is another 
   await testing;
 
   assert.match(app.steps[2].detail, /^Server relay OK, but the media connection timed out/);
+  assert.equal(app.level, null, 'there is nothing to hear');
 });
 
 test('a dialog closed half way reports nothing more', async () => {
   const { app, seen, statuses } = build({ relays: false });
 
-  const testing = app.start();
+  app.start();
   await settled();
   app.stop();
   mock.timers.tick(25000);
@@ -196,7 +215,6 @@ test('a dialog closed half way reports nothing more', async () => {
   assert.equal(app.summary, '');
   assert.equal(app.running, false);
   assert.equal(seen.microphones[0].stopped, true);
-  void testing;
 });
 
 test('the signals of an earlier run are not taken for those of this one', async () => {

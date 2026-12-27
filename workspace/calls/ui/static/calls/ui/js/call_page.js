@@ -12,6 +12,7 @@
   const CAMERA = { video: { width: { ideal: 1280 }, height: { ideal: 720 } } };
   // Held by `pinned` once someone asked for everyone alike.
   const NOBODY = 'nobody';
+  const NOT_JOINED = gettext('Could not join the call.');
 
   // What the page holds of the call it is in.
   function emptyCall() {
@@ -70,12 +71,11 @@
 
       join() {
         this.stage = 'joining';
-        entered = this._enter();
+        entered = this._enter().catch(() => this.leave(NOT_JOINED));
         return entered;
       },
 
       async _enter() {
-        const failure = gettext('Could not join the call.');
         try {
           microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch {
@@ -87,7 +87,7 @@
         audio.resume();
         const entry = await callsApi.send(`/${callUuid}/participants`);
         if (!entry?.ok) {
-          this.leave(await apiErrorFrom(entry, failure));
+          this.leave(await apiErrorFrom(entry, NOT_JOINED));
           return;
         }
         this.me = (await entry.json()).uuid;
@@ -96,7 +96,7 @@
           callsApi.read('/ice-servers'),
         ]);
         if (!call || !iceServers) {
-          this.leave(failure);
+          this.leave(NOT_JOINED);
           return;
         }
 

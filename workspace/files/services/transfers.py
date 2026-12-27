@@ -23,6 +23,7 @@ from .names import (
     available_file_name,
     find_name_conflict,
     find_node_conflict,
+    is_below,
 )
 from .quota import check_write_allowed, subtree_bytes
 from .refusals import (
@@ -64,11 +65,7 @@ TransferResult = namedtuple("TransferResult", "outcome node left_out", defaults=
 def _require_target(user, node, parent):
     require_destination(user, parent)
     if parent is not None and node.node_type == File.NodeType.FOLDER:
-        # ``path`` is denormalized and may still be None on a folder created
-        # a moment ago.
-        node_path = node.path
-        parent_path = parent.path
-        if parent.pk == node.pk or parent_path.startswith(f"{node_path}/"):
+        if parent.pk == node.pk or is_below(parent, node):
             raise Refused(Refusal.INTO_ITSELF)
 
 

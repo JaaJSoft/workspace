@@ -73,6 +73,74 @@ class TransferFixture(TestCase):
         return caught.exception
 
 
+class SamePathInAnotherTreeTests(IsolatedMediaRootMixin, TransferFixture):
+    """A path names one folder per tree: a user's own, and each group's."""
+
+    def setUp(self):
+        super().setUp()
+        self.team = Group.objects.create(name="Team")
+        self.alice.groups.add(self.team)
+        self.shared = tree.create_folder(self.alice, "Team", group=self.team)
+        self.shared_sub = tree.create_folder(self.alice, "Sub", parent=self.shared)
+        _file(self.alice, "theirs.txt", self.shared_sub, b"group")
+        self.own = tree.create_folder(self.alice, "Team")
+        self.own_sub = tree.create_folder(self.alice, "Sub", parent=self.own)
+        self.mine = _file(self.alice, "mine.txt", self.own_sub, b"personal")
+
+    def _member(self, folder, *names):
+        for name in names:
+            folder = File.objects.get(parent=folder, name=name, deleted_at__isnull=True)
+        return folder
+
+    def test_a_folder_is_copied_below_the_group_folder_of_the_same_path(self):
+        result = copy_item(self.alice, self.own, self.shared_sub)
+
+        self.assertEqual(result.outcome, Outcome.DONE)
+        self.assertEqual(_names(self.shared_sub), ["Team", "theirs.txt"])
+        copied = self._member(self.shared_sub, "Team", "Sub", "mine.txt")
+        self.assertEqual(copied.path, "Team/Sub/Team/Sub/mine.txt")
+        self.assertEqual(copied.group_id, self.team.pk)
+        self.assertEqual(_bytes(copied), b"personal")
+        self.assertEqual(_bytes(self.mine), b"personal")
+
+    def test_a_folder_moves_below_the_group_folder_of_the_same_path(self):
+        result = move_item(self.alice, self.own, self.shared_sub)
+
+        self.assertEqual(result.outcome, Outcome.DONE)
+        self.assertEqual(_names(self.shared_sub), ["Team", "theirs.txt"])
+        self.assertEqual(_bytes(self.mine), b"personal")
+        self.assertEqual(self.mine.path, "Team/Sub/Team/Sub/mine.txt")
+        self.assertEqual(self.mine.group_id, self.team.pk)
+        theirs = self._member(self.shared_sub, "theirs.txt")
+        self.assertEqual(theirs.path, "Team/Sub/theirs.txt")
+        self.assertEqual(_bytes(theirs), b"group")
+
+    def test_a_group_folder_moves_below_the_personal_folder_of_the_same_path(self):
+        inner = tree.create_folder(self.alice, "Inner", parent=self.own_sub)
+
+        result = move_item(self.alice, self.shared_sub, inner)
+
+        self.assertEqual(result.outcome, Outcome.DONE)
+        self.assertEqual(_names(self.shared), [])
+        theirs = self._member(inner, "Sub", "theirs.txt")
+        self.assertEqual(theirs.path, "Team/Sub/Inner/Sub/theirs.txt")
+        self.assertIsNone(theirs.group_id)
+        self.assertEqual(_bytes(theirs), b"group")
+        self.assertEqual(_bytes(self.mine), b"personal")
+        self.assertEqual(self.mine.path, "Team/Sub/mine.txt")
+
+    def test_a_group_folder_still_cannot_go_into_itself(self):
+        self.bob.groups.add(self.team)
+        # Another member's folder, in the tree of the group all the same.
+        inner = tree.create_folder(self.bob, "Inner", parent=self.shared_sub)
+
+        for transfer in (copy_item, move_item):
+            with self.subTest(transfer.__name__):
+                self.assertRefused(
+                    Refusal.INTO_ITSELF, transfer, self.alice, self.shared_sub, inner
+                )
+
+
 class CopyItemTests(TransferFixture):
     def test_a_copy_is_a_new_row_with_its_own_blob(self):
         result = copy_item(self.alice, self.report, self.dst)

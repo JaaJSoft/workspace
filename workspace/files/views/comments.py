@@ -13,9 +13,9 @@ from workspace.users.serializers import UserSummarySerializer
 from ..models import FileComment
 from ..serializers import FileCommentSerializer
 from ..services.comments import (
+    edit_comment,
     mentionable_users,
     notify_comment_added,
-    notify_comment_edited,
 )
 from .context import NodeMixin, reachable_node
 
@@ -113,14 +113,12 @@ class FileCommentDetailView(GenericAPIView):
             context={**self.get_serializer_context(), **_mentions(audience)},
         )
         serializer.is_valid(raise_exception=True)
-        old_body = comment.body
-        if "body" in serializer.validated_data:
-            comment.body = serializer.validated_data["body"]
-            comment.edited_at = timezone.now()
-            comment.save(update_fields=["body", "edited_at"])
-            notify_comment_edited(
-                comment.file, request.user, old_body, comment.body, audience=audience
-            )
+        edit_comment(
+            comment,
+            serializer.validated_data.get("body", comment.body),
+            actor=request.user,
+            audience=audience,
+        )
         return Response(serializer.data)
 
     @extend_schema(

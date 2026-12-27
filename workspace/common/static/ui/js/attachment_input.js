@@ -90,11 +90,25 @@ window.attachmentInputMixin = function attachmentInputMixin(opts = {}) {
     },
 
     clearAttachments() {
-      for (const f of this.pendingFiles) {
+      this.dropAttachments(this.stagedAttachments());
+    },
+
+    // What is staged right now. Handed back to dropAttachments() once sent,
+    // it leaves alone whatever was staged while the request was running.
+    stagedAttachments() {
+      return {
+        files: Array.from(this.pendingFiles),
+        pickedFiles: Array.from(this.pendingPickedFiles),
+      };
+    },
+
+    dropAttachments({ files, pickedFiles }) {
+      for (const f of files) {
         if (f._preview) URL.revokeObjectURL(f._preview);
       }
-      this.pendingFiles = [];
-      this.pendingPickedFiles = [];
+      this.pendingFiles = this.pendingFiles.filter((f) => !files.includes(f));
+      // By entry, not by uuid: the same file may have been picked again since.
+      this.pendingPickedFiles = this.pendingPickedFiles.filter((f) => !pickedFiles.includes(f));
     },
 
     appendAttachmentsTo(formData, filesKey = 'files', uuidsKey = 'file_uuids') {

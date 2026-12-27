@@ -232,7 +232,16 @@ class BoardViewTests(SettingsCleanupMixin, ProjectTestMixin, TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("members_data", response.context)
-        self.assertNotIn("statuses_data", response.context)
+
+    def test_content_swap_carries_the_current_columns(self):
+        # The new-task dialog sits outside the swap and lists them.
+        self.project.statuses.create(name="Review", category="active", position=9)
+        self.client.force_login(self.member)
+        response = self.client.get(
+            f"/projects/{self.project.uuid}/board", HTTP_X_ALPINE_REQUEST="1"
+        )
+        self.assertContains(response, 'id="statuses-data"')
+        self.assertIn("Review", [s["name"] for s in response.context["statuses_data"]])
 
     def test_outsider_gets_404(self):
         self.client.force_login(self.outsider)
@@ -873,8 +882,7 @@ class AllTasksViewTests(SettingsCleanupMixin, ProjectTestMixin, TestCase):
         self.client.force_login(self.member)
         response = self.client.get(f"/projects/{self.project.uuid}/tasks")
         self.assertContains(response, "All statuses")
-        for status in self.project.statuses.all():
-            self.assertContains(response, f"filters.status = '{escapejs(status.uuid)}'")
+        self.assertContains(response, "filters.status = status.uuid")
         response = self.client.get(f"/projects/{self.project.uuid}/backlog")
         self.assertNotContains(response, "All statuses")
         response = self.client.get(f"/projects/{self.project.uuid}/board")

@@ -467,6 +467,7 @@ test('projectEpics.toggleClosed flips the flag through the API', async () => {
     return { json: async () => ({}) };
   };
   c.epics = [];
+  c.loaded = true;
   const epic = { uuid: 'e1', name: 'Launch', color: '', is_closed: false, target_date: null };
   c.items = [epic];
   await c.toggleClosed(epic);
@@ -478,7 +479,6 @@ test('projectEpics.toggleClosed flips the flag through the API', async () => {
     color: '',
     is_closed: true,
     target_date: null,
-    display_date: '',
   });
 });
 
@@ -725,15 +725,16 @@ test('projectEpics.setTargetDate patches and syncs, clears on empty', async () =
     return { json: async () => ({}) };
   };
   c.epics = [];
+  c.loaded = true;
   const epic = { uuid: 'e1', name: 'Launch', target_date: '2026-10-01', is_closed: false };
   c.items = [epic];
-  await c.setTargetDate(epic, '2026-10-01');
+  await c.setTargetDate(epic, { value: '2026-10-01' });
   assert.equal(calls.length, 0);
-  await c.setTargetDate(epic, '2026-10-15');
+  await c.setTargetDate(epic, { value: '2026-10-15' });
   assert.deepStrictEqual(calls[0], ['/api/v1/projects/epics/e1', { target_date: '2026-10-15' }]);
   assert.equal(epic.target_date, '2026-10-15');
   assert.equal(c.epics[0].target_date, '2026-10-15');
-  await c.setTargetDate(epic, '');
+  await c.setTargetDate(epic, { value: '' });
   assert.deepStrictEqual(calls[1], ['/api/v1/projects/epics/e1', { target_date: null }]);
   assert.equal(epic.target_date, null);
 });
@@ -765,7 +766,7 @@ test('projectEpics.setTargetDate re-sorts the list', async () => {
   // back to the front - proving setTargetDate actually re-sorts rather
   // than leaving the array's insertion order alone.
   c.items = [beta, alpha];
-  await c.setTargetDate(alpha, '2026-10-01');
+  await c.setTargetDate(alpha, { value: '2026-10-01' });
   assert.deepStrictEqual(
     c.items.map((e) => e.uuid),
     ['e1', 'e2']
@@ -997,3 +998,164 @@ for (const factory of SECTIONS) {
     assert.equal(await refusalMessage(loaded, factory), 'Request failed.');
   });
 }
+
+test('a refused target date gives the input its stored date back', async () => {
+  for (const stored of ['2026-10-01', null]) {
+    const c = ctx().projectEpics({ apiBase: '/x' });
+    c.request = async () => { throw new Error('This project is archived.'); };
+    const epic = { uuid: 'e1', name: 'Launch', target_date: stored };
+    const input = { value: '2026-10-15' };
+    await c.setTargetDate(epic, input);
+    assert.equal(input.value, stored || '');
+    assert.equal(epic.target_date, stored);
+    assert.equal(c.error, 'This project is archived.');
+  }
+});
+
+test('a refused target date leaves alone a date typed since', async () => {
+  const c = ctx().projectEpics({ apiBase: '/x' });
+  const input = { value: '2026-10-15' };
+  c.request = async () => {
+    input.value = '2026-11-20';
+    throw new Error('boom');
+  };
+  await c.setTargetDate({ uuid: 'e1', target_date: null }, input);
+  assert.equal(input.value, '2026-11-20');
+});
+
+test('a column change hands its colour to the board', async () => {
+  const c = ctx().projectColumns({ apiBase: '/x' });
+  const column = { uuid: 'a', name: 'To do', category: 'active', color: '#111111' };
+  c.columns = [column];
+  c.request = async () => {};
+  c.syncBoardStatuses();
+  assert.equal(c.statuses[0].color, '#111111');
+  await c.setColor(column, '#222222');
+  assert.deepStrictEqual({ ...c.statuses[0] }, {
+    uuid: 'a', name: 'To do', category: 'active', color: '#222222',
+  });
+});
+
+// [component, the board's list it feeds, its add, the message of a failed load]
+const LOADED_SECTIONS = [
+  ['projectLabels', 'labels', 'addLabel', 'Could not load labels.'],
+  ['projectEpics', 'epics', 'addEpic', 'Could not load epics.'],
+];
+
+for (const [component, list, add, failure] of LOADED_SECTIONS) {
+  const old = { uuid: 'x1', name: 'Old', color: '', target_date: null, is_closed: false };
+  const created = { ...old, uuid: 'x2', name: 'New' };
+
+  const section = async (gets) => {
+    const c = settingsWith({
+      fetch: async (url, options) =>
+        options
+          ? { ok: true, json: async () => created }
+          : gets.shift() || { ok: false, status: 500, json: async () => ({}) },
+    })[component]({ apiBase: '/x' });
+    c[list] = [old];
+    await c.init();
+    return c;
+  };
+
+  test(`${component} says its list could not be loaded, and reads it again on an add`, async () => {
+    const c = await section([
+      { ok: false, status: 500, json: async () => ({}) },
+      { ok: true, json: async () => [old, created] },
+    ]);
+    assert.equal(c.error, failure);
+    assert.equal(c.loaded, false);
+    await c[add]();
+    assert.equal(c.error, '');
+    assert.deepStrictEqual(Array.from(c[list], (row) => row.uuid).sort(), ['x1', 'x2']);
+  });
+
+  test(`${component} never replaces the board's list with rows it did not load`, async () => {
+    const c = await section([]);
+    await c[add]();
+    assert.equal(c.error, failure);
+    assert.deepStrictEqual(Array.from(c[list], (row) => row.uuid), ['x1']);
+  });
+}
+
+// [component, what holds the open editor, its opening, its save, the row's field, the draft]
+const INLINE_EDITORS = [
+  ['projectColumns', 'editing', 'startEdit', 'saveEdit', 'name', 'editName'],
+  ['projectLabels', 'editing', 'startEdit', 'saveEdit', 'name', 'editName'],
+  ['projectEpics', 'editing', 'startEdit', 'saveEdit', 'name', 'editName'],
+  ['projectEpics', 'editingDesc', 'startDescEdit', 'saveDescEdit', 'description', 'descDraft'],
+  ['projectSprints', 'editing', 'startEdit', 'saveEdit', 'name', 'editName'],
+  ['projectSprints', 'editingGoal', 'startGoalEdit', 'saveGoalEdit', 'goal', 'goalDraft'],
+];
+
+for (const [component, editor, start, save, field, draft] of INLINE_EDITORS) {
+  test(`${component}.${save} leaves the editor opened meanwhile alone`, async () => {
+    const c = ctx()[component]({ apiBase: '/x' });
+    let answer;
+    c.request = () => new Promise((resolve) => (answer = resolve));
+    const first = { uuid: 'a', [field]: 'First' };
+    const second = { uuid: 'b', [field]: 'Second' };
+    c[start](first);
+    c[draft] = 'First, renamed';
+    const saving = c[save](first);
+    c[start](second);
+    c[draft] = 'Second, half-ty';
+    answer();
+    await saving;
+    assert.equal(first[field], 'First, renamed');
+    assert.equal(c[editor], 'b');
+    assert.equal(c[draft], 'Second, half-ty');
+  });
+}
+
+test('epics wait for the open editor to close before they are sorted again', async () => {
+  const c = ctx().projectEpics({ apiBase: '/x' });
+  const alpha = { uuid: 'a', name: 'Alpha' };
+  const beta = { uuid: 'b', name: 'Beta' };
+  c.items = [alpha, beta];
+  c.request = async () => c.startEdit(beta);
+  c.startEdit(alpha);
+  c.editName = 'Zulu';
+  await c.saveEdit(alpha);
+  assert.deepStrictEqual(Array.from(c.items, (e) => e.name), ['Zulu', 'Beta']);
+  c.closeEdit(beta, 'editing');
+  assert.deepStrictEqual(Array.from(c.items, (e) => e.name), ['Beta', 'Zulu']);
+});
+
+// [the first editor: its opening, its save, its draft, then the one opened meanwhile]
+const EPIC_EDITORS = [
+  ['startEdit', 'saveEdit', 'editName', 'startDescEdit', 'editingDesc', 'descDraft'],
+  ['startDescEdit', 'saveDescEdit', 'descDraft', 'startEdit', 'editing', 'editName'],
+];
+
+for (const [start, save, draft, startOther, otherEditor, otherDraft] of EPIC_EDITORS) {
+  test(`projectEpics.${save} leaves the other editor of the same epic open`, async () => {
+    const c = ctx().projectEpics({ apiBase: '/x' });
+    let answer;
+    c.request = () => new Promise((resolve) => (answer = resolve));
+    const epic = { uuid: 'a', name: 'Launch', description: 'Soon' };
+    c[start](epic);
+    c[draft] = 'Changed';
+    const saving = c[save](epic);
+    c[startOther](epic);
+    c[otherDraft] = 'half-ty';
+    answer();
+    await saving;
+    assert.equal(c[otherEditor], 'a');
+    assert.equal(c[otherDraft], 'half-ty');
+  });
+}
+
+test('a refused sprint date gives the input its stored date back', async () => {
+  for (const field of ['start_date', 'end_date']) {
+    const c = ctx().projectSprints({ apiBase: '/x' });
+    c.request = async () => { throw new Error('Request failed.'); };
+    const sprint = { uuid: 's1', start_date: '2026-10-01', end_date: '2026-10-14' };
+    const stored = sprint[field];
+    const input = { value: '2026-12-25' };
+    await c.setDate(sprint, field, input);
+    assert.equal(input.value, stored);
+    assert.equal(sprint[field], stored);
+    assert.equal(c.error, 'Request failed.');
+  }
+});

@@ -2308,13 +2308,6 @@ msgstr "Un tableau en flux continu où chaque colonne est toujours visible."
 msgid "Timeboxed sprints; the board shows one sprint at a time."
 msgstr "Des sprints à durée fixe ; le tableau affiche un sprint à la fois."
 
-#. Translators: a PHP-style date format (Django's date filter) for an
-#. epic's target date in a picker, e.g. "Oct 03".
-#: ui/views.py
-msgctxt "epic target date"
-msgid "M d"
-msgstr "j N"
-
 #: ui/views.py
 msgctxt "timeline scale"
 msgid "Week"

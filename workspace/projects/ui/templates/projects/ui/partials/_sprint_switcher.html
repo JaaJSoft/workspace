@@ -77,7 +77,7 @@ Params:
             <a
               href="{{ base_url }}"
               x-target.push="project-content"
-              class="{% if not selected %}active{% endif %}"
+              class="{% if not selected %}menu-active{% endif %}"
               @click="document.activeElement.blur()"
             >
               {% translate "Whole backlog" %}
@@ -87,7 +87,7 @@ Params:
             <a
               href="{{ base_url }}?sprint=none"
               x-target.push="project-content"
-              class="{% if selected == 'none' %}active{% endif %}"
+              class="{% if selected == 'none' %}menu-active{% endif %}"
               @click="document.activeElement.blur()"
             >
               {% translate "Unplanned" context "sprint scope" %}
@@ -103,7 +103,7 @@ Params:
             <a
               href="{{ base_url }}?sprint={{ s.uuid }}"
               x-target.push="project-content"
-              class="{% if selected.uuid == s.uuid %}active{% endif %}"
+              class="{% if selected.uuid == s.uuid %}menu-active{% endif %}"
               @click="document.activeElement.blur()"
             >
               <span class="truncate flex-1">{{ s.name }}</span>

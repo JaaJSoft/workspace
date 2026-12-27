@@ -171,7 +171,7 @@ menus without a reload.
                   type="date"
                   class="input input-xs w-auto"
                   :value="sprint.start_date || ''"
-                  {% if writable %}@change="setDate(sprint, 'start_date', $event.target.value)"{% else %}disabled{% endif %}
+                  {% if writable %}@change="setDate(sprint, 'start_date', $event.target)"{% else %}disabled{% endif %}
                 />
               </label>
               <label class="flex items-center gap-1">
@@ -180,7 +180,7 @@ menus without a reload.
                   type="date"
                   class="input input-xs w-auto"
                   :value="sprint.end_date || ''"
-                  {% if writable %}@change="setDate(sprint, 'end_date', $event.target.value)"{% else %}disabled{% endif %}
+                  {% if writable %}@change="setDate(sprint, 'end_date', $event.target)"{% else %}disabled{% endif %}
                 />
               </label>
             </div>

@@ -191,6 +191,13 @@ function taskFilterUrl(href, filters) {
   return url.pathname + url.search;
 }
 
+const PROJECT_VIEWS = ['board', 'backlog', 'tasks', 'timeline', 'analytics', 'settings'];
+
+// The view a project URL names; the bare project URL is its overview.
+function viewFromPath(path) {
+  return PROJECT_VIEWS.find((view) => path.endsWith('/' + view)) || 'overview';
+}
+
 // Swap targets that replace #task-collection, see collectionLoading.
 const COLLECTION_SWAP_TARGETS = ['task-collection', 'project-content'];
 
@@ -255,6 +262,18 @@ function keepScroll(root) {
 function afterMount(fn) {
   (window.requestAnimationFrame || setTimeout)(fn);
 }
+
+// An epic's target date as the pickers and the settings show it ("Oct 3").
+// A calendar day, not an instant: read and written in UTC, it stays that day.
+function epicDateLabel(epic) {
+  if (!epic.target_date) return '';
+  return new Date(epic.target_date).toLocaleDateString(window.getUserLocale(), {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+window.epicDateLabel = epicDateLabel;
 
 function emptyTaskForm() {
   return {
@@ -463,6 +482,13 @@ function projectBoard(config) {
   // The dragged card and the slot it left, to put it back when the drag is
   // cancelled. Kept out of the component: Alpine has nothing to track here.
   let dragOrigin = null;
+  // The moves the server did not take, until undone, and for each card the
+  // number of the last move it did take: that one settles the earlier ones.
+  const unsavedMoves = [];
+  const savedMoves = new WeakMap();
+  let moveCount = 0;
+  // The island the statuses were last read from, see syncStatuses().
+  let statusesIsland = null;
   return {
     currentView: config.view || 'board',
     ...window.sidebarPreference.drawerMixin('projects'),
@@ -478,7 +504,6 @@ function projectBoard(config) {
     _taskDialogOpenings: window.latestOnly(),
     // Each drop's refresh would render the server's order as of that
     // reorder, over the optimistic DOM of any drop made since.
-    _reorders: window.latestOnly(),
     statuses: [],
     members: [],
     labels: [],
@@ -534,9 +559,7 @@ function projectBoard(config) {
     _ordersInFlight: 0,
 
     init() {
-      this.statuses = JSON.parse(
-        document.getElementById('statuses-data').textContent
-      );
+      this.syncStatuses();
       this.members = JSON.parse(
         document.getElementById('members-data').textContent
       );
@@ -551,6 +574,9 @@ function projectBoard(config) {
       );
       this.filters = taskFiltersFromUrl(window.location.href);
       this.syncSidebarCounts();
+      // A shared link names its task by reference (?task=KEY-42), which only
+      // the server resolves: onRestore reads a uuid.
+      this.ensureTaskParam();
       this.$watch('selected', () => this.scheduleBulkActions());
 
       // Catch up on board changes made elsewhere while the stream was down
@@ -597,12 +623,25 @@ function projectBoard(config) {
           if (!this._collectionSwapPending()) this.collectionLoading = false;
         });
       });
+      // A request that got no answer fires no event at all: alpine-ajax
+      // only releases its target, still on the page. A swap that lands
+      // releases a target it has already replaced.
+      new MutationObserver((records) => {
+        const abandoned = records.some(
+          ({ target }) =>
+            target.isConnected &&
+            COLLECTION_SWAP_TARGETS.includes(target.id) &&
+            !target.hasAttribute('aria-busy')
+        );
+        if (abandoned && !this._collectionSwapPending()) this._onSwapAbandoned();
+      }).observe(document.body, { subtree: true, attributeFilter: ['aria-busy'] });
       // The fragment that landed is bound: #task-collection announces
       // itself after a filter swap, #project-content after a content swap
       // (an overview or settings fragment has no collection to do it).
       window.addEventListener('project-fragment-bound', () => {
         this.collectionLoading = false;
         this.syncSidebarCounts();
+        this.syncStatuses();
         this._recheckSelection();
         // A change announced while this fragment was loading may be newer.
         this._scheduleRemoteChanges();
@@ -701,6 +740,23 @@ function projectBoard(config) {
     syncSidebarCounts() {
       const island = document.getElementById('project-sidebar-counts');
       if (island) this.sidebarCounts = JSON.parse(island.textContent);
+    },
+
+    // The columns as the content on screen was rendered with. The status
+    // lists of the task dialog and of the panel are outside that content.
+    syncStatuses() {
+      const island = document.getElementById('statuses-data');
+      // A filter swap leaves the island in place: read again, it would undo
+      // what the panel or the settings have brought since.
+      if (!island || island === statusesIsland) return;
+      statusesIsland = island;
+      this.statuses = JSON.parse(island.textContent);
+    },
+
+    // The content on screen stays: so does the view the drawer shows.
+    _onSwapAbandoned() {
+      this.collectionLoading = false;
+      this.currentView = viewFromPath(window.location.pathname);
     },
 
     _collectionSwapPending() {
@@ -840,27 +896,44 @@ function projectBoard(config) {
       if (list === origin.list && card.nextElementSibling === origin.next) {
         return;
       }
-      await this.saveOrder(statusUuid, listOrder(list), landAnimation(card));
+      await this.saveOrder(statusUuid, listOrder(list), landAnimation(card), origin);
     },
 
-    async saveOrder(statusUuid, order, landed = null) {
-      const reorder = this._reorders.start();
+    async saveOrder(statusUuid, order, landed = null, origin = null) {
+      const move = { ...origin, number: ++moveCount };
       this._ordersInFlight += 1;
+      let refusal = null;
       try {
         const resp = await fetch(config.apiBase + '/tasks/reorder', {
           method: 'POST',
           headers: this.headers(),
           body: JSON.stringify({ status: statusUuid, uuids: order }),
         });
-        if (!resp.ok) throw new Error('Reorder failed');
+        if (!resp.ok) {
+          refusal = await window.apiErrorFrom(resp, gettext('Could not save the new order.'));
+        }
       } catch (e) {
-        // On failure, refresh in finally restores server truth
-      } finally {
-        // The refresh replaces the cards: it would cut a landing short.
-        if (landed) await landed;
-        this._ordersInFlight -= 1;
-        if (reorder.isCurrent()) this.refresh();
+        refusal = gettext('Could not save the new order.');
       }
+      // The refresh replaces the cards: it would cut a landing short.
+      if (landed) await landed;
+      this._ordersInFlight -= 1;
+      if (refusal) {
+        if (window.AppAlert) AppAlert.error(refusal);
+        if (origin) unsavedMoves.push(move);
+      } else if (origin) {
+        savedMoves.set(move.card, Math.max(move.number, savedMoves.get(move.card) || 0));
+      }
+      // Moves answer in any order: what to undo is known once all have.
+      if (this._ordersInFlight) return;
+      // Last move first, each into the slot it left. The refresh shows the
+      // server's order, but offline it never lands.
+      unsavedMoves
+        .splice(0)
+        .filter(({ card, number }) => number > (savedMoves.get(card) || 0))
+        .sort((a, b) => b.number - a.number)
+        .forEach((unsaved) => this._restoreDragged(unsaved));
+      this.refresh();
     },
 
     refreshContent() {
@@ -897,7 +970,7 @@ function projectBoard(config) {
         })
       )
         .then(() => afterMount(restoreScroll))
-        // alpine-ajax reports a failure as ajax:error, which drops the veil.
+        // The content on screen stays, see _onSwapAbandoned().
         .catch(() => {});
     },
 
@@ -1067,14 +1140,18 @@ function projectBoard(config) {
       return p ? p.label : this.filters.priority;
     },
 
-    filterStatusName() {
-      const s = this.statuses.find((x) => x.uuid === this.filters.status);
-      return s ? s.name : gettext('Unknown status');
+    statusById(uuid) {
+      return this.statuses.find((s) => s.uuid === uuid) || null;
     },
 
-    filterStatusColor() {
-      const s = this.statuses.find((x) => x.uuid === this.filters.status);
-      return s && s.color ? s.color : '';
+    statusName(uuid) {
+      const status = this.statusById(uuid);
+      return status ? status.name : gettext('Unknown status');
+    },
+
+    statusColor(uuid) {
+      const status = this.statusById(uuid);
+      return status && status.color ? status.color : '';
     },
 
     visibleTaskUuids() {
@@ -1610,20 +1687,7 @@ function projectBoard(config) {
         );
       }
       this.filters = taskFiltersFromUrl(window.location.href);
-      const path = window.location.pathname;
-      this.currentView = path.endsWith('/backlog')
-        ? 'backlog'
-        : path.endsWith('/tasks')
-          ? 'tasks'
-          : path.endsWith('/board')
-            ? 'board'
-            : path.endsWith('/settings')
-              ? 'settings'
-              : path.endsWith('/timeline')
-                ? 'timeline'
-                : path.endsWith('/analytics')
-                  ? 'analytics'
-                  : 'overview';
+      this.currentView = viewFromPath(window.location.pathname);
       const task = new URL(window.location.href).searchParams.get('task');
       if (!window.isValidUuid(task)) {
         this.panelTaskUuid = null;
@@ -1870,7 +1934,6 @@ function taskPanel() {
     editing: null,
     draft: '',
     actions: [],
-    users: [],
     assigneeNames: {},
     linkCopied: false,
     subtasks: [],
@@ -1916,16 +1979,8 @@ function taskPanel() {
       this.links = linksEl ? JSON.parse(linksEl.textContent) : [];
       const fileLinksEl = document.getElementById('task-panel-file-links');
       this.fileLinks = fileLinksEl ? JSON.parse(fileLinksEl.textContent) : [];
-      // members-data lives on the page shell, not in the swapped panel, so
-      // it survives alpine-ajax panel reloads.
-      const membersEl = document.getElementById('members-data');
-      this.users = membersEl ? JSON.parse(membersEl.textContent) : [];
-      // Departed users can still be assigned: seed names from the task's own
-      // assignee list first, then overlay the assignable users.
+      // Departed users can still be assigned: the task names its own.
       (this.data.assignee_users || []).forEach((u) => {
-        this.assigneeNames[u.id] = u.username;
-      });
-      this.users.forEach((u) => {
         this.assigneeNames[u.id] = u.username;
       });
       // The shared project label list lives on the board shell and is loaded
@@ -1943,6 +1998,12 @@ function taskPanel() {
       if (epicsEl && Array.isArray(this.epics)) {
         const freshEpics = JSON.parse(epicsEl.textContent);
         this.epics.splice(0, this.epics.length, ...freshEpics);
+      }
+      // And for the statuses.
+      const statusesEl = document.getElementById('panel-statuses-data');
+      if (statusesEl && Array.isArray(this.statuses)) {
+        const freshStatuses = JSON.parse(statusesEl.textContent);
+        this.statuses.splice(0, this.statuses.length, ...freshStatuses);
       }
       this._savedEstimate = String(this.data.estimate ?? '');
       this._commentCount = Number(this.$el.dataset.commentCount || 0);
@@ -1991,12 +2052,15 @@ function taskPanel() {
       );
     },
 
+    // `members` is the board's list, reached through Alpine's scope chain: a
+    // change of who has access, made in the settings, shows here too.
     assigneeName(id) {
-      return this.assigneeNames[id] || gettext('Unknown user');
+      const member = this.members.find((m) => m.id === id);
+      return member?.username || this.assigneeNames[id] || gettext('Unknown user');
     },
 
     unassignedUsers() {
-      return this.users.filter((u) => !this.data.assignees.includes(u.id));
+      return this.members.filter((m) => !this.data.assignees.includes(m.id));
     },
 
     addAssignee(user) {
@@ -2258,6 +2322,7 @@ function taskPanel() {
       if (this._attachmentsSaving || !this.hasPendingAttachments()) return;
       this._attachmentsSaving = true;
       const formData = new FormData();
+      const sent = this.stagedAttachments();
       this.appendAttachmentsTo(formData, 'file', 'files');
       try {
         const resp = await fetch(this._attachmentsUrl, {
@@ -2276,7 +2341,7 @@ function taskPanel() {
       } catch (e) {
         if (window.AppAlert) AppAlert.error(gettext('Could not attach the files.'));
       } finally {
-        this.clearAttachments();
+        this.dropAttachments(sent);
         this._attachmentsSaving = false;
         // Anything staged while the request was in flight.
         if (this.hasPendingAttachments()) this.flushAttachments();

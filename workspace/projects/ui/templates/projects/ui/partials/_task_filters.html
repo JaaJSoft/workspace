@@ -215,9 +215,9 @@ readable while the panel is closed.
     >
       <span
         class="w-2.5 h-2.5 rounded-full border border-base-300 shrink-0"
-        :style="filterStatusColor() ? 'background-color: ' + filterStatusColor() : ''"
+        :style="{ backgroundColor: statusColor(filters.status) }"
       ></span>
-      <span class="text-xs" x-text="filterStatusName()"></span>
+      <span class="text-xs" x-text="statusName(filters.status)"></span>
       <button
         type="button"
         class="btn btn-ghost btn-circle btn-xs min-h-0 h-5 w-5 p-0"

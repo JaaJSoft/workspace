@@ -19,16 +19,18 @@
   </div>
 
   <div class="space-y-1.5 text-xs text-base-content/60 mb-3">
-    <div class="flex items-center gap-1.5">
-      <i data-lucide="calendar" class="w-3 h-3 shrink-0"></i>
-      <span
-        {% if task.due_date < today and task.status.category != "done" %}class="text-error font-medium"{% endif %}
-      >
-        {% blocktranslate trimmed with date=task.due_date|date:"DATE_FORMAT" %}
-          Due {{ date }}
-        {% endblocktranslate %}
-      </span>
-    </div>
+    {% if task.due_date %}
+      <div class="flex items-center gap-1.5">
+        <i data-lucide="calendar" class="w-3 h-3 shrink-0"></i>
+        <span
+          {% if task.due_date < today and task.status.category != "done" %}class="text-error font-medium"{% endif %}
+        >
+          {% blocktranslate trimmed with date=task.due_date|date:"DATE_FORMAT" %}
+            Due {{ date }}
+          {% endblocktranslate %}
+        </span>
+      </div>
+    {% endif %}
     <div class="flex items-center gap-1.5 flex-wrap">
       <span class="badge badge-sm badge-ghost">{{ task.status.name }}</span>
       {% include "projects/ui/partials/_priority_badge.html" %}

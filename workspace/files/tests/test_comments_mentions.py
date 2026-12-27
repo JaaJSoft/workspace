@@ -383,3 +383,12 @@ class CommentOwnershipTests(FileCommentMentionTestBase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data["body"], "edited")
         self.assertIsNotNone(resp.data["edited_at"])
+
+    def test_the_same_text_is_not_an_edit(self):
+        for payload in ({"body": "mine"}, {}):
+            with self.subTest(payload=payload):
+                resp = self.client.patch(self.url, payload, format="json")
+                self.assertEqual(resp.status_code, status.HTTP_200_OK)
+                self.assertIsNone(resp.data["edited_at"])
+                self.comment.refresh_from_db()
+                self.assertIsNone(self.comment.edited_at)

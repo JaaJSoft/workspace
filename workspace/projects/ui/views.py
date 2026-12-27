@@ -260,6 +260,9 @@ def _base_context(request, project, role, view):
         ),
         "today": timezone.localdate(),
         "statuses": statuses,
+        # In both render paths: the task dialog and the open panel sit outside
+        # #project-content, and their status list follows each swap.
+        "statuses_data": _statuses_data(statuses),
         "members": members,
         "labels_data": [
             {"uuid": str(label.uuid), "name": label.name, "color": label.color}
@@ -289,15 +292,6 @@ def _base_context(request, project, role, view):
         # Resolved once and handed down to the deep-link panel: project_users
         # costs two queries and the panel needs the same list.
         project_members = project_users(project)
-        context["statuses_data"] = [
-            {
-                "uuid": str(s.uuid),
-                "name": s.name,
-                "category": s.category,
-                "color": s.color,
-            }
-            for s in statuses
-        ]
         context["members_data"] = UserSummarySerializer(project_members, many=True).data
         context["projects"] = _sidebar_projects(request.user)
         context["projects_prefs"] = {
@@ -312,6 +306,18 @@ def _base_context(request, project, role, view):
     return context
 
 
+def _statuses_data(statuses):
+    return [
+        {
+            "uuid": str(status.uuid),
+            "name": status.name,
+            "category": status.category,
+            "color": status.color,
+        }
+        for status in statuses
+    ]
+
+
 def _epics_data(project):
     # is_closed rides along so the pickers can offer open epics only while
     # closed ones still resolve to a name and color on cards and chips.
@@ -322,18 +328,9 @@ def _epics_data(project):
             "color": epic.color,
             "is_closed": epic.is_closed,
             "target_date": epic.target_date.isoformat() if epic.target_date else "",
-            "display_date": _epic_target_label(epic.target_date)
-            if epic.target_date
-            else "",
         }
         for epic in project.epics.all()
     ]
-
-
-def _epic_target_label(day):
-    # Translators: a PHP-style date format (Django's date filter) for an
-    # epic's target date in a picker, e.g. "Oct 03".
-    return format_date(day, pgettext("epic target date", "M d"))
 
 
 def _filtered_tasks(request, qs):
@@ -465,7 +462,9 @@ def task_panel(request, project_uuid, task_uuid):
         "project": project,
         "role": role,
         "writable": not project.is_archived,
-        "statuses": list(project.statuses.order_by("position", "created_at")),
+        "statuses_data": _statuses_data(
+            project.statuses.order_by("position", "created_at")
+        ),
         "labels_data": [
             {"uuid": str(label.uuid), "name": label.name, "color": label.color}
             for label in project.labels.all()

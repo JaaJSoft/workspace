@@ -41,6 +41,19 @@ class ProjectHistoryTests(PlaywrightTestCase):
         expect(self.page).to_have_url(f"{self.base}/backlog")
         expect(rows).to_have_count(1)
 
+    def test_back_to_a_link_naming_the_task_by_reference_reopens_its_panel(self):
+        self._open(f"/board?task={self.task.reference}")
+        panel = self.page.locator("#task-panel")
+        expect(panel).to_be_visible()
+
+        self.page.locator(r'a[x-target\.push][href$="/backlog"]').first.click()
+        expect(self.page).to_have_url(f"{self.base}/backlog?task={self.task.uuid}")
+        self.page.go_back()
+
+        expect(self.page).to_have_url(f"{self.base}/board?task={self.task.uuid}")
+        expect(panel).to_be_visible()
+        expect(panel).to_contain_text("Write the brief")
+
     def test_back_closes_the_task_panel_and_closing_steps_back(self):
         self._open("/backlog")
         panel = self.page.locator("#task-panel")

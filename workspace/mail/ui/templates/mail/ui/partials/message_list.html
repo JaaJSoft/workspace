@@ -318,7 +318,7 @@
         </div>
         <!-- Where it is: the account of a list spanning several, the folder of a search of every folder -->
         <div
-          x-show="(unifiedInbox && accounts.length > 1) || filters.everywhere"
+          x-show="(_listSpansAccounts() && accounts.length > 1) || filters.everywhere"
           x-cloak
           class="flex items-center gap-1 mt-0.5 min-w-0"
         >

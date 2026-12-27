@@ -27,6 +27,11 @@
 @source inline("{bg,text,border,ring,fill,stroke}-{primary,secondary,accent,neutral,info,success,warning,error,base-100,base-200,base-300,base-content,module}/{5,10,15,20,25,30,40,50,60}");
 @source inline("hover:bg-{primary,secondary,accent,neutral,info,success,warning,error,base-100,base-200,base-300,base-content,module}/{5,10,15,20,25,30,40,50,60}");
 
+/* The picker's two colors with no daisyUI slot, saved on a mail label as
+   `pink-500` and `orange-500` and interpolated like the others. */
+@source inline("{badge-,text-}{pink,orange}-500");
+@source inline("bg-{pink,orange}-500/10");
+
 @plugin "@tailwindcss/typography";
 /* Themes available in the user preference picker
    (workspace/users/ui/templates/users/ui/partials/settings_appearance.html
@@ -309,6 +314,15 @@
 @utility badge-module {
   --badge-color: var(--module);
   --badge-fg: var(--module-content);
+}
+/* The label colors that are not daisyUI slots. */
+@utility badge-pink-500 {
+  --badge-color: var(--color-pink-500);
+  --badge-fg: var(--color-pink-950);
+}
+@utility badge-orange-500 {
+  --badge-color: var(--color-orange-500);
+  --badge-fg: var(--color-orange-950);
 }
 @utility toggle-module {
   &:checked,

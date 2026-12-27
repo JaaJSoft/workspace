@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
 function makeApp(answer = () => ({ ok: true, status: 200, json: async () => ({}) })) {
-  const calls = { requests: [], labelLoads: [], settings: [] };
+  const calls = { requests: [], labelLoads: [], settings: [], closed: 0, unifiedInbox: 0 };
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
     'workspace/common/static/ui/js/api_errors.js',
@@ -32,7 +32,8 @@ function makeApp(answer = () => ({ ok: true, status: 200, json: async () => ({})
     labelModal: {},
     selectedLabel: null,
     $nextTick: (fn) => fn(),
-    closeLabelModal() {},
+    closeLabelModal() { calls.closed += 1; },
+    async selectUnifiedInbox() { calls.unifiedInbox += 1; },
   });
   // Recorded after the first load, which the tests below do not look at.
   const fetchLabels = app.fetchLabels.bind(app);
@@ -134,7 +135,7 @@ test('a label refused for any of its values shows that sentence', async () => {
   assert.equal(app.labelModal.error, '"plaid" is not a valid choice.');
 });
 
-test('deleting the label on screen leaves it and reloads the labels', async () => {
+test('deleting the label on screen lists every inbox and reloads the labels', async () => {
   const { app, calls } = makeApp((request) => (request.method === 'DELETE'
     ? { ok: true, status: 204 }
     : { ok: true, status: 200, json: async () => [] }));
@@ -144,9 +145,54 @@ test('deleting the label on screen leaves it and reloads the labels', async () =
   await app.deleteLabelConfirm();
 
   assert.deepEqual(calls.requests[0], { url: '/api/v1/mail/labels/label-1', method: 'DELETE' });
-  assert.equal(app.selectedLabel, null);
+  assert.equal(calls.unifiedInbox, 1);
   assert.deepEqual(calls.labelLoads, ['labels']);
 });
+
+test('deleting a label that is not on screen leaves the list alone', async () => {
+  const { app, calls } = makeApp((request) => (request.method === 'DELETE'
+    ? { ok: true, status: 204 }
+    : { ok: true, status: 200, json: async () => [] }));
+  app.selectedLabel = { uuid: 'label-2' };
+  app.showLabelModal(LABEL);
+
+  await app.deleteLabelConfirm();
+
+  assert.equal(calls.unifiedInbox, 0);
+  assert.equal(calls.closed, 1);
+});
+
+test('a label another tab deleted closes the dialog and leaves the sidebar', async () => {
+  const { app, calls } = makeApp((request) => (request.method === 'DELETE'
+    ? { ok: false, status: 404, json: async () => ({ detail: 'Not found.' }) }
+    : { ok: true, status: 200, json: async () => [] }));
+  app.showLabelModal(LABEL);
+
+  await app.deleteLabelConfirm();
+
+  assert.equal(calls.closed, 1);
+  assert.deepEqual(calls.labelLoads, ['labels']);
+});
+
+const refusals = [
+  ['refused', () => ({ ok: false, status: 403, json: async () => ({ detail: 'Not now.' }) }), 'Not now.'],
+  ['refused without a reason', () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError(''); } }), 'Failed to delete label.'],
+  ['that never reached the server', () => { throw new TypeError('Failed to fetch'); }, 'Network error.'],
+];
+
+for (const [name, answer, sentence] of refusals) {
+  test(`a label deletion ${name} says why in the dialog`, async () => {
+    const { app, calls } = makeApp(answer);
+    app.selectedLabel = LABEL;
+    app.showLabelModal(LABEL);
+
+    await app.deleteLabelConfirm();
+
+    assert.equal(app.labelModal.error, sentence);
+    assert.equal(calls.closed, 0);
+    assert.equal(calls.unifiedInbox, 0);
+  });
+}
 
 test('folding the labels flips the section and keeps the choice', async () => {
   const { app, calls } = makeApp();

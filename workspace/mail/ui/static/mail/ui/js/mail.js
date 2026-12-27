@@ -254,7 +254,10 @@ function mailApp() {
       // Listen for OAuth2 popup result
       const handleOAuth2Result = async (data) => {
         if (data?.type === 'oauth2-success' && data.account) {
-          this.accounts.push(data.account);
+          // Signing in again to an account already listed answers that one.
+          const idx = this.accounts.findIndex(a => a.uuid === data.account.uuid);
+          if (idx === -1) this.accounts.push(data.account);
+          else this.accounts[idx] = data.account;
           this.expandedAccounts[data.account.uuid] = true;
           await this.loadFolders(data.account.uuid);
           // A first account brings the default labels.

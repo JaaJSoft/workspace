@@ -60,6 +60,7 @@ function makeApp(search = '') {
       document: { getElementById: () => null, addEventListener() {} },
       addEventListener(type, fn) { listeners[type] = fn; },
       sidebarPreference: sidebarPreferenceStub({ narrow: true }),
+      AppDialog: { confirm: async () => true },
       _mailPrefsCache: {},
     },
   );
@@ -238,4 +239,71 @@ test('a restore onto a message of the unified inbox stays in the unified inbox',
   assert.equal(app.selectedFolder, null);
   assert.equal(app.messageDetail.uuid, MSG_A);
   assert.deepEqual(writes, []);
+});
+
+// ----- An account signed in again, or removed -----
+
+const OTHER_ACCOUNT = '77777777-7777-4777-8777-777777777777';
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('signing in again to a listed account replaces it in place', async () => {
+  const { app, listeners } = makeApp();
+  await app.init();
+  app.accounts = [{ uuid: ACCOUNT, display_name: 'Old' }, { uuid: OTHER_ACCOUNT }];
+  const synced = [];
+  app.syncAccount = async (uuid) => { synced.push(uuid); };
+  app.closeAddAccount = () => {};
+  const signIn = (account) => listeners.message({
+    origin: 'http://testserver',
+    data: { type: 'oauth2-success', account },
+  });
+
+  signIn({ uuid: ACCOUNT, display_name: 'New' });
+  await settle();
+  signIn({ uuid: MSG_B, display_name: 'Third' });
+  await settle();
+
+  assert.deepEqual(Array.from(app.accounts, (a) => a.uuid), [ACCOUNT, OTHER_ACCOUNT, MSG_B]);
+  assert.equal(app.accounts[0].display_name, 'New');
+  assert.deepEqual(synced, [ACCOUNT, MSG_B]);
+});
+
+async function removing({ search = '', open } = {}) {
+  const { app, writes } = makeApp(search);
+  await app.init();
+  app.accounts = [{ uuid: ACCOUNT }, { uuid: OTHER_ACCOUNT }];
+  if (open) {
+    app.selectedMessage = { uuid: MSG_A, account: { uuid: open } };
+    app.messageDetail = app.selectedMessage;
+  }
+  let reloads = 0;
+  app.loadMessages = async () => { reloads += 1; };
+  writes.length = 0;
+  await app.removeAccount(ACCOUNT);
+  return { app, writes, reloads };
+}
+
+test('removing an account reloads a list of every inbox and closes its message', async () => {
+  const { app, reloads } = await removing({ open: ACCOUNT });
+
+  assert.equal(reloads, 1);
+  assert.equal(app.unifiedInbox, true);
+  assert.equal(app.selectedMessage, null);
+  assert.equal(app.messageDetail, null);
+});
+
+test('removing an account keeps the open message of another one', async () => {
+  const { app, reloads } = await removing({ open: OTHER_ACCOUNT });
+
+  assert.equal(reloads, 1);
+  assert.equal(app.selectedMessage.uuid, MSG_A);
+});
+
+test('removing the account of the open folder lists every inbox', async () => {
+  const { app, writes, reloads } = await removing({ search: `?folder=${SENT}` });
+
+  assert.equal(reloads, 1);
+  assert.equal(app.selectedFolder, null);
+  assert.equal(app.unifiedInbox, true);
+  assert.deepEqual(writes, [['replace', '/mail']]);
 });

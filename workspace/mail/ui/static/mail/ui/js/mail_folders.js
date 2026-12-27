@@ -212,7 +212,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
       if (this._listSpansAccounts()) {
         // Sync them all in parallel. One that fails does not keep the
         // others' mail from showing.
-        const synced = await Promise.allSettled(this.accounts.map(acc => this.syncAccount(acc.uuid)));
+        const synced = await Promise.allSettled(this.accounts.map(
+          acc => this.syncAccount(acc.uuid, { reload: false }),
+        ));
         if (synced.some(result => result.status === 'rejected')) {
           window.AppAlert.error(gettext('Some accounts could not be synced.'));
         }

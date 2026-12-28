@@ -97,7 +97,7 @@ dependencies = [
     # extra adds tiktoken, which only its embeddings and realtime code use),
     # and every other provider SDK stays out until a deployment can select
     # it. Run scripts/agent_evals.py before and after a bump.
-    "pydantic-ai-slim>=2.83.0",
+    "pydantic-ai-slim>=2.84.0",
     # web search & scraping
     "httpx2>=2.18.1",
     "tinycss2>=1.5.1",

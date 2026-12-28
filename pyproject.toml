@@ -99,7 +99,7 @@ dependencies = [
     # it. Run scripts/agent_evals.py before and after a bump.
     "pydantic-ai-slim>=2.83.0",
     # web search & scraping
-    "httpx2>=2.18.1",
+    "httpx2>=2.18.2",
     "tinycss2>=1.5.1",
     "trafilatura>=2.4.0",
     # Apache Tika compiled ahead of time to a native library: text and

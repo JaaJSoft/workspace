@@ -1,17 +1,14 @@
 """Rotating and cropping an image, and editing one with a prompt.
 
 A rotation and a crop are stored next to the file and shown in its place:
-its bytes are never rewritten. An AI edit answers a picture and stores
-nothing, for the caller to keep or to refine.
+its bytes are never rewritten. An AI edit is drawn by a worker and leaves the
+file alone, for the caller to keep or to refine.
 """
 
-import logging
 from http import HTTPStatus
 
 from django.conf import settings
-from django.http import HttpResponse
 from django.utils.translation import gettext as _
-from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -19,13 +16,17 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from workspace.ai.client import is_ai_enabled
-from workspace.common.exceptions import BadGateway, Unavailable
+from workspace.ai.models import AITask
+from workspace.ai.serializers import AITaskSerializer
+from workspace.ai.services import image_edit_blobs
+from workspace.ai.services.dispatch import dispatch
+from workspace.ai.services.image import closest_size
+from workspace.common.exceptions import Unavailable
 
 from ..actions import ActionRegistry
 from ..models import File
 from ..queries import FilePermission
 from ..serializers import (
-    AIEditPromptResultSerializer,
     AIEditPromptSerializer,
     AIEditSerializer,
     FileContentStale,
@@ -47,8 +48,6 @@ from ..services.image_edits import rotate_edit, save_image_edit
 from ..services.locking import LockConflict, StaleContent
 from ..services.thumbnails.versions import thumbnail_version
 from .context import NodeMixin, refuse_quarantined
-
-logger = logging.getLogger(__name__)
 
 _REFUSALS = {
     412: OpenApiResponse(description="The file's content changed meanwhile."),
@@ -171,42 +170,44 @@ class _AIEditView(NodeMixin, APIView):
             raise NotFound(_("This file has no content.")) from None
         raise ValidationError({field: [message] if upload else message})
 
+    def _start(self, task_type, picture, **fields):
+        """Hand *picture* to a worker: 202 with the task that will answer."""
+        task = dispatch(
+            owner=self.request.user,
+            task_type=task_type,
+            input_data={"file": str(self.node.pk), **fields},
+            prepare=lambda task: image_edit_blobs.store(
+                image_edit_blobs.source_name(task.pk), picture.data
+            ),
+        )
+        return Response(AITaskSerializer(task).data, status=HTTPStatus.ACCEPTED)
+
 
 @extend_schema(tags=["Files"])
 class AIEditView(_AIEditView):
     @extend_schema(
         summary="Edit an image with a prompt",
         description=(
-            "Answers the edited picture and stores nothing. The image is sent "
-            "as it shows, rotated and cropped. `file` takes the result of a "
-            "previous edit, to refine it, in place of the stored image. 503 on "
-            "a server without an image model."
+            "Draws an edited picture and leaves the file alone. The image is "
+            "sent as it shows, rotated and cropped. `file` takes the result of "
+            "a previous edit, to refine it, in place of the stored image. "
+            "Answers 202 with an AI task: read it at `/api/v1/ai/tasks/{uuid}` "
+            "until it is `completed`, then get the picture at its "
+            "`content_url`, kept for a day. 503 on a server without an image "
+            "model."
         ),
         request={"multipart/form-data": AIEditSerializer},
-        responses={(200, "image/png"): OpenApiTypes.BINARY},
+        responses={202: AITaskSerializer},
     )
     def post(self, request, uuid):
-        from workspace.ai.services.image import (
-            ImageGenerationError,
-            ai_edit_image,
-            closest_size,
-        )
-
         body = AIEditSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         data = body.validated_data
         picture = self._picture(data.get("file"), EDIT_SIDE)
         size = data.get("size") or closest_size(picture.width, picture.height)
-        try:
-            image = ai_edit_image(picture.data, data["prompt"], size)
-        except ImageGenerationError as error:
-            if error.status == HTTPStatus.BAD_REQUEST:
-                raise ValidationError(
-                    {"prompt": [_("The image model refused this request.")]}
-                ) from None
-            logger.exception("AI image edit failed")
-            raise BadGateway(_("Image editing failed.")) from None
-        return HttpResponse(image, content_type="image/png")
+        return self._start(
+            AITask.TaskType.IMAGE_EDIT, picture, prompt=data["prompt"], size=size
+        )
 
 
 @extend_schema(tags=["Files"])
@@ -216,23 +217,15 @@ class AIEditPromptView(_AIEditView):
         description=(
             "A vision model looks at the image and rewrites the prompt with "
             "what an image model needs to be told: what changes, where, and "
-            "what stays. Send the answer to `ai-edit`. Changes nothing."
+            "what stays. Answers 202 with an AI task whose `result` is the "
+            "rewritten prompt, to send to `ai-edit`. Changes nothing."
         ),
         request={"multipart/form-data": AIEditPromptSerializer},
-        responses={200: AIEditPromptResultSerializer},
+        responses={202: AITaskSerializer},
     )
     def post(self, request, uuid):
-        from workspace.ai.services.edit_prompts import (
-            PromptRefinementError,
-            refine_edit_prompt,
-        )
-
         body = AIEditPromptSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         data = body.validated_data
         picture = self._picture(data.get("file"), VISION_SIDE)
-        try:
-            refined = refine_edit_prompt(picture.data, data["prompt"])
-        except PromptRefinementError:
-            raise BadGateway(_("The prompt could not be reworded.")) from None
-        return Response(AIEditPromptResultSerializer({"prompt": refined}).data)
+        return self._start(AITask.TaskType.IMAGE_PROMPT, picture, prompt=data["prompt"])

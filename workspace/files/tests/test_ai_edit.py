@@ -1,16 +1,27 @@
 import io
+import uuid
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.models.signals import pre_delete
 from django.test import RequestFactory, SimpleTestCase, override_settings
+from django.utils import timezone
 from PIL import Image, ImageCms
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from workspace.ai.models import AITask
+from workspace.ai.services import image_edit_blobs
+from workspace.ai.services.ai_task import claim_task
 from workspace.ai.services.edit_prompts import PromptRefinementError
 from workspace.ai.services.image import ImageGenerationError
+from workspace.ai.tasks.housekeeping import purge_ai_tasks
+from workspace.ai.tasks.images import image_edit
+from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.files.models import File, FileShare
 from workspace.files.queries import FilePermission
 from workspace.files.services.ai_edits import (
@@ -132,6 +143,13 @@ class AIEditCase(APITestCase):
             f"/api/v1/files/{self.file.uuid}/{path}", fields, format="multipart"
         )
 
+    def _done(self, response):
+        """The task an accepted request started, once its worker ran."""
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        read = self.client.get(f"/api/v1/ai/tasks/{response.json()['uuid']}")
+        self.assertEqual(read.status_code, status.HTTP_200_OK)
+        return read.json()
+
 
 @override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
 class AIEditEndpointTests(AIEditCase):
@@ -146,6 +164,12 @@ class AIEditEndpointTests(AIEditCase):
     def _edit(self, **fields):
         return self._post("ai-edit", **fields)
 
+    def _picture_of(self, task):
+        response = self.client.get(task["content_url"])
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Content-Type"], "image/png")
+        return b"".join(response.streaming_content)
+
     def _sent(self):
         """The picture, the prompt and the size the image model was called with."""
         data, prompt, size = self.edit.call_args[0]
@@ -153,10 +177,12 @@ class AIEditEndpointTests(AIEditCase):
 
     def test_edit_from_original(self):
         """Without a `file` part the stored image is what gets edited."""
-        resp = self._edit(prompt="make it blue", size="1024x1024")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp["Content-Type"], "image/png")
-        self.assertEqual(resp.content, EDITED_PNG)
+        task = self._done(self._edit(prompt="make it blue", size="1024x1024"))
+        self.assertEqual(task["status"], "completed")
+        self.assertEqual(self._picture_of(task), EDITED_PNG)
+        self.assertFalse(
+            default_storage.exists(image_edit_blobs.source_name(task["uuid"]))
+        )
         sent, prompt, size = self._sent()
         self.assertEqual(
             (sent.size, prompt, size), ((80, 60), "make it blue", "1024x1024")
@@ -170,7 +196,7 @@ class AIEditEndpointTests(AIEditCase):
                 "crop": {"x": 0, "y": 0.5, "width": 1, "height": 0.5},
             }
         )
-        self.assertEqual(self._edit(prompt="x").status_code, status.HTTP_200_OK)
+        self.assertEqual(self._done(self._edit(prompt="x"))["status"], "completed")
         sent, _prompt, _size = self._sent()
         self.assertEqual(sent.size, (60, 40))
         # Turned clockwise, the right half is at the bottom.
@@ -193,7 +219,7 @@ class AIEditEndpointTests(AIEditCase):
             b'<rect width="40" height="20" fill="red"/></svg>'
         )
         self.file = self._image("logo.svg", svg, file_type="svg")
-        self.assertEqual(self._edit(prompt="x").status_code, status.HTTP_200_OK)
+        self.assertEqual(self._done(self._edit(prompt="x"))["status"], "completed")
         self.assertEqual(self._sent()[0].format, "PNG")
 
     def test_edit_from_a_previous_result(self):
@@ -203,7 +229,7 @@ class AIEditEndpointTests(AIEditCase):
             prompt="add a hat",
             file=SimpleUploadedFile("edit.png", previous, content_type="image/png"),
         )
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(self._done(resp)["status"], "completed")
         self.assertEqual(self._sent()[0].size, (50, 50))
 
     def test_a_previous_result_that_is_no_picture_is_refused(self):
@@ -260,18 +286,67 @@ class AIEditEndpointTests(AIEditCase):
         ):
             with self.subTest(status=error.status):
                 self.edit.side_effect = error
-                resp = self._edit(prompt="make it red")
-                self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
-                self.assertEqual(set(resp.json()), {"detail"})
-                self.assertNotIn("API down", resp.json()["detail"])
+                task = self._done(self._edit(prompt="make it red"))
+                self.assertEqual(task["status"], "failed")
+                self.assertEqual(task["error"], "Image editing failed.")
+                self.assertIsNone(task["content_url"])
 
-    def test_a_prompt_the_model_refuses_is_a_validation_error(self):
+    def test_a_prompt_the_model_refuses_is_said_so(self):
         self.edit.side_effect = ImageGenerationError(
             "content policy", rejected=True, status=400
         )
-        resp = self._edit(prompt="something it will not draw")
-        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("prompt", resp.json())
+        task = self._done(self._edit(prompt="something it will not draw"))
+        self.assertEqual(task["error"], "The image model refused this request.")
+
+    def test_access_is_asked_again_when_the_task_runs(self):
+        with patch("workspace.ai.tasks.images.image_edit.delay") as delay:
+            accepted = self._edit(prompt="x")
+        File.objects.filter(pk=self.file.pk).update(
+            owner=User.objects.create_user(username="heir", password="pw")
+        )
+        image_edit(delay.call_args[0][0])
+        task = self._done(accepted)
+        self.assertEqual(task["error"], "This file can no longer be edited.")
+        self.edit.assert_not_called()
+
+    def test_the_picture_follows_the_access_to_the_file(self):
+        task = self._done(self._edit(prompt="x"))
+        File.objects.filter(pk=self.file.pk).update(
+            owner=User.objects.create_user(username="heir", password="pw")
+        )
+        response = self.client.get(task["content_url"])
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_a_picture_of_a_file_since_quarantined_is_refused(self):
+        task = self._done(self._edit(prompt="x"))
+        with patch(
+            "workspace.files.views.context.blocked_reason",
+            return_value="infected: Unit.Test",
+        ):
+            response = self.client.get(task["content_url"])
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_someone_elses_picture_answers_like_an_unknown_one(self):
+        task = self._done(self._edit(prompt="x"))
+        self.client.force_authenticate(
+            User.objects.create_user(username="other", password="pw")
+        )
+        hidden = self.client.get(task["content_url"])
+        unknown = self.client.get(f"/api/v1/ai/tasks/{uuid.uuid4()}/content")
+        self.assertEqual((hidden.status_code, hidden.content), (404, unknown.content))
+
+    def test_the_picture_is_purged_with_its_task_after_a_day(self):
+        task = self._done(self._edit(prompt="x"))
+        name = image_edit_blobs.result_name(task["uuid"])
+        purge_ai_tasks()
+        self.assertTrue(default_storage.exists(name))
+        AITask.objects.filter(pk=task["uuid"]).update(
+            completed_at=timezone.now() - timedelta(days=2)
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            purge_ai_tasks()
+        self.assertFalse(AITask.objects.filter(pk=task["uuid"]).exists())
+        self.assertFalse(default_storage.exists(name))
 
 
 @override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
@@ -286,9 +361,8 @@ class AIEditPromptEndpointTests(AIEditCase):
         self.addCleanup(patcher.stop)
 
     def test_the_prompt_comes_back_reworded(self):
-        resp = self._post("ai-edit-prompt", prompt="remove the guy")
-        self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(resp.json(), {"prompt": "Remove the man in red."})
+        task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        self.assertEqual(task["result"], "Remove the man in red.")
         picture, prompt = self.refine.call_args[0]
         self.assertEqual((opened(picture).size, prompt), ((80, 60), "remove the guy"))
 
@@ -300,11 +374,121 @@ class AIEditPromptEndpointTests(AIEditCase):
         )
         self.assertEqual(opened(self.refine.call_args[0][0]).size, (50, 50))
 
-    def test_a_vision_model_that_fails_is_a_502(self):
+    def test_the_picture_of_a_task_that_never_ran_goes_with_its_row(self):
+        with patch("workspace.ai.tasks.images.image_edit.delay"):
+            task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        name = image_edit_blobs.source_name(task["uuid"])
+        self.assertTrue(default_storage.exists(name))
+        with self.captureOnCommitCallbacks(execute=True):
+            AITask.objects.get(pk=task["uuid"]).delete()
+        self.assertFalse(default_storage.exists(name))
+
+    def test_a_source_that_cannot_be_read_does_not_tell_where_it_was(self):
+        with patch(
+            "workspace.ai.services.image_edit_blobs.read",
+            side_effect=OSError("/srv/media/secret"),
+        ):
+            task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        self.assertEqual(task["error"], "Image editing failed.")
+
+    def test_a_source_that_cannot_be_stored_does_not_tell_where_it_was(self):
+        self.client.raise_request_exception = False
+        with patch(
+            "workspace.ai.services.image_edit_blobs.store",
+            side_effect=PermissionError("/srv/media/secret"),
+        ):
+            self._post("ai-edit-prompt", prompt="remove the guy")
+        task = AITask.objects.get()
+        self.assertEqual(task.status, AITask.Status.FAILED)
+        self.assertEqual(task.error, "The task could not be prepared.")
+
+    def test_a_source_that_cannot_be_removed_keeps_the_result(self):
+        with patch.object(default_storage, "delete", side_effect=OSError("boom")):
+            task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        self.assertEqual(task["status"], "completed")
+
+    def test_a_picture_that_cannot_be_removed_does_not_keep_the_other(self):
+        task_uuid = uuid.uuid4()
+        source = image_edit_blobs.source_name(task_uuid)
+        result = image_edit_blobs.result_name(task_uuid)
+        for name in (source, result):
+            image_edit_blobs.store(name, b"picture")
+        real = default_storage.delete
+
+        def stuck_source(name):
+            if name == source:
+                raise PermissionError(name)
+            real(name)
+
+        with (
+            patch.object(default_storage, "delete", side_effect=stuck_source),
+            patch.object(default_storage, "delete_prefix", side_effect=OSError),
+        ):
+            image_edit_blobs.delete_task_pictures(task_uuid)
+        self.assertFalse(default_storage.exists(result))
+
+    def test_a_storage_that_cannot_be_listed_does_not_stop_the_purge(self):
+        with patch.object(default_storage, "scan", side_effect=OSError("boom")):
+            self.assertEqual(purge_ai_tasks()["deleted"], 0)
+
+    def test_a_vision_model_that_fails_fails_the_task(self):
         self.refine.side_effect = PromptRefinementError("down")
-        resp = self._post("ai-edit-prompt", prompt="remove the guy")
-        self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
-        self.assertEqual(set(resp.json()), {"detail"})
+        task = self._done(self._post("ai-edit-prompt", prompt="remove the guy"))
+        self.assertEqual(task["status"], "failed")
+        self.assertEqual(task["error"], "The prompt could not be reworded.")
+
+
+@override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
+class AIEditSweepTests(IsolatedMediaRootMixin, AIEditCase):
+    """The sweep walks the whole folder: it gets one of its own."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch(
+            "workspace.ai.services.edit_prompts.refine_edit_prompt",
+            return_value="Remove the man in red.",
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_purge_removes_the_pictures_no_task_holds(self):
+        kept = self._done(self._post("ai-edit-prompt", prompt="x"))
+        held = image_edit_blobs.result_name(kept["uuid"])
+        image_edit_blobs.store(held, b"picture")
+        orphan = image_edit_blobs.source_name(uuid.uuid4())
+        image_edit_blobs.store(orphan, b"picture")
+        purge_ai_tasks()
+        self.assertFalse(default_storage.exists(orphan))
+        self.assertTrue(default_storage.exists(held))
+
+
+@override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
+class AIEditAbandonedTests(IsolatedMediaRootMixin, AIEditCase):
+    def test_the_purge_drops_an_edit_that_never_reached_a_worker(self):
+        with patch("workspace.ai.tasks.images.image_edit.apply_async"):
+            task_uuid = self._post("ai-edit", prompt="x").json()["uuid"]
+        source = image_edit_blobs.source_name(task_uuid)
+        self.assertTrue(default_storage.exists(source))
+
+        purge_ai_tasks()
+        self.assertTrue(AITask.objects.filter(pk=task_uuid).exists())
+
+        AITask.objects.filter(pk=task_uuid).update(
+            created_at=timezone.now() - timedelta(days=2)
+        )
+        claims = []
+
+        # A worker that turns up once the purge has picked its rows.
+        def claim_late(instance, **kwargs):
+            claims.append(claim_task(instance))
+
+        pre_delete.connect(claim_late, sender=AITask)
+        self.addCleanup(pre_delete.disconnect, claim_late, sender=AITask)
+        with self.captureOnCommitCallbacks(execute=True):
+            purge_ai_tasks()
+        self.assertEqual(claims, [False])
+        self.assertFalse(AITask.objects.filter(pk=task_uuid).exists())
+        self.assertFalse(default_storage.exists(source))
 
 
 @override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")

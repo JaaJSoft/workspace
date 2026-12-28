@@ -10,12 +10,18 @@ single spot so adding a new AI feature is one entry instead of a grep
 across views.
 """
 
+import logging
+
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils.translation import gettext
 
 from workspace.ai.models import AITask
 from workspace.ai.services.ai_task import close_task, open_task
 from workspace.ai.services.chat_generations import announce_started
+from workspace.common.logging import scrub
+
+logger = logging.getLogger(__name__)
 
 
 def dispatch(
@@ -25,6 +31,7 @@ def dispatch(
     input_data: dict | None = None,
     check=None,
     priority: int | None = None,
+    prepare=None,
 ) -> AITask:
     """Create an AITask row and enqueue the matching Celery worker.
 
@@ -39,6 +46,9 @@ def dispatch(
     seeing the row the first created. The worker is enqueued after that
     transaction, so it never looks for a row not yet committed.
 
+    *prepare*, when given, is called with the row before the worker is
+    enqueued, for what the worker reads besides it (a picture in storage).
+
     *priority* overrides the worker's own, for a caller nobody waits on.
     """
     with transaction.atomic():
@@ -48,6 +58,19 @@ def dispatch(
         ai_task = open_task(owner, task_type, input_data or {})
     if task_type == AITask.TaskType.CHAT:
         announce_started(ai_task)
+    if prepare is not None:
+        try:
+            prepare(ai_task)
+        except Exception:
+            # A storage error names paths the row's owner has no business
+            # reading.
+            logger.exception("AI task preparation failed: task=%s", scrub(ai_task.pk))
+            close_task(
+                ai_task,
+                AITask.Status.FAILED,
+                error=gettext("The task could not be prepared."),
+            )
+            raise
     try:
         _enqueue_worker(ai_task, priority)
     except Exception as exc:
@@ -71,6 +94,7 @@ def _enqueue_worker(ai_task: AITask, priority: int | None = None) -> None:
     from workspace.ai.tasks.calendar import extract_from_mail_messages
     from workspace.ai.tasks.chat import generate_chat_response
     from workspace.ai.tasks.editor import editor_action
+    from workspace.ai.tasks.images import image_edit
     from workspace.ai.tasks.mail import (
         classify_mail_messages,
         compose_email,
@@ -85,6 +109,8 @@ def _enqueue_worker(ai_task: AITask, priority: int | None = None) -> None:
         AITask.TaskType.CLASSIFY: classify_mail_messages,
         AITask.TaskType.EDITOR: editor_action,
         AITask.TaskType.EXTRACT: extract_from_mail_messages,
+        AITask.TaskType.IMAGE_EDIT: image_edit,
+        AITask.TaskType.IMAGE_PROMPT: image_edit,
     }
     worker = mapping.get(ai_task.task_type)
     if worker is None:

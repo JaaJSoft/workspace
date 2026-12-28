@@ -16,12 +16,18 @@ const answer = (body, { ok = true, status = 200 } = {}) => ({
 });
 
 // The mixin on a page whose server answers through `serve(path, fields)`.
-function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', broken = false } = {}) {
+function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', broken = false, picture } = {}) {
   const calls = [];
   const seen = { events: [], toasts: [], settings: [], revoked: [], questions: 0 };
   let urls = 0;
+  const reads = [];
+  const pictures = new Map();
+  const deadline = new AbortController();
   const ctx = loadScripts(SCRIPTS, {
     AbortController,
+    AbortSignal: { any: (signals) => AbortSignal.any(signals), timeout: (ms) => { seen.deadline = ms; return deadline.signal; } },
+    setTimeout: (done) => queueMicrotask(done),
+    clearTimeout: () => {},
     FormData: class {
       constructor() { this.fields = {}; }
       append(name, value) { this.fields[name] = value; }
@@ -44,10 +50,24 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
     AppDialog: { confirm: async () => { seen.questions += 1; return confirm; } },
     AppAlert: { success: (message, options) => seen.toasts.push({ message, ...options }) },
     saveUserSetting: async (...args) => { seen.settings.push(args); },
+    // An edit answers a task, completed at once unless `serve` says otherwise;
+    // the picture it names is then read at its content URL.
     fetch: async (url, options) => {
+      if (!options.body) {
+        reads.push(url);
+        if (url.startsWith('content:')) return answer(pictures.get(url));
+        if (url === 'stalled') return picture(options.signal);
+        return serve({ path: 'task', signal: options.signal });
+      }
       const call = { path: url.split('/').pop(), fields: { ...options.body.fields }, signal: options.signal };
       calls.push(call);
-      return serve(call);
+      const answered = await serve(call);
+      if (answered.ok && answered.picture) {
+        const content = `content:${pictures.size}`;
+        pictures.set(content, answered.picture);
+        return answer({ uuid: 't', status: 'completed', content_url: content }, { status: 202 });
+      }
+      return answered;
     },
   });
   const component = ctx.aiImageEditMixin({
@@ -56,12 +76,14 @@ function viewer({ serve, refine = true, confirm = true, fileParent = 'folder', b
   component.zoomLevel = 1;
   component.$nextTick = () => {};
   component.aiOpen = true;
-  return { component, calls, seen };
+  return { component, calls, reads, pictures, seen, deadline };
 }
 
 function drawing(call) {
-  if (call.path === 'ai-edit-prompt') return answer({ prompt: `detailed: ${call.fields.prompt}` });
-  return answer({ picture: call.fields.prompt });
+  if (call.path === 'ai-edit-prompt') {
+    return answer({ uuid: 't', status: 'completed', result: `detailed: ${call.fields.prompt}` });
+  }
+  return { ...answer({}), picture: { picture: call.fields.prompt } };
 }
 
 async function generate(component, prompt) {
@@ -240,3 +262,120 @@ test('leaving asks while a version is not saved, and only then', async () => {
   assert.deepStrictEqual(seen.revoked, ['blob:1', 'blob:2']);
   assert.equal(seen.questions, 1);
 });
+
+test('a task still under way is read until it ends', async () => {
+  let left = 2;
+  const { component, reads } = viewer({
+    refine: false,
+    serve: (call) => {
+      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+      left -= 1;
+      return answer({ uuid: 't', status: left ? 'running' : 'failed', error: 'Refused.' });
+    },
+  });
+  await generate(component, 'something');
+
+  assert.deepStrictEqual(Array.from(reads), ['/api/v1/ai/tasks/t', '/api/v1/ai/tasks/t']);
+  assert.equal(component.aiError, 'Refused.');
+  assert.equal(component.aiStage, null);
+});
+
+// A server that keeps the task `running` for `reads` reads, then says `end`.
+function slow(reads, end) {
+  let left = reads;
+  return (call) => {
+    if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+    left -= 1;
+    return left >= 0 ? answer({ uuid: 't', status: 'running' }) : end();
+  };
+}
+
+test('a task that completes after a while gives its picture', async () => {
+  const pictured = () => answer({ uuid: 't', status: 'completed', content_url: 'content:late' });
+  const { component, reads, pictures } = viewer({ refine: false, serve: slow(2, pictured) });
+  pictures.set('content:late', { picture: 'late' });
+  await generate(component, 'something');
+
+  assert.equal(component.aiVersions.length, 1);
+  assert.equal(reads.at(-1), 'content:late');
+});
+
+test('a read that gets no response is asked again, a few times', async () => {
+  for (const [misses, error] of [[5, 'Refused.'], [6, 'The image could not be edited.']]) {
+    let left = misses;
+    const { component } = viewer({
+      refine: false,
+      serve: (call) => {
+        if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+        left -= 1;
+        if (left >= 0) throw new TypeError('offline');
+        return answer({ uuid: 't', status: 'failed', error: 'Refused.' });
+      },
+    });
+    await generate(component, 'something');
+
+    assert.equal(component.aiError, error);
+  }
+});
+
+test('a task still running at the deadline is given up on', async () => {
+  let left = 3;
+  const { component, deadline, seen } = viewer({
+    refine: false,
+    serve: (call) => {
+      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+      left -= 1;
+      if (left === 0) deadline.abort();
+      return answer({ uuid: 't', status: 'running' });
+    },
+  });
+  await generate(component, 'something');
+
+  assert.equal(seen.deadline, 10 * 60 * 1000);
+  assert.equal(component.aiError, 'The image model took too long to answer.');
+  assert.equal(component.aiStage, null);
+});
+
+test('the deadline cuts a read that never answers', async () => {
+  const { component, deadline } = viewer({
+    refine: false,
+    serve: (call) => {
+      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+      queueMicrotask(() => deadline.abort());
+      return new Promise((_resolve, reject) => {
+        call.signal.addEventListener('abort', () => reject(call.signal.reason));
+      });
+    },
+  });
+  await generate(component, 'something');
+
+  assert.equal(component.aiError, 'The image model took too long to answer.');
+});
+
+const stalled = (signal) => new Promise((_resolve, reject) => {
+  signal.addEventListener('abort', () => reject(signal.reason));
+});
+
+// Before the headers of the picture, then in the middle of its body.
+for (const [where, stall] of [
+  ['never comes down', stalled],
+  ['has a body that stalls', (signal) => ({ ok: true, status: 200, blob: () => stalled(signal) })],
+]) {
+  test(`the deadline cuts a picture that ${where}`, async () => {
+    const { component, deadline } = viewer({
+      refine: false,
+      serve: (call) => {
+        if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+        return answer({ uuid: 't', status: 'completed', content_url: 'stalled' });
+      },
+      picture: (signal) => {
+        setImmediate(() => deadline.abort());
+        return stall(signal);
+      },
+    });
+    await generate(component, 'something');
+
+    assert.equal(component.aiError, 'The image model took too long to answer.');
+    assert.equal(component.aiStage, null);
+  });
+}

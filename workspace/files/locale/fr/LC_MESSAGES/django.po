@@ -3160,18 +3160,6 @@ msgstr "Seule une image peut être retouchée."
 msgid "This image cannot be read."
 msgstr "Cette image est illisible."
 
-#: views/image_edits.py
-msgid "The image model refused this request."
-msgstr "Le modèle d’image a refusé cette demande."
-
-#: views/image_edits.py
-msgid "Image editing failed."
-msgstr "La retouche de l’image a échoué."
-
-#: views/image_edits.py
-msgid "The prompt could not be reworded."
-msgstr "La demande n’a pas pu être reformulée."
-
 #: views/marks.py
 msgid "This item cannot be marked."
 msgstr "Cet élément ne peut pas être marqué."

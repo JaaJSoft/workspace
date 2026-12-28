@@ -1,14 +1,18 @@
 from django.contrib.auth import get_user_model
+from django.core.files.storage import default_storage
+from django.http import FileResponse
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     PolymorphicProxySerializer,
     extend_schema,
     extend_schema_view,
 )
 from rest_framework import status
-from rest_framework.exceptions import PermissionDenied, Throttled
+from rest_framework.exceptions import NotFound, PermissionDenied, Throttled
 from rest_framework.generics import (
+    GenericAPIView,
     ListAPIView,
     ListCreateAPIView,
     RetrieveAPIView,
@@ -19,6 +23,8 @@ from rest_framework.response import Response
 
 from workspace.common.exceptions import Unavailable
 from workspace.common.views import taken_value_refused
+from workspace.files.queries import reachable_among
+from workspace.files.views.context import refuse_quarantined
 
 from .filters import MemoryFilter, TaskFilter
 from .models import AITask, UserMemory
@@ -31,6 +37,7 @@ from .serializers import (
     UserMemorySerializer,
 )
 from .services import task_requests
+from .services.image_edit_blobs import result_name
 
 
 class AIUnavailable(Unavailable):
@@ -117,6 +124,40 @@ class TaskListView(TaskRowsMixin, ListCreateAPIView):
 @extend_schema_view(get=extend_schema(summary="Get an AI task and its result"))
 class TaskDetailView(TaskRowsMixin, RetrieveAPIView):
     pass
+
+
+@extend_schema(tags=["AI"])
+class TaskContentView(TaskRowsMixin, GenericAPIView):
+    @extend_schema(
+        summary="Get the picture an image edit drew",
+        description=(
+            "404 until the task is completed, and once it is purged. 403 with"
+            " a `reason` while the file it was drawn from is quarantined."
+        ),
+        responses={
+            (200, "image/png"): OpenApiTypes.BINARY,
+            403: OpenApiTypes.OBJECT,
+            404: OpenApiTypes.OBJECT,
+        },
+    )
+    def get(self, request, uuid):
+        task = self.get_object()
+        if (
+            task.task_type != AITask.TaskType.IMAGE_EDIT
+            or task.status != AITask.Status.COMPLETED
+        ):
+            raise NotFound()
+        # The picture is drawn from the file's: who may not read one may not
+        # read the other.
+        nodes = reachable_among(request.user, [task.input_data["file"]])
+        if not nodes:
+            raise NotFound()
+        refuse_quarantined(nodes[0])
+        try:
+            picture = default_storage.open(result_name(task.pk), "rb")
+        except OSError:
+            raise NotFound() from None
+        return FileResponse(picture, content_type="image/png")
 
 
 class MemoryRowsMixin:

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-15 10:48+0000\n"
+"POT-Creation-Date: 2026-12-27 22:05+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -36,9 +36,13 @@ msgstr "Une transcription seule ne permet de cloner aucune voix."
 msgid "Instructions are required for custom actions."
 msgstr "Les actions personnalisées demandent des instructions."
 
-#: serializers.py
+#: serializers.py views.py
 msgid "Another memory of this assistant already has this key."
 msgstr "Un autre souvenir de cet assistant porte déjà cette clé."
+
+#: services/dispatch.py
+msgid "The task could not be prepared."
+msgstr "La tâche n’a pas pu être préparée."
 
 #: services/reasoning.py
 msgctxt "reasoning effort"
@@ -66,12 +70,6 @@ msgid "Very high"
 msgstr "Très élevé"
 
 #: services/responses.py
-msgid "Sorry, I encountered an error generating a response. Please try again."
-msgstr ""
-"Désolé, une erreur s’est produite pendant la génération de la réponse. "
-"Veuillez réessayer."
-
-#: services/responses.py
 #, python-format
 msgid ""
 "I had to stop: this reply was taking more than %(minutes)d minute. The steps "
@@ -84,13 +82,32 @@ msgstr[0] ""
 "étapes terminées sont au-dessus ; demandez-moi de continuer et je reprendrai "
 "là où j’en étais."
 msgstr[1] ""
-"J’ai dû m’arrêter : cette réponse prenait plus de %(minutes)d de minutes. Les "
-"étapes terminées sont au-dessus ; demandez-moi de continuer et je reprendrai "
-"là où j’en étais."
+"J’ai dû m’arrêter : cette réponse prenait plus de %(minutes)d de minutes. "
+"Les étapes terminées sont au-dessus ; demandez-moi de continuer et je "
+"reprendrai là où j’en étais."
 msgstr[2] ""
 "J’ai dû m’arrêter : cette réponse prenait plus de %(minutes)d minutes. Les "
 "étapes terminées sont au-dessus ; demandez-moi de continuer et je reprendrai "
 "là où j’en étais."
+
+#: services/responses.py
+msgid "Sorry, I encountered an error generating a response. Please try again."
+msgstr ""
+"Désolé, une erreur s’est produite pendant la génération de la réponse. "
+"Veuillez réessayer."
+
+#: services/task_requests.py views.py
+msgid "AI is not configured."
+msgstr "L’IA n’est pas configurée."
+
+#: services/task_requests.py
+msgid "Mail AI features are disabled in your settings."
+msgstr ""
+"Les fonctions d’IA de la messagerie sont désactivées dans vos paramètres."
+
+#: services/task_requests.py
+msgid "A classification task is already in progress. Try again later."
+msgstr "Un classement est déjà en cours. Réessayez plus tard."
 
 #: tasks/calendar.py
 msgid "No messages to extract from"
@@ -117,6 +134,22 @@ msgstr[2] "%(count)s événements extraits."
 msgid "Unknown action: %(action)s"
 msgstr "Action inconnue : %(action)s"
 
+#: tasks/images.py
+msgid "The image model refused this request."
+msgstr "Le modèle d’image a refusé cette demande."
+
+#: tasks/images.py
+msgid "Image editing failed."
+msgstr "La retouche de l’image a échoué."
+
+#: tasks/images.py
+msgid "The prompt could not be reworded."
+msgstr "La demande n’a pas pu être reformulée."
+
+#: tasks/images.py
+msgid "This file can no longer be edited."
+msgstr "Ce fichier ne peut plus être modifié."
+
 #: tasks/mail.py
 msgid "Mail message not found."
 msgstr "E-mail introuvable."
@@ -132,15 +165,3 @@ msgid_plural "Classified %(count)s messages"
 msgstr[0] "%(count)s e-mail classé"
 msgstr[1] "%(count)s d’e-mails classés"
 msgstr[2] "%(count)s e-mails classés"
-
-#: services/task_requests.py views.py
-msgid "AI is not configured."
-msgstr "L’IA n’est pas configurée."
-
-#: services/task_requests.py
-msgid "Mail AI features are disabled in your settings."
-msgstr "Les fonctions d’IA de la messagerie sont désactivées dans vos paramètres."
-
-#: services/task_requests.py
-msgid "A classification task is already in progress. Try again later."
-msgstr "Un classement est déjà en cours. Réessayez plus tard."

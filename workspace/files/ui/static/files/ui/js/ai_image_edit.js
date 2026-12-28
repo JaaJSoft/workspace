@@ -41,6 +41,68 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
     return new Error(await window.apiErrorFrom(resp, fallback));
   }
 
+  // How often a task is read again while a worker draws.
+  const POLL_MS = 1000;
+  // Past this, no worker is going to answer.
+  const WAIT_MS = 10 * 60 * 1000;
+  // Reads in a row that may get no response: one more gives the edit up.
+  const POLL_MISSES = 5;
+
+  function pause(signal) {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, POLL_MS);
+      signal.addEventListener('abort', done);
+    });
+  }
+
+  // A GET that answers like `post`: null when the server was not reached.
+  async function read(url, signal) {
+    try {
+      return await fetch(url, { credentials: 'same-origin', signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return null;
+    }
+  }
+
+  // Starts an edit and waits for its task to end: what `collect` makes of the
+  // completed task, under the same deadline, or an Error worded for the user.
+  async function completed(name, body, signal, fallback, collect) {
+    // Cuts a request or an answer that stalls, as well as the wait between two.
+    const expiry = AbortSignal.timeout(WAIT_MS);
+    const wait = AbortSignal.any([signal, expiry]);
+    try {
+      let resp = await post(endpoint(name), body, wait);
+      let task = null;
+      let misses = 0;
+      for (;;) {
+        if (resp && resp.ok) {
+          task = await resp.json();
+          misses = 0;
+          if (task.status === 'completed') return await collect(task, wait);
+          if (task.status === 'failed') throw new Error(task.error || fallback);
+        } else {
+          misses += 1;
+          // Only a read that got no response is worth asking again.
+          if (resp || !task || misses > POLL_MISSES) throw await refusal(resp, fallback);
+        }
+        await pause(wait);
+        wait.throwIfAborted();
+        resp = await read('/api/v1/ai/tasks/' + task.uuid, wait);
+      }
+    } catch (err) {
+      if (expiry.aborted && !signal.aborted) {
+        throw new Error(gettext('The image model took too long to answer.'));
+      }
+      throw err;
+    }
+  }
+
   function measure(url) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -191,11 +253,14 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
         this.aiStage = 'drawing';
         const body = this._aiBody(told, from);
         if (this.aiSize) body.append('size', this.aiSize);
-        const resp = await post(endpoint('ai-edit'), body, own.signal);
-        if (!resp || !resp.ok) {
-          throw await refusal(resp, gettext('The image could not be edited.'));
-        }
-        await this._aiAdd(await resp.blob(), { prompt, sent: told, from }, own.signal);
+        const failed = gettext('The image could not be edited.');
+        const drawn = await completed('ai-edit', body, own.signal, failed, async (task, wait) => {
+          if (!task.content_url) throw new Error(failed);
+          const picture = await read(task.content_url, wait);
+          if (!picture || !picture.ok) throw await refusal(picture, failed);
+          return picture.blob();
+        });
+        await this._aiAdd(drawn, { prompt, sent: told, from }, own.signal);
       } catch (err) {
         if (!own.signal.aborted) this.aiError = err.message;
       } finally {
@@ -210,9 +275,13 @@ window.aiImageEditMixin = function aiImageEditMixin({ fileUuid, fileParent, file
     // The prompt in the vision model's words, null when it has none: the
     // edit then goes on with the user's.
     async _aiReword(prompt, from, signal) {
-      const resp = await post(endpoint('ai-edit-prompt'), this._aiBody(prompt, from), signal);
-      if (!resp || !resp.ok) return null;
-      return (await resp.json()).prompt;
+      try {
+        const body = this._aiBody(prompt, from);
+        return await completed('ai-edit-prompt', body, signal, '', (task) => task.result);
+      } catch (err) {
+        if (signal.aborted) throw err;
+        return null;
+      }
     },
 
     async _aiAdd(blob, drawn, signal) {

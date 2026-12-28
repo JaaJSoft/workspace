@@ -89,6 +89,7 @@ class AIConfig(AppConfig):
             chat,
             editor,
             housekeeping,
+            images,
             mail,
             scheduled,
         )

@@ -1174,6 +1174,23 @@ test('enter before the search answers names nobody', async () => {
   assert.deepEqual(requests.map((r) => [r.method, r.url]).slice(0, 1), [['POST', PEOPLE]]);
 });
 
+test('enter before the search answers adds nobody to People either', async () => {
+  // The contact may exist already: only the answer can tell.
+  const { component, requests } = reviewPage({ cards: [clusterCard('c1', 'f1')] });
+  const card = component.cards[0];
+  await component.searchReviewNames();
+  component.typeName(card, 'Noah');
+  clearTimeout(component._searchTimer);
+
+  component.onKeydown(card, key('Enter'));
+  assert.deepEqual(requests, []);
+
+  component.results = [NOAH];
+  component._resultsFor = 'Noah';
+  component.onKeydown(card, key('Enter'));
+  assert.deepEqual(requests.map((r) => r.body), [{ person: 'o' }]);
+});
+
 test('a name cleared searches again, so enter is not left waiting', async () => {
   const { component, requests } = reviewPage({ cards: [clusterCard('c1', 'f1'), clusterCard('c2', 'f2')] });
   const [first, second] = component.cards;

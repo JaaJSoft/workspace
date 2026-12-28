@@ -352,42 +352,30 @@ test('the deadline cuts a read that never answers', async () => {
   assert.equal(component.aiError, 'The image model took too long to answer.');
 });
 
-test('the deadline cuts a picture that never comes down', async () => {
-  const { component, deadline } = viewer({
-    refine: false,
-    serve: (call) => {
-      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
-      return answer({ uuid: 't', status: 'completed', content_url: 'stalled' });
-    },
-    picture: (signal) => new Promise((_resolve, reject) => {
-      queueMicrotask(() => deadline.abort());
-      signal.addEventListener('abort', () => reject(signal.reason));
-    }),
-  });
-  await generate(component, 'something');
-
-  assert.equal(component.aiError, 'The image model took too long to answer.');
-  assert.equal(component.aiStage, null);
+const stalled = (signal) => new Promise((_resolve, reject) => {
+  signal.addEventListener('abort', () => reject(signal.reason));
 });
 
-test('the deadline cuts a picture whose body stalls', async () => {
-  const { component, deadline } = viewer({
-    refine: false,
-    serve: (call) => {
-      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
-      return answer({ uuid: 't', status: 'completed', content_url: 'stalled' });
-    },
-    picture: (signal) => ({
-      ok: true,
-      status: 200,
-      blob: () => new Promise((_resolve, reject) => {
-        queueMicrotask(() => deadline.abort());
-        signal.addEventListener('abort', () => reject(signal.reason));
-      }),
-    }),
-  });
-  await generate(component, 'something');
+// Before the headers of the picture, then in the middle of its body.
+for (const [where, stall] of [
+  ['never comes down', stalled],
+  ['has a body that stalls', (signal) => ({ ok: true, status: 200, blob: () => stalled(signal) })],
+]) {
+  test(`the deadline cuts a picture that ${where}`, async () => {
+    const { component, deadline } = viewer({
+      refine: false,
+      serve: (call) => {
+        if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+        return answer({ uuid: 't', status: 'completed', content_url: 'stalled' });
+      },
+      picture: (signal) => {
+        setImmediate(() => deadline.abort());
+        return stall(signal);
+      },
+    });
+    await generate(component, 'something');
 
-  assert.equal(component.aiError, 'The image model took too long to answer.');
-  assert.equal(component.aiStage, null);
-});
+    assert.equal(component.aiError, 'The image model took too long to answer.');
+    assert.equal(component.aiStage, null);
+  });
+}

@@ -25,7 +25,9 @@ def purge_ai_tasks(self):
 
     Filters on status + ``completed_at`` rather than ``created_at`` so a
     long-running RUNNING task or a queued PENDING task can never be
-    deleted in flight just because it was created a long time ago.
+    deleted in flight just because it was created a long time ago. The one
+    exception is an image edit still PENDING after ``IMAGE_RETENTION``: its
+    job is taken as lost.
     """
     from workspace.ai.models import AITask
     from workspace.ai.services.image_edit_blobs import sweep_orphans
@@ -37,10 +39,10 @@ def purge_ai_tasks(self):
     terminal_statuses = (AITask.Status.COMPLETED, AITask.Status.FAILED)
     images = Q(task_type__in=(AITask.TaskType.IMAGE_EDIT, AITask.TaskType.IMAGE_PROMPT))
     image_cutoff = now - IMAGE_RETENTION
-    ended = Q(completed_at__lte=cutoff) | images & Q(completed_at__lte=image_cutoff)
+    ended = Q(completed_at__lte=cutoff) | (images & Q(completed_at__lte=image_cutoff))
     # A job lost on its way to the queue stays PENDING, its picture with it.
     abandoned = images & Q(status=AITask.Status.PENDING, created_at__lte=image_cutoff)
-    qs = AITask.objects.filter(ended & Q(status__in=terminal_statuses) | abandoned)
+    qs = AITask.objects.filter((ended & Q(status__in=terminal_statuses)) | abandoned)
     # Nothing has a cascade FK pointing at AITask, so the per-model count
     # from delete() is exactly the number of tasks removed - no need for a
     # separate count() pass beforehand.

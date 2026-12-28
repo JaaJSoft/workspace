@@ -461,22 +461,22 @@ class AIEditSweepTests(IsolatedMediaRootMixin, AIEditCase):
 
 
 @override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
-class AIEditAbandonedTests(AIEditCase):
+class AIEditAbandonedTests(IsolatedMediaRootMixin, AIEditCase):
     def test_the_purge_drops_an_edit_that_never_reached_a_worker(self):
         with patch("workspace.ai.tasks.images.image_edit.apply_async"):
-            uuid = self._post("ai-edit", prompt="x").json()["uuid"]
-        source = image_edit_blobs.source_name(uuid)
+            task_uuid = self._post("ai-edit", prompt="x").json()["uuid"]
+        source = image_edit_blobs.source_name(task_uuid)
         self.assertTrue(default_storage.exists(source))
 
         purge_ai_tasks()
-        self.assertTrue(AITask.objects.filter(pk=uuid).exists())
+        self.assertTrue(AITask.objects.filter(pk=task_uuid).exists())
 
-        AITask.objects.filter(pk=uuid).update(
+        AITask.objects.filter(pk=task_uuid).update(
             created_at=timezone.now() - timedelta(days=2)
         )
         with self.captureOnCommitCallbacks(execute=True):
             purge_ai_tasks()
-        self.assertFalse(AITask.objects.filter(pk=uuid).exists())
+        self.assertFalse(AITask.objects.filter(pk=task_uuid).exists())
         self.assertFalse(default_storage.exists(source))
 
 

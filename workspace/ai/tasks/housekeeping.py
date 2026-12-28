@@ -42,6 +42,7 @@ def purge_ai_tasks(self):
     ended = Q(completed_at__lte=cutoff) | (images & Q(completed_at__lte=image_cutoff))
     # A job lost on its way to the queue stays PENDING, its picture with it.
     # Closed first, in one conditional write: a worker that claims it keeps it.
+    # Dated at image_cutoff, not now, for this very run to delete it.
     AITask.objects.filter(
         images, status=AITask.Status.PENDING, created_at__lte=image_cutoff
     ).update(status=AITask.Status.FAILED, completed_at=image_cutoff)

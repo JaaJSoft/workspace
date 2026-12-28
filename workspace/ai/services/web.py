@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import httpx2
 import trafilatura
 from django.conf import settings
+from django.utils.translation import gettext
 
 from workspace.common.documents.extraction import ExtractedDocument
 from workspace.common.html_decoding import decode_html
@@ -43,11 +44,35 @@ _HEADERS = {
 
 
 def _get_blocked_domains() -> set[str]:
-    """Return the set of blocked domains from settings (cached after first call)."""
+    """Return the set of blocked domains from settings."""
     raw = getattr(settings, "SEARXNG_BLOCKED_DOMAINS", "")
     if not raw:
         return set()
-    return {d.strip().lower() for d in raw.split(",") if d.strip()}
+    return {_domain_name(d) for d in raw.split(",") if _domain_name(d)}
+
+
+def _domain_name(host: str) -> str:
+    """*host* as domains are compared: ``evil.com.`` is ``evil.com``, the final
+    dot being the DNS root."""
+    return host.strip().lower().rstrip(".")
+
+
+def _is_blocked(host: str) -> bool:
+    """Whether *host* is a blocked domain or a subdomain of one."""
+    host = _domain_name(host)
+    return any(
+        host == domain or host.endswith("." + domain)
+        for domain in _get_blocked_domains()
+    )
+
+
+def refuse_blocked_domain(request: httpx2.Request) -> None:
+    """Request hook of a client that follows redirects: every hop is held to
+    the blocked domains, not only the URL that was asked for."""
+    if _is_blocked(request.url.host):
+        raise UnsafeUrl(
+            gettext("'%(host)s' is on a blocked domain.") % {"host": request.url.host}
+        )
 
 
 def _is_url_safe(url: str) -> bool:
@@ -59,12 +84,7 @@ def _is_url_safe(url: str) -> bool:
         check_remote_url(url)
     except UnsafeUrl:
         return False
-    host = (urlparse(url).hostname or "").lower()
-    # Matches the domain and all its subdomains.
-    return not any(
-        host == domain or host.endswith("." + domain)
-        for domain in _get_blocked_domains()
-    )
+    return not _is_blocked(urlparse(url).hostname or "")
 
 
 SEARCH_TIME_RANGES = ("day", "week", "month", "year")
@@ -582,7 +602,8 @@ def fetch_and_extract(
 
     # Every connection, redirect hops included, goes through the guard, which
     # raises UnsafeUrl (a ValueError) for a name resolving to an internal
-    # address. The body is read up to the larger of the two caps, the PDF one.
+    # address, and through the hook, which raises it for a blocked domain. The
+    # body is read up to the larger of the two caps, the PDF one.
     try:
         with (
             httpx2.Client(
@@ -591,6 +612,7 @@ def fetch_and_extract(
                 follow_redirects=True,
                 headers=_HEADERS,
                 max_redirects=5,
+                event_hooks={"request": [refuse_blocked_domain]},
             ) as client,
             client.stream("GET", url) as resp,
         ):

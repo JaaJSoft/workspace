@@ -20,8 +20,12 @@ share cuts running sessions off at the next editor round-trip.
 """
 
 import logging
+import shutil
+import tempfile
+from contextlib import contextmanager
 
-from django.core.files.base import ContentFile
+from django.conf import settings
+from django.core.files.base import File as DjangoFile
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -37,7 +41,7 @@ from workspace.files.services.locking import (
     StaleContent,
     precondition_hash,
 )
-from workspace.files.services.quota import QuotaExceeded
+from workspace.files.services.quota import QuotaExceeded, check_write_allowed
 from workspace.files.services.wopi import locks
 from workspace.files.services.wopi.tokens import parse_access_token
 
@@ -164,6 +168,37 @@ class WopiFileView(View):
         return response
 
 
+@contextmanager
+def _spooled_body(request, file_obj):
+    """The new content of *file_obj* that *request* carries, as the files
+    module can store it.
+
+    ``request.body`` refuses anything past ``DATA_UPLOAD_MAX_MEMORY_SIZE``,
+    which is meant for forms: the quota is what limits a document. It is asked
+    of the declared length, past which the request reads nothing, so a
+    document that does not fit never reaches the disk.
+    """
+    try:
+        declared = int(request.META.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        declared = 0
+    check_write_allowed(
+        owner=file_obj.owner_id,
+        group=file_obj.group_id,
+        additional_bytes=declared - (file_obj.size or 0),
+    )
+    with tempfile.SpooledTemporaryFile(
+        max_size=settings.FILE_UPLOAD_MAX_MEMORY_SIZE,
+        dir=settings.FILE_UPLOAD_TEMP_DIR,
+    ) as spool:
+        shutil.copyfileobj(request, spool, 1024 * 1024)
+        size = spool.tell()
+        spool.seek(0)
+        content = DjangoFile(spool, name=file_obj.name)
+        content.size = size
+        yield content
+
+
 @method_decorator(csrf_exempt, name="dispatch")
 class WopiFileContentsView(View):
     """GetFile (GET) and PutFile (POST)."""
@@ -203,14 +238,14 @@ class WopiFileContentsView(View):
         if not outcome.ok:
             return _lock_conflict(outcome)
 
-        content = ContentFile(request.body, name=file_obj.name)
         try:
-            update_content(
-                file_obj,
-                content,
-                acting_user=user,
-                expected_hash=_expected_version(request, file_obj),
-            )
+            with _spooled_body(request, file_obj) as content:
+                update_content(
+                    file_obj,
+                    content,
+                    acting_user=user,
+                    expected_hash=_expected_version(request, file_obj),
+                )
         except QuotaExceeded as exc:
             # A plain Django view: nothing translates a DRF exception here, so
             # an escaping QuotaExceeded would reach the editor as a 500.

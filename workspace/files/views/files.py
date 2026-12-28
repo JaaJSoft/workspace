@@ -159,14 +159,16 @@ class FileDetailView(RetrieveUpdateDestroyAPIView):
     def get_object(self):
         user = self.request.user
         node, self.permission = reachable_node(user, self.kwargs["uuid"])
+        # Before the serializer, whose name check would tell a reader which
+        # names are taken in a folder they cannot open.
+        if self.request.method == "PATCH" and self.permission < FilePermission.EDIT:
+            raise PermissionDenied()
         return answered_node(user, node.pk)
 
     def perform_update(self, serializer):
         user = self.request.user
         node = serializer.instance
         permission = self.permission
-        if permission < FilePermission.EDIT:
-            raise PermissionDenied()
         if (
             "is_sensitive" in serializer.validated_data
             and not ActionRegistry.is_action_available(

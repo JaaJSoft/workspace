@@ -73,6 +73,17 @@ class IsUrlSafeTests(TestCase):
     def test_blocked_domain_case_insensitive(self):
         self.assertFalse(_is_url_safe("https://EVIL.com/page"))
 
+    @override_settings(SEARXNG_BLOCKED_DOMAINS="evil.com,spam.org.")
+    def test_a_trailing_dot_names_the_same_blocked_domain(self):
+        for url in (
+            "http://evil.com./x",
+            "http://sub.evil.com./x",
+            "http://spam.org/x",
+            "http://spam.org./x",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(_is_url_safe(url))
+
     @override_settings(SEARXNG_BLOCKED_DOMAINS="")
     def test_empty_blocklist_allows_all(self):
         self.assertTrue(_is_url_safe("https://anything.com/"))
@@ -1340,6 +1351,18 @@ class FetchUrlGuardTests(TestCase):
         }
         net = self._refused(answers, redirect)
         self.assertEqual(net.dialed, [(self.PUBLIC, 443)])
+
+    @override_settings(SEARXNG_BLOCKED_DOMAINS="evil.com")
+    def test_a_redirect_to_a_blocked_domain_is_not_followed(self):
+        for host in ("evil.com", "sub.evil.com", "evil.com."):
+            with self.subTest(host=host):
+                redirect = (
+                    f"HTTP/1.1 301 Moved\r\nLocation: http://{host}/\r\n"
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n"
+                ).encode()
+                answers = {"example.com": [[self.PUBLIC]], host: [["93.184.216.35"]]}
+                net = self._refused(answers, redirect)
+                self.assertEqual(net.dialed, [(self.PUBLIC, 443)])
 
     def test_a_literal_private_address_is_refused_before_any_lookup(self):
         net = self._refused({}, OK, url="http://[::ffff:10.0.0.1]/")

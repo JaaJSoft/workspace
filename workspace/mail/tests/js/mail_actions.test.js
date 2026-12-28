@@ -28,6 +28,7 @@ function makeApp() {
   const fetches = [];
   const actions = [];
   const intervals = [];
+  const errors = [];
   const ctx = loadScripts(
     [
       'workspace/common/static/ui/js/uuid.js',
@@ -55,7 +56,7 @@ function makeApp() {
       sidebarPreference: sidebarPreferenceStub(),
       _mailPrefsCache: {},
       getCSRFToken: () => 'token',
-      AppDialog: { confirm: async () => true, error() {} },
+      AppDialog: { confirm: async () => true, error({ message: text }) { errors.push(text); } },
       fetch: (url, opts) => pending(fetches, url, opts),
       setInterval: (fn) => { intervals.push(fn); return intervals.length; },
       clearInterval: () => {},
@@ -73,7 +74,7 @@ function makeApp() {
       return pending(actions, url, opts);
     },
   });
-  return { app, fetches, actions };
+  return { app, fetches, actions, errors };
 }
 
 const BODY = { text: 'Hello', html: '', has_remote_images: false, embedded_attachments: [] };
@@ -152,6 +153,20 @@ test('the summary of the message on screen still lands', async () => {
 
   assert.equal(app.aiSummary, '<p>About A</p>');
   assert.equal(app.aiSummarizing, false);
+});
+
+test('a summary that renders to nothing never shows the raw answer of the model', async () => {
+  const { app, fetches, errors } = makeApp();
+  await app.selectMessage(message(MSG_A));
+  const summarizing = app.summarizeMessage(app.messageDetail);
+  fetches[0].answer({ uuid: TASK });
+  await summarizing;
+  fetches[1].answer({ status: 'completed', result: '[x]: http://a "<b>injected</b>"', result_html: '' });
+  await settle();
+
+  assert.equal(app.aiSummary, null);
+  assert.equal(app.aiSummarizing, false);
+  assert.deepEqual(errors, ['AI task failed']);
 });
 
 // ----- Original message: headers -----

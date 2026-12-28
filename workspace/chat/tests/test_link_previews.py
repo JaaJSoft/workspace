@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APITestCase
 
 from workspace.chat.events import LinkPreviewGenerated
@@ -158,6 +158,18 @@ class LinkPreviewUrlGuardTests(SimpleTestCase):
             with self.assertRaises(UnsafeUrl):
                 fetch_opengraph("http://redis:6379/")
         self.assertEqual(net.dialed, [])
+
+    @override_settings(SEARXNG_BLOCKED_DOMAINS="evil.com")
+    def test_a_redirect_to_a_blocked_domain_is_not_followed(self):
+        redirect = (
+            b"HTTP/1.1 302 Found\r\nLocation: http://evil.com/\r\n"
+            b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        answers = {"example.com": [[self.PUBLIC]], "evil.com": [["93.184.216.35"]]}
+        with FakeNetwork(answers, response=redirect) as net:
+            with self.assertRaises(UnsafeUrl):
+                fetch_opengraph("https://example.com/")
+        self.assertEqual(net.dialed, [(self.PUBLIC, 443)])
 
     def test_a_redirect_to_an_internal_address_is_not_followed(self):
         redirect = (

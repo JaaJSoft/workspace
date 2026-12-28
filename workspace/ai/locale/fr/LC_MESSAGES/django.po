@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 22:05+0000\n"
+"POT-Creation-Date: 2026-12-28 09:01+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -108,6 +108,11 @@ msgstr ""
 #: services/task_requests.py
 msgid "A classification task is already in progress. Try again later."
 msgstr "Un classement est déjà en cours. Réessayez plus tard."
+
+#: services/web.py
+#, python-format
+msgid "'%(host)s' is on a blocked domain."
+msgstr "« %(host)s » est sur un domaine bloqué."
 
 #: tasks/calendar.py
 msgid "No messages to extract from"

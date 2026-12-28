@@ -414,6 +414,31 @@ class FinalizeTests(UploadSessionApiMixin, APITestCase):
         self.assertEqual(again.data["uuid"], first.data["uuid"])
         self.assertEqual(File.objects.filter(node_type=File.NodeType.FILE).count(), 1)
 
+    def test_finalizing_again_after_leaving_the_group_answers_as_for_a_deleted_file(
+        self,
+    ):
+        group = Group.objects.create(name="Team")
+        self.user.groups.add(group)
+        manager = User.objects.create_user(username="manager", password="pw")
+        root = tree.create_folder(manager, "Team", group=group)
+        kept, deleted = (
+            self._open(name, parent=root).data["uuid"] for name in ("a.mp4", "b.mp4")
+        )
+        for session in (kept, deleted):
+            self._send(session)
+            self.assertEqual(self._finalize(session).status_code, 201)
+        File.objects.filter(name="b.mp4").update(deleted_at=timezone.now())
+        self.user.groups.remove(group)
+        # Permissions are cached on the instance the client authenticates as.
+        self.client.force_authenticate(User.objects.get(pk=self.user.pk))
+
+        hidden, gone = self._finalize(kept), self._finalize(deleted)
+
+        self.assertEqual(hidden.status_code, 404, hidden.content)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (gone.status_code, gone.content)
+        )
+
     def test_completion_is_recorded_before_a_retry_can_take_the_lock(self):
         uuid = self._open().data["uuid"]
         self._send(uuid)

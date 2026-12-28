@@ -57,7 +57,10 @@ window.mailAiMixin = function mailAiMixin() {
           const task = await resp.json();
           if (!isCurrent()) { stop(); return; }
           if (task.status === 'completed') {
-            this.aiSummary = task.result_html || task.result;
+            // Shown as HTML, so never the raw result: the model wrote it from
+            // the text of the email, whose sender may have asked for a script.
+            this.aiSummary = task.result_html || null;
+            if (!this.aiSummary) AppDialog.error({ message: gettext('AI task failed') });
             this.aiSummarizing = false;
             stop();
           } else if (task.status === 'failed') {

@@ -1,11 +1,13 @@
 """WOPI host endpoints: CheckFileInfo, GetFile, PutFile and lock operations."""
 
+import hashlib
+import tempfile
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -131,6 +133,36 @@ class PutFileTests(WopiViewTestBase):
             ).exists()
         )
 
+    @override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024)
+    def test_put_larger_than_what_django_holds_in_memory_is_stored(self):
+        body = b"PK\x03\x04" + bytes(range(256)) * 16
+        for spool_limit in (1024, 1024 * 1024):
+            with (
+                self.subTest(spool_limit=spool_limit),
+                self.settings(FILE_UPLOAD_MAX_MEMORY_SIZE=spool_limit),
+            ):
+                self.assertEqual(self._put(body).status_code, 200)
+                self.assertEqual(self._blob(), body)
+                self.assertEqual(self.file.size, len(body))
+                self.assertEqual(
+                    self.file.content_hash, hashlib.sha256(body).hexdigest()
+                )
+
+    @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=1024)
+    def test_a_large_put_is_spooled_where_uploads_are(self):
+        body = b"PK\x03\x04" + bytes(range(256)) * 16
+        with (
+            tempfile.TemporaryDirectory() as uploads,
+            self.settings(FILE_UPLOAD_TEMP_DIR=uploads),
+            patch(
+                "tempfile.TemporaryFile", side_effect=tempfile.TemporaryFile
+            ) as on_disk,
+        ):
+            self.assertEqual(self._put(body).status_code, 200)
+        self.assertEqual(
+            [call.kwargs["dir"] for call in on_disk.call_args_list], [uploads]
+        )
+
     def test_read_only_token_cannot_write(self):
         resp = self._put(token=self._token(can_write=False))
         self.assertEqual(resp.status_code, 401)
@@ -154,8 +186,10 @@ class PutFileTests(WopiViewTestBase):
 
     def test_put_over_the_quota_is_413_and_leaves_the_content_alone(self):
         UserStorageQuota.objects.create(user=self.owner, quota_bytes=self.file.size)
-        resp = self._put(b"a much longer document body than before")
+        with patch("workspace.files.views.wopi.shutil.copyfileobj") as spooling:
+            resp = self._put(b"a much longer document body than before")
         self.assertEqual(resp.status_code, 413)
+        spooling.assert_not_called()
         self.assertIn("personal", resp.content.decode().lower())
         self.file.refresh_from_db()
         with self.file.content.open("rb") as f:

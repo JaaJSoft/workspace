@@ -1,6 +1,7 @@
 """WOPI host endpoints: CheckFileInfo, GetFile, PutFile and lock operations."""
 
 import hashlib
+import tempfile
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -146,6 +147,21 @@ class PutFileTests(WopiViewTestBase):
                 self.assertEqual(
                     self.file.content_hash, hashlib.sha256(body).hexdigest()
                 )
+
+    @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=1024)
+    def test_a_large_put_is_spooled_where_uploads_are(self):
+        body = b"PK\x03\x04" + bytes(range(256)) * 16
+        with (
+            tempfile.TemporaryDirectory() as uploads,
+            self.settings(FILE_UPLOAD_TEMP_DIR=uploads),
+            patch(
+                "tempfile.TemporaryFile", side_effect=tempfile.TemporaryFile
+            ) as on_disk,
+        ):
+            self.assertEqual(self._put(body).status_code, 200)
+        self.assertEqual(
+            [call.kwargs["dir"] for call in on_disk.call_args_list], [uploads]
+        )
 
     def test_read_only_token_cannot_write(self):
         resp = self._put(token=self._token(can_write=False))

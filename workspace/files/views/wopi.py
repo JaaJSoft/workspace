@@ -188,7 +188,8 @@ def _spooled_body(request, file_obj):
         additional_bytes=declared - (file_obj.size or 0),
     )
     with tempfile.SpooledTemporaryFile(
-        max_size=settings.FILE_UPLOAD_MAX_MEMORY_SIZE
+        max_size=settings.FILE_UPLOAD_MAX_MEMORY_SIZE,
+        dir=settings.FILE_UPLOAD_TEMP_DIR,
     ) as spool:
         shutil.copyfileobj(request, spool, 1024 * 1024)
         size = spool.tell()

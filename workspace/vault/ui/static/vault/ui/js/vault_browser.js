@@ -380,11 +380,7 @@ window.vaultBrowser = (function () {
             // Nothing to browse, so nothing the sidebar may go on showing: its
             // tags and its trash count belong to a vault that is out of reach
             // or gone, and leaving them there offers a way into neither.
-            this.setData({});
-            this.entryRows = [];
-            this.unverifiedEntryRows = [];
-            this.entryActions = {};
-            this.resetPanel();
+            this.clearContents();
           }
           await this.loadVaultActions();
           // The palette command reaches the page before there is a vault to
@@ -440,6 +436,9 @@ window.vaultBrowser = (function () {
         // of comparing rather than resetting on every load.
         const arriving = this.openVault ? String(this.openVault.uuid) : null;
         if (arriving !== leaving) {
+          // Emptying the trash names the open vault: a row of the other one
+          // left on screen would have the user agree to something else.
+          this.clearContents();
           this.resetNavigation();
           this.clearFileEntry();
           // A draft is seeded with the folder, the tags and the key version
@@ -562,6 +561,17 @@ window.vaultBrowser = (function () {
 
       rowFor: function (uuid) {
         return this.entryRows.find(function (row) { return row.uuid === uuid; }) || null;
+      },
+
+      // Takes the rows of a vault off the page, with what was asked about
+      // them: an answer still on its way no longer has a row to describe.
+      clearContents: function () {
+        this.setData({});
+        this.entryRows = [];
+        this.unverifiedEntryRows = [];
+        this.entryActions = {};
+        this.actionsGeneration += 1;
+        this.resetPanel();
       },
 
       loadContents: async function () {
@@ -1178,6 +1188,9 @@ window.vaultBrowser = (function () {
 
       emptyTrash: async function () {
         if (!this.canEmptyTrash()) return;
+        // Read before the question: a switch still loading can open another
+        // vault while it is on screen.
+        const vaultUuid = this.openVault.uuid;
         const count = this.trashedRowCount();
         const unreadable = count - this.trashCount();
         const question = interpolate(
@@ -1210,7 +1223,7 @@ window.vaultBrowser = (function () {
         this.busy = true;
         let failure = null;
         try {
-          await window.vaultApi.emptyTrash(this.openVault.uuid);
+          await window.vaultApi.emptyTrash(vaultUuid);
         } catch (err) {
           if (err && err.reason === 'locked') return;
           failure = err;

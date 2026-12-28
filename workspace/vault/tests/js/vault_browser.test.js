@@ -3124,6 +3124,36 @@ test('switching vault leaves behind the folder the last one was walked into', as
   );
 });
 
+test('a vault whose content fails to load shows nothing of the one left', async () => {
+  // Empty trash acts on the open vault: with the rows of the other one still
+  // listed, it would destroy a trash the user never saw.
+  const trashed = Object.assign(entryRow('entry-in-first'), { deleted_at: '2026-09-20T00:00:00Z' });
+  const { component } = browser({
+    vaults: [vaultRow(VAULT_UUID, 'Personal'), vaultRow(OTHER_UUID, 'Work')],
+    api: {
+      listTrash: async (uuid) => {
+        if (uuid === OTHER_UUID) throw new Error('500');
+        return [trashed];
+      },
+      fetchEntryActions: async (uuids) =>
+        Object.fromEntries(uuids.map((uuid) => [uuid, [{ id: 'delete_forever', bulk: true }]])),
+    },
+  });
+  component.init();
+  await component.load();
+  component.setView('trash');
+  assert.equal(component.canEmptyTrash(), true);
+
+  await component.switchVault({ uuid: OTHER_UUID });
+  component.setView('trash');
+
+  assert.equal(component.openVault.uuid, OTHER_UUID);
+  assert.notEqual(component.error, '');
+  assert.equal(component.trashedRowCount(), 0);
+  assert.equal(component.visibleEntries().length, 0);
+  assert.equal(component.canEmptyTrash(), false);
+});
+
 // --- browser history ---------------------------------------------------------
 
 const FOLDER_A = 'folder-aaaa-7111-8111-111111111111';

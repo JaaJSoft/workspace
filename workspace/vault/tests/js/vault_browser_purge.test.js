@@ -404,3 +404,21 @@ test('declining the question destroys nothing', async () => {
 
   await component.emptyTrash();
 });
+
+test('the trash emptied is the one the question was about, whatever opened meanwhile', async () => {
+  // A switch still loading can land while the question is on screen.
+  const { component, api } = browser({ count: 1 });
+  const emptied = [];
+  api.emptyTrash = (vaultUuid) => {
+    emptied.push(vaultUuid);
+    return Promise.resolve(null);
+  };
+  component.confirm = async () => {
+    component.openVault = { uuid: '22222222-2222-7222-8222-222222222222', name: 'Work' };
+    return true;
+  };
+
+  await component.emptyTrash();
+
+  assert.deepEqual(emptied, [VAULT_UUID]);
+});

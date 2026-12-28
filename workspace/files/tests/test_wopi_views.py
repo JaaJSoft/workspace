@@ -170,8 +170,10 @@ class PutFileTests(WopiViewTestBase):
 
     def test_put_over_the_quota_is_413_and_leaves_the_content_alone(self):
         UserStorageQuota.objects.create(user=self.owner, quota_bytes=self.file.size)
-        resp = self._put(b"a much longer document body than before")
+        with patch("workspace.files.views.wopi.shutil.copyfileobj") as spooling:
+            resp = self._put(b"a much longer document body than before")
         self.assertEqual(resp.status_code, 413)
+        spooling.assert_not_called()
         self.assertIn("personal", resp.content.decode().lower())
         self.file.refresh_from_db()
         with self.file.content.open("rb") as f:

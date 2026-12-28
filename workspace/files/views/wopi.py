@@ -41,7 +41,7 @@ from workspace.files.services.locking import (
     StaleContent,
     precondition_hash,
 )
-from workspace.files.services.quota import QuotaExceeded
+from workspace.files.services.quota import QuotaExceeded, check_write_allowed
 from workspace.files.services.wopi import locks
 from workspace.files.services.wopi.tokens import parse_access_token
 
@@ -169,19 +169,31 @@ class WopiFileView(View):
 
 
 @contextmanager
-def _spooled_body(request, name):
-    """The document *request* carries, as content the files module can store.
+def _spooled_body(request, file_obj):
+    """The new content of *file_obj* that *request* carries, as the files
+    module can store it.
 
     ``request.body`` refuses anything past ``DATA_UPLOAD_MAX_MEMORY_SIZE``,
-    which is meant for forms: the quota is what limits a document.
+    which is meant for forms: the quota is what limits a document. It is asked
+    of the declared length, past which the request reads nothing, so a
+    document that does not fit never reaches the disk.
     """
+    try:
+        declared = int(request.META.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        declared = 0
+    check_write_allowed(
+        owner=file_obj.owner_id,
+        group=file_obj.group_id,
+        additional_bytes=declared - (file_obj.size or 0),
+    )
     with tempfile.SpooledTemporaryFile(
         max_size=settings.FILE_UPLOAD_MAX_MEMORY_SIZE
     ) as spool:
         shutil.copyfileobj(request, spool, 1024 * 1024)
         size = spool.tell()
         spool.seek(0)
-        content = DjangoFile(spool, name=name)
+        content = DjangoFile(spool, name=file_obj.name)
         content.size = size
         yield content
 
@@ -226,7 +238,7 @@ class WopiFileContentsView(View):
             return _lock_conflict(outcome)
 
         try:
-            with _spooled_body(request, file_obj.name) as content:
+            with _spooled_body(request, file_obj) as content:
                 update_content(
                     file_obj,
                     content,

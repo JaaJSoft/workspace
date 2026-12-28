@@ -417,6 +417,37 @@ class ShareOutOfReachTests(ShareResourceFixture):
         )
 
 
+class ShareeRenameTests(ShareResourceFixture):
+    def test_a_refused_rename_does_not_tell_which_names_are_taken(self):
+        folder = tree.create_folder(self.owner, "Private")
+        self.file = tree.create_file(
+            self.owner,
+            "shared.txt",
+            parent=folder,
+            content=ContentFile(b"hello", name="shared.txt"),
+        )
+        tree.create_file(
+            self.owner,
+            "secret.txt",
+            parent=folder,
+            content=ContentFile(b"secret", name="secret.txt"),
+        )
+        self._share(self.other, FileShare.Permission.READ_ONLY)
+        self._share(self.sharee, FileShare.Permission.READ_WRITE)
+        url = f"/api/v1/files/{self.file.uuid}"
+        for user in (self.other, self.sharee):
+            with self.subTest(user=user.username):
+                self.client.force_authenticate(user)
+                taken, free = (
+                    self.client.patch(url, {"name": name}, format="json")
+                    for name in ("secret.txt", "nothing-there.txt")
+                )
+                self.assertEqual(free.status_code, 403, free.content)
+                self.assertEqual(
+                    (taken.status_code, taken.content), (free.status_code, free.content)
+                )
+
+
 class ShareManagerTests(ShareResourceFixture):
     def test_a_group_member_shares_a_file_of_the_group(self):
         team = Group.objects.create(name="Team")

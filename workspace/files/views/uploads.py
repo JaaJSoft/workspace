@@ -21,7 +21,11 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from workspace.files.queries import annotate_for_serializer, can_create_in
+from workspace.files.queries import (
+    annotate_for_serializer,
+    can_access,
+    can_create_in,
+)
 from workspace.files.services import tree, uploads
 from workspace.files.services.announcements import announce_replaced
 from workspace.files.services.content_writes import update_content
@@ -365,8 +369,10 @@ class UploadSessionFinalizeView(APIView):
 
     @staticmethod
     def _answer(request, file_obj, *, replaced):
+        # A session answers again until it is purged, and its uploader may have
+        # lost the file since: it is then as gone as a deleted one.
         instance = None
-        if file_obj is not None:
+        if file_obj is not None and can_access(request.user, file_obj):
             instance = annotate_for_serializer(
                 File.objects.filter(pk=file_obj.pk, deleted_at__isnull=True),
                 request.user,

@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import httpx2
 import trafilatura
 from django.conf import settings
+from django.utils.translation import gettext
 
 from workspace.common.documents.extraction import ExtractedDocument
 from workspace.common.html_decoding import decode_html
@@ -69,7 +70,9 @@ def refuse_blocked_domain(request: httpx2.Request) -> None:
     """Request hook of a client that follows redirects: every hop is held to
     the blocked domains, not only the URL that was asked for."""
     if _is_blocked(request.url.host):
-        raise UnsafeUrl(f"'{request.url.host}' is on a blocked domain")
+        raise UnsafeUrl(
+            gettext("'%(host)s' is on a blocked domain.") % {"host": request.url.host}
+        )
 
 
 def _is_url_safe(url: str) -> bool:

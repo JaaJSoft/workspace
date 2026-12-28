@@ -21,7 +21,7 @@ IMAGE_RETENTION = timedelta(days=1)
 def purge_ai_tasks(self):
     """Delete terminal AI tasks (COMPLETED/FAILED) older than
     ``AI_TASK_RETENTION_DAYS``. Image edits keep their pictures in storage and
-    go after a day.
+    go after a day, those no worker ever took included.
 
     Filters on status + ``completed_at`` rather than ``created_at`` so a
     long-running RUNNING task or a queued PENDING task can never be
@@ -35,13 +35,12 @@ def purge_ai_tasks(self):
     cutoff = now - timedelta(days=retention_days)
 
     terminal_statuses = (AITask.Status.COMPLETED, AITask.Status.FAILED)
-    images = Q(
-        task_type__in=(AITask.TaskType.IMAGE_EDIT, AITask.TaskType.IMAGE_PROMPT),
-        completed_at__lte=now - IMAGE_RETENTION,
-    )
-    qs = AITask.objects.filter(
-        Q(completed_at__lte=cutoff) | images, status__in=terminal_statuses
-    )
+    images = Q(task_type__in=(AITask.TaskType.IMAGE_EDIT, AITask.TaskType.IMAGE_PROMPT))
+    image_cutoff = now - IMAGE_RETENTION
+    ended = Q(completed_at__lte=cutoff) | images & Q(completed_at__lte=image_cutoff)
+    # A job lost on its way to the queue stays PENDING, its picture with it.
+    abandoned = images & Q(status=AITask.Status.PENDING, created_at__lte=image_cutoff)
+    qs = AITask.objects.filter(ended & Q(status__in=terminal_statuses) | abandoned)
     # Nothing has a cascade FK pointing at AITask, so the per-model count
     # from delete() is exactly the number of tasks removed - no need for a
     # separate count() pass beforehand.
@@ -58,7 +57,7 @@ def purge_ai_tasks(self):
         return {"deleted": 0, "retention_days": retention_days}
 
     logger.info(
-        "AI task purge: deleted %d terminal tasks (retention %d days, image retention %d days)",
+        "AI task purge: deleted %d tasks (retention %d days, image retention %d days)",
         count,
         retention_days,
         IMAGE_RETENTION.days,

@@ -369,3 +369,25 @@ test('the deadline cuts a picture that never comes down', async () => {
   assert.equal(component.aiError, 'The image model took too long to answer.');
   assert.equal(component.aiStage, null);
 });
+
+test('the deadline cuts a picture whose body stalls', async () => {
+  const { component, deadline } = viewer({
+    refine: false,
+    serve: (call) => {
+      if (call.path !== 'task') return answer({ uuid: 't', status: 'pending' }, { status: 202 });
+      return answer({ uuid: 't', status: 'completed', content_url: 'stalled' });
+    },
+    picture: (signal) => ({
+      ok: true,
+      status: 200,
+      blob: () => new Promise((_resolve, reject) => {
+        queueMicrotask(() => deadline.abort());
+        signal.addEventListener('abort', () => reject(signal.reason));
+      }),
+    }),
+  });
+  await generate(component, 'something');
+
+  assert.equal(component.aiError, 'The image model took too long to answer.');
+  assert.equal(component.aiStage, null);
+});

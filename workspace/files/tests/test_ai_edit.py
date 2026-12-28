@@ -461,6 +461,26 @@ class AIEditSweepTests(IsolatedMediaRootMixin, AIEditCase):
 
 
 @override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
+class AIEditAbandonedTests(AIEditCase):
+    def test_the_purge_drops_an_edit_that_never_reached_a_worker(self):
+        with patch("workspace.ai.tasks.images.image_edit.apply_async"):
+            uuid = self._post("ai-edit", prompt="x").json()["uuid"]
+        source = image_edit_blobs.source_name(uuid)
+        self.assertTrue(default_storage.exists(source))
+
+        purge_ai_tasks()
+        self.assertTrue(AITask.objects.filter(pk=uuid).exists())
+
+        AITask.objects.filter(pk=uuid).update(
+            created_at=timezone.now() - timedelta(days=2)
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            purge_ai_tasks()
+        self.assertFalse(AITask.objects.filter(pk=uuid).exists())
+        self.assertFalse(default_storage.exists(source))
+
+
+@override_settings(AI_IMAGE_MODEL="test-model", AI_API_KEY="test-key")
 class AIEditGateTests(AIEditCase):
     """Who may use it, the same on both endpoints: each spends the AI budget."""
 

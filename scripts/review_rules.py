@@ -57,6 +57,33 @@ UNSEEN = """\
 These files are changed too, although you may not be shown them. Never report
 one of them as missing or forgotten:"""
 
+# Left to itself the model reports whatever it can think of, and half of that does
+# not hold: a guard missing for a case that cannot happen, a framework said to do
+# what it does not.
+THRESHOLD = """\
+Someone checks and answers every finding, so a false or trivial one costs more
+than a small one missed. Most changes deserve no finding at all: this bar comes
+before every rule and checklist you are given.
+
+Report a finding only when all of this holds:
+- The change itself causes it, and you can name the input or the sequence of
+  events that leads to a wrong result, a crash, lost data, a leak, an access that
+  should be refused or a slowness someone would notice. Or it plainly breaks one
+  of the project's conventions below.
+- You have read the code it rests on: the callers, the template around an
+  element, the base class, the helper. A missing guard is a finding only if you
+  found a caller that gets there without it.
+- It does not rest on your memory of what a library, a framework or a browser
+  does. When the code you can read does not settle it, say nothing.
+
+Never report: a name, the wording of a comment, a docstring or a log, a comment to
+add, a style or a structure you would prefer, code that looks alike, a test that
+could check more, a case you call harmless, unlikely or hypothetical, a protection
+against a change nobody has made.
+
+Severity: `high` is a failure in ordinary use, `medium` a failure in a case that
+does happen or a broken convention, `low` everything else."""
+
 INTRODUCTION = """\
 These are the project's own conventions. Report a change that breaks one of
 them, and name the convention. Each topic says which files it is about: do not
@@ -155,6 +182,7 @@ def rules_for(names):
                 "path": pattern,
                 "rule": "\n\n".join(
                     [
+                        THRESHOLD,
                         INTRODUCTION,
                         general,
                         *(

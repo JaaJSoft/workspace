@@ -83,6 +83,9 @@ jobs:
           # job's own limit has to leave room for.
           review_concurrency: '2'
           rule: ${{ runner.temp }}/review-rules.json
+          # What is left of the minor findings goes in the summary comment, where
+          # it opens no thread to answer.
+          route_severity_below: 'low'
           background: ${{ github.event.pull_request.title }}
           # A push is reviewed from the last commit covered, and a finding
           # already posted is not posted again.

@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.models.signals import pre_delete
 from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.utils import timezone
 from PIL import Image, ImageCms
@@ -15,6 +16,7 @@ from rest_framework.test import APITestCase
 
 from workspace.ai.models import AITask
 from workspace.ai.services import image_edit_blobs
+from workspace.ai.services.ai_task import claim_task
 from workspace.ai.services.edit_prompts import PromptRefinementError
 from workspace.ai.services.image import ImageGenerationError
 from workspace.ai.tasks.housekeeping import purge_ai_tasks
@@ -474,8 +476,17 @@ class AIEditAbandonedTests(IsolatedMediaRootMixin, AIEditCase):
         AITask.objects.filter(pk=task_uuid).update(
             created_at=timezone.now() - timedelta(days=2)
         )
+        claims = []
+
+        # A worker that turns up once the purge has picked its rows.
+        def claim_late(instance, **kwargs):
+            claims.append(claim_task(instance))
+
+        pre_delete.connect(claim_late, sender=AITask)
+        self.addCleanup(pre_delete.disconnect, claim_late, sender=AITask)
         with self.captureOnCommitCallbacks(execute=True):
             purge_ai_tasks()
+        self.assertEqual(claims, [False])
         self.assertFalse(AITask.objects.filter(pk=task_uuid).exists())
         self.assertFalse(default_storage.exists(source))
 

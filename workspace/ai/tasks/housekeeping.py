@@ -41,8 +41,11 @@ def purge_ai_tasks(self):
     image_cutoff = now - IMAGE_RETENTION
     ended = Q(completed_at__lte=cutoff) | (images & Q(completed_at__lte=image_cutoff))
     # A job lost on its way to the queue stays PENDING, its picture with it.
-    abandoned = images & Q(status=AITask.Status.PENDING, created_at__lte=image_cutoff)
-    qs = AITask.objects.filter((ended & Q(status__in=terminal_statuses)) | abandoned)
+    # Closed first, in one conditional write: a worker that claims it keeps it.
+    AITask.objects.filter(
+        images, status=AITask.Status.PENDING, created_at__lte=image_cutoff
+    ).update(status=AITask.Status.FAILED, completed_at=image_cutoff)
+    qs = AITask.objects.filter(ended, status__in=terminal_statuses)
     # Nothing has a cascade FK pointing at AITask, so the per-model count
     # from delete() is exactly the number of tasks removed - no need for a
     # separate count() pass beforehand.

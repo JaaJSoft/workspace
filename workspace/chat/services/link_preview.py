@@ -8,7 +8,7 @@ import httpx2
 import mistune
 from trafilatura.metadata import extract_metadata
 
-from workspace.ai.services.web import _HEADERS, _is_url_safe
+from workspace.ai.services.web import _HEADERS, _is_url_safe, refuse_blocked_domain
 from workspace.common.logging import scrub
 from workspace.common.markdown import links
 from workspace.common.url_guard import guarded_transport, read_capped
@@ -46,7 +46,8 @@ def _fetch_html(url: str) -> str:
     """Fetch a URL and return its HTML content.
 
     Any member of a conversation picks the URL, so every connection, redirect
-    hops included, only goes to a public address, and the body is capped.
+    hops included, only goes to a public address off the blocked domains, and
+    the body is capped.
     Raises ``ValueError`` for unsafe URLs and oversized pages.
     Raises ``ValueError`` for unsafe URLs, oversized pages or HTTP errors.
     """
@@ -60,6 +61,7 @@ def _fetch_html(url: str) -> str:
             follow_redirects=True,
             headers=_HEADERS,
             max_redirects=3,
+            event_hooks={"request": [refuse_blocked_domain]},
         ) as client,
         client.stream("GET", url) as resp,
     ):

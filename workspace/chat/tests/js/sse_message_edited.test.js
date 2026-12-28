@@ -27,9 +27,10 @@ function bubble(uuid, body) {
 function buildApp(bubbles) {
   const requests = [];
   const landings = [];
+  const waiting = [];
   const ctx = loadScripts([`${JS}messages.js`, `${JS}sse.js`], {
     clearTimeout: () => {},
-    setTimeout: () => 0,
+    setTimeout: (run) => waiting.push(run),
     gettext: (text) => text,
     getCSRFToken: () => 'token',
     document: {
@@ -49,7 +50,7 @@ function buildApp(bubbles) {
   });
   const app = { ...ctx.chatMessagesMixin(), ...ctx.chatSseMixin() };
   app.activeConversation = { uuid: 'c1' };
-  return { app, requests, landings };
+  return { app, requests, landings, waiting };
 }
 
 const edited = { uuid: 'm1', conversation: 'c1', edited_at: '2026-12-04T10:00:00Z' };
@@ -76,6 +77,19 @@ test('an edit of a message the page does not show asks nothing', async () => {
 
   await app.handleSSEMessageEdited(edited);
 
+  assert.deepStrictEqual(requests, []);
+});
+
+test('a line that is no bubble is drawn again as the server words it', async () => {
+  // "Call started" becomes "Call ended - 5 min".
+  const { app, requests, waiting } = buildApp([]);
+  const redrawn = [];
+  app._rerenderPreservingScroll = (uuids) => redrawn.push(...uuids);
+
+  await app.handleSSEMessageEdited(edited);
+  waiting.forEach((run) => run());
+
+  assert.deepStrictEqual(redrawn, ['m1']);
   assert.deepStrictEqual(requests, []);
 });
 

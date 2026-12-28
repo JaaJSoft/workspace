@@ -1,0 +1,59 @@
+{% comment %}
+  What someone in the call shows: their picture, or their avatar, and their
+  name. There is one tile per participant wherever it stands on the page: an
+  element that moved to another one would start its picture over.
+
+  Expects `person`, a participant, in the Alpine scope.
+{% endcomment %}
+{% load i18n %}
+{% translate "Spotlight %(name)s" as spotlight_label %}
+{% translate "Microphone off" as microphone_off_label %}
+<button
+  type="button"
+  data-testid="call-tile"
+  class="rounded-xl bg-base-100 border-2 overflow-hidden flex items-center justify-center min-w-0 cursor-pointer transition-colors"
+  :class="{
+    'border-success': speaking[person.uuid],
+    'border-base-300': !speaking[person.uuid],
+    'relative': place(person) !== 'corner',
+    'absolute top-3 right-7 w-32 sm:w-40 aspect-video z-10': place(person) === 'corner',
+    'col-span-full row-start-1': place(person) === 'large',
+    'justify-self-center w-full max-w-40': place(person) === 'strip',
+  }"
+  :aria-label="interpolate('{{ spotlight_label|escapejs }}', { name: userDisplayName(person.user) }, true)"
+  :aria-description="person.media_state.audio ? null : '{{ microphone_off_label|escapejs }}'"
+  @click="pin(person.uuid)"
+>
+  {# Its sound is the audio element's: a video element waits for a picture before it plays any. #}
+  <video
+    x-show="showsVideo(person)"
+    x-effect="play($el, person.uuid)"
+    autoplay
+    playsinline
+    muted
+    class="absolute inset-0 w-full h-full bg-black"
+    :class="person.media_state.screen ? 'object-contain' : 'object-cover'"
+  >
+  </video>
+  <template x-if="person.uuid !== me">
+    <audio x-effect="play($el, person.uuid)" autoplay></audio>
+  </template>
+  <template x-if="!showsVideo(person)">
+    <user-avatar class="mb-4" :user-id="person.user.id" :username="person.user.username" :size="['corner', 'strip'].includes(place(person)) ? 'md' : 'xl'"></user-avatar>
+  </template>
+  <span
+    class="absolute bottom-1.5 left-1.5 right-1.5 flex items-center gap-1 text-xs text-white"
+  >
+    <span
+      class="truncate bg-black/50 rounded-sm px-1.5 py-0.5"
+      x-text="userDisplayName(person.user)"
+    ></span>
+    <span
+      x-show="!person.media_state.audio"
+      class="bg-black/50 rounded-sm p-0.5 shrink-0"
+      title="{{ microphone_off_label }}"
+    >
+      <i data-lucide="mic-off" class="w-3.5 h-3.5"></i>
+    </span>
+  </span>
+</button>

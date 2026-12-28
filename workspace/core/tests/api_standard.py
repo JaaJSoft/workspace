@@ -36,6 +36,7 @@ ROOT_SEGMENTS = {
 MODULE_SEGMENTS = {
     "ai",
     "calendar",
+    "calls",
     "chat",
     "files",
     "imports",

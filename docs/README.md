@@ -7,7 +7,8 @@ Documentation for [Workspace](../README.md) - a self-hosted productivity suite b
 | Module | Description |
 |---|---|
 | [Files](files/) | Folders, uploads, viewers and editors, sharing, group folders, WebDAV |
-| [Chat](chat/) | Direct and group conversations, threads, voice messages, audio and video calls |
+| [Chat](chat/) | Direct and group conversations, threads, voice messages |
+| [Calls](calls/) | Audio and video calls with screen sharing, STUN and TURN servers |
 | [Calendar](calendar/) | Recurring events, invitations, scheduling polls, CalDAV sync, ICS feeds |
 | [Mail](mail/) | IMAP/SMTP client with OAuth2, labels, filters and rules, AI features |
 | [Photos](photos/) | Timeline, albums, map, people, search by description |

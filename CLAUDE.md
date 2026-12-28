@@ -90,6 +90,7 @@ Each Django app under `workspace/` follows the same shape (`models.py`, `views.p
 |---|---|
 | `ai` | LLM tools, AI assistants, prompt routing |
 | `calendar` | Events, recurrence, external calendar sync |
+| `calls` | Audio and video calls, their page and its chat. A call belongs to a row of another module, which says who may be in it |
 | `chat` | Conversations, messages, typing indicators, link previews |
 | `common` | Toolbox: Python helpers, DRF plumbing, blob storage, full-text search and vector index abstractions, UI kit. Names no other app - see *core vs common* below |
 | `core` | The app itself: plugin registries (modules, search, activity, SSE), unified search and activity endpoints, health and `/metrics`, changelog, onboarding, admin dashboard, DB maintenance, project-level tests |
@@ -111,7 +112,7 @@ Each Django app under `workspace/` follows the same shape (`models.py`, `views.p
 
 - **`common` is the toolbox**: code that would work unchanged in another Django project. Helpers, DRF mixins/pagination/filters, the full-text search and vector index abstractions, the UI kit (partials, custom elements, JS helpers, CSS, vendored bundles), test helpers. It has no `urls.py`, no models, no Celery tasks, no setting keys, and it **never names another app**: no `from workspace.<app>`, no `{% url 'app:...' %}`, no `{% include 'app/...' %}`, no hard-coded `/api/v1/...` or `/<app>/...` path. What a widget needs from a module is a parameter - `comments.html` takes `list_url`, `iconPicker()` takes `apiEndpoint`.
 - **`core` is the app itself**: whatever is neither a business module nor a generic tool. The registries modules plug into (`module_registry`, `activity_registry`, `sse_registry`), the pages and endpoints that span modules (unified search, activity feed, health, `/metrics`, changelog, onboarding), deployment plumbing (DB maintenance, PostgreSQL migration, admin dashboard) and the project-level tests (CI matrix, settings layout, media root). `core` is the composition root: it may import from any module. Nothing generic belongs there - a helper that does not need to know about the app is `common`.
-- **Shared but module-specific stays in the module that owns the concept.** Two modules needing the same file picker, avatar widget or WebRTC config is not a reason to put it in `common` or `core`: it goes in `files`, `users`, `chat`, and the other module imports or includes it - `notes` already builds on `files` that way.
+- **Shared but module-specific stays in the module that owns the concept.** Two modules needing the same file picker, avatar widget or WebRTC config is not a reason to put it in `common` or `core`: it goes in `files`, `users`, `calls`, and the other module imports or includes it - `notes` already builds on `files` that way.
 
 Decide with three questions, in order. Does it name a module (import, URL name, endpoint, template path)? Then it belongs to that module - or to `core` when it names several, because then it *is* the app (the navbar, the service worker). Is it about running this app - a page, an endpoint, a registry, a task, a management command? Then `core`. Otherwise `common`.
 
@@ -294,6 +295,7 @@ class MyModel(models.Model):
 | Rows of | In `workspace.` | Helpers |
 |---|---|---|
 | Chat | `chat.services.conversations` | `user_conversation_ids`, `get_active_membership` |
+| Calls | `calls.queries` | `reachable_calls`, `acting_participants`, `own_participants`, `people_in` |
 | Mail | `mail.queries` | `user_accounts`, `user_account_ids`, `user_folders`, `user_labels`, `user_messages`, `user_rules`, `reachable_account`, `reachable_message` |
 | Calendar | `calendar.queries`, `calendar.services.event_listing` | `reachable_calendars`, `visible_calendars`, `visible_calendar_ids`, `visible_events_q`, `undeclined_events`; `EventListing`, `find_occurrence` |
 | Files | `files.queries` | `reachable_files`, `reachable_hits`, `accessible_files_q`, `user_files_qs`, `user_group_files_qs`, `tree_files_qs`, `owned_files_qs`, `owned_share_links`, `restorable_files_qs`, `get_permission`, `can_access` |

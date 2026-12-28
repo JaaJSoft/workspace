@@ -52,33 +52,37 @@ msgid "scheduled_at is required when kind is \"once\"."
 msgstr "scheduled_at est requis quand kind vaut « once »."
 
 #. Translators: a call duration under a minute, "45s".
-#: services/calls.py ui/templates/chat/ui/partials/_ai_usage.html
+#: services/call_labels.py
+#: ui/templates/chat/ui/partials/_ai_usage.html
 #, python-format
 msgid "%(seconds)ss"
 msgstr "%(seconds)s s"
 
 #. Translators: a call duration under an hour, "12 min".
-#: services/calls.py
+#: services/call_labels.py
 #, python-format
 msgid "%(minutes)s min"
 msgstr "%(minutes)s min"
 
 #. Translators: a call duration of an hour or more, "1 h 05".
-#: services/calls.py
+#: services/call_labels.py
 #, python-format
 msgid "%(hours)s h %(minutes)s"
 msgstr "%(hours)s h %(minutes)s"
 
-#: services/calls.py ui/templates/chat/ui/partials/_system_call.html
+#: services/call_labels.py
+#: ui/templates/chat/ui/partials/_system_call.html
 #, python-format
 msgid "Call ended - %(duration)s"
 msgstr "Appel terminé - %(duration)s"
 
-#: services/calls.py ui/templates/chat/ui/partials/_system_call.html
+#: services/call_labels.py
+#: ui/templates/chat/ui/partials/_system_call.html
 msgid "Call ended"
 msgstr "Appel terminé"
 
-#: services/calls.py ui/templates/chat/ui/partials/_system_call.html
+#: services/call_labels.py
+#: ui/templates/chat/ui/partials/_system_call.html
 msgid "Call started"
 msgstr "Appel démarré"
 
@@ -200,22 +204,6 @@ msgstr "Avec un assistant IA"
 #: ui/templates/chat/ui/partials/conversation_list.html
 msgid "New chat"
 msgstr "Nouvelle discussion"
-
-#: ui/templates/chat/ui/index.html
-msgid "Call in progress"
-msgstr "Appel en cours"
-
-#: ui/templates/chat/ui/index.html
-msgid "Return to room"
-msgstr "Revenir au salon"
-
-#: ui/templates/chat/ui/index.html
-msgid "Join call"
-msgstr "Rejoindre l’appel"
-
-#: ui/templates/chat/ui/index.html
-msgid "Open voice room"
-msgstr "Ouvrir le salon vocal"
 
 #: ui/templates/chat/ui/partials/_ai_steps.html
 #, python-format
@@ -448,16 +436,8 @@ msgid "Show thread replies in the conversation"
 msgstr "Afficher les réponses des fils dans la conversation"
 
 #: ui/templates/chat/ui/partials/_preferences_content.html
-msgid "Call sounds"
-msgstr "Sons d’appel"
-
-#: ui/templates/chat/ui/partials/_preferences_content.html
 msgid "Message animation"
 msgstr "Animation des messages"
-
-#: ui/templates/chat/ui/partials/_preferences_content.html
-msgid "Test call connection"
-msgstr "Tester la connexion d’appel"
 
 #: ui/templates/chat/ui/partials/_reaction_picker.html
 #, python-format
@@ -639,14 +619,6 @@ msgid "Pinned message"
 msgstr "Message épinglé"
 
 #: ui/templates/chat/ui/partials/conversation_pane.html
-msgid "Stop hearing myself"
-msgstr "Ne plus m’entendre"
-
-#: ui/templates/chat/ui/partials/conversation_pane.html
-msgid "Hear myself"
-msgstr "M’entendre"
-
-#: ui/templates/chat/ui/partials/conversation_pane.html
 msgid "Back to conversations"
 msgstr "Retour aux conversations"
 
@@ -690,27 +662,6 @@ msgstr "Charger les messages précédents"
 #: ui/templates/chat/ui/partials/conversation_pane.html
 msgid "Drop files to attach"
 msgstr "Déposez des fichiers à joindre"
-
-#: ui/templates/chat/ui/partials/conversation_pane.html
-#: ui/templates/chat/ui/room.html
-msgid "Connection diagnostic"
-msgstr "Diagnostic de connexion"
-
-#: ui/templates/chat/ui/partials/conversation_pane.html
-msgid "Checks your microphone, network, and a test call through the server."
-msgstr "Vérifie votre micro, votre réseau et un appel de test via le serveur."
-
-#: ui/templates/chat/ui/partials/conversation_pane.html
-msgid "Speak - the bar should move (audio sent through the test connection)."
-msgstr "Parlez : la barre doit bouger (le son passe par la connexion de test)."
-
-#: ui/templates/chat/ui/partials/conversation_pane.html
-msgid "Use headphones to avoid echo."
-msgstr "Utilisez un casque pour éviter l’écho."
-
-#: ui/templates/chat/ui/partials/conversation_pane.html
-msgid "Run again"
-msgstr "Relancer"
 
 #: ui/templates/chat/ui/partials/conversation_pane.html
 msgid "Start AI Chat"
@@ -1208,55 +1159,6 @@ msgstr "Dernières réponses"
 msgid "Latest messages"
 msgstr "Derniers messages"
 
-#: ui/templates/chat/ui/room.html
-msgid "Voice room"
-msgstr "Salon vocal"
-
-#: ui/templates/chat/ui/room.html
-#, python-format
-msgid "Spotlight %%(name)s"
-msgstr "Mettre %%(name)s en avant"
-
-#: ui/templates/chat/ui/room.html
-msgid "Unmute"
-msgstr "Réactiver le micro"
-
-#: ui/templates/chat/ui/room.html
-msgid "Mute"
-msgstr "Couper le micro"
-
-#: ui/templates/chat/ui/room.html
-msgid "Turn camera off"
-msgstr "Couper la caméra"
-
-#: ui/templates/chat/ui/room.html
-msgid "Turn camera on"
-msgstr "Activer la caméra"
-
-#: ui/templates/chat/ui/room.html
-msgid "Stop sharing"
-msgstr "Arrêter le partage"
-
-#: ui/templates/chat/ui/room.html
-msgid "Share screen"
-msgstr "Partager l’écran"
-
-#: ui/templates/chat/ui/room.html
-msgid "In call"
-msgstr "En appel"
-
-#: ui/templates/chat/ui/room.html
-msgid "Waiting for others to join..."
-msgstr "En attente des autres participants..."
-
-#: ui/templates/chat/ui/room.html
-msgid "Back to grid"
-msgstr "Revenir à la grille"
-
-#: ui/templates/chat/ui/room.html
-msgid "Leave call"
-msgstr "Quitter l’appel"
-
 #: ui/views.py
 #, python-format
 msgid "sent a file"
@@ -1335,18 +1237,6 @@ msgstr "Seules les conversations avec une IA peuvent régénérer leur titre."
 #: views/bots.py
 msgid "The conversation has no messages yet."
 msgstr "La conversation ne contient encore aucun message."
-
-#: views/calls.py
-msgid "Calls are not available in AI conversations."
-msgstr "Les appels ne sont pas disponibles dans les conversations avec une IA."
-
-#: views/calls.py
-msgid "Call is full."
-msgstr "L’appel est complet."
-
-#: views/calls.py
-msgid "No active call."
-msgstr "Aucun appel en cours."
 
 #: views/conversations.py
 msgid "Bots can only be in a direct conversation."
@@ -1547,3 +1437,7 @@ msgstr "Envoyer un message"
 msgctxt "contact action"
 msgid "Message"
 msgstr "Message"
+
+#: ui/templates/chat/ui/partials/conversation_pane.html
+msgid "Return"
+msgstr "Revenir"

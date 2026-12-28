@@ -52,8 +52,6 @@ SMALL = {
     "calendar_pollinvitee": {"poll_id", "user_id"},
     "calendar_pollslot": {"poll_id"},
     "calendar_pollvote": {"slot_id"},
-    "chat_callparticipant": {"session_id"},
-    "chat_callsession": {"conversation_id"},
     "chat_conversationmember": {"conversation_id", "user_id"},
     "chat_messageattachment": {"message_id"},
     "chat_messagelinkpreview": {"message_id"},

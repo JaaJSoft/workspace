@@ -1,11 +1,9 @@
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError
 from django.test import TestCase
 
 from workspace.chat.models import (
-    CallParticipant,
-    CallSession,
     Conversation,
     ConversationMember,
     Message,
@@ -200,49 +198,3 @@ class MessageAttachmentSplitTests(TestCase):
         att.save(update_fields=["duration_seconds"])
         att.refresh_from_db()
         self.assertAlmostEqual(att.duration_seconds, 12.5)
-
-
-class CallModelTests(TestCase):
-    def setUp(self):
-        from django.contrib.auth import get_user_model
-
-        User = get_user_model()
-        self.user = User.objects.create_user(username="caller", password="x")
-        self.conv = Conversation.objects.create(
-            kind=Conversation.Kind.GROUP, created_by=self.user
-        )
-
-    def test_message_kind_defaults_to_user(self):
-        msg = Message.objects.create(
-            conversation=self.conv, author=self.user, body="hi"
-        )
-        self.assertEqual(msg.kind, Message.Kind.USER)
-
-    def test_only_one_active_session_per_conversation(self):
-        CallSession.objects.create(conversation=self.conv, started_by=self.user)
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                CallSession.objects.create(conversation=self.conv, started_by=self.user)
-
-    def test_ended_sessions_do_not_collide(self):
-        CallSession.objects.create(
-            conversation=self.conv,
-            started_by=self.user,
-            state=CallSession.State.ENDED,
-        )
-        # A second ended session and a fresh active one are both allowed.
-        CallSession.objects.create(
-            conversation=self.conv,
-            started_by=self.user,
-            state=CallSession.State.ENDED,
-        )
-        CallSession.objects.create(conversation=self.conv, started_by=self.user)
-
-    def test_participant_unique_per_session(self):
-        session = CallSession.objects.create(
-            conversation=self.conv, started_by=self.user
-        )
-        CallParticipant.objects.create(session=session, user=self.user)
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                CallParticipant.objects.create(session=session, user=self.user)

@@ -264,7 +264,7 @@ class SseEventNamesTests(SimpleTestCase):
             this._on(window, "sse:files.lock.released", fn);
             <div @sse:chat-message-updated.dot.window="x"
                  @sse:reconnect.window="y"
-                 @sse:chat-call_signal-sent.window="never fires">
+                 @sse:calls-diagnostic_signal-sent.window="never fires">
         """
         self.assertEqual(
             listened(source),
@@ -273,6 +273,6 @@ class SseEventNamesTests(SimpleTestCase):
                 "files.lock.released",
                 "chat.message.updated",
                 "reconnect",
-                "chat-call_signal-sent",
+                "calls-diagnostic_signal-sent",
             },
         )

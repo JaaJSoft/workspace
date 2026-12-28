@@ -11,9 +11,9 @@ window._chatPrefsDefaults = {
     // auto, or one of chatReasoningLevels - how long an assistant thinks.
     reasoningEffort: 'auto',
 };
-// Initial prefs are embedded server-side via |json_script (index.html and
-// room.html). Reading them synchronously means the first Alpine paint
-// already has the right density flags - no reshuffle once a fetch lands.
+// Initial prefs are embedded server-side via |json_script. Reading them
+// synchronously means the first Alpine paint already has the right density
+// flags - no reshuffle once a fetch lands.
 (function bootChatPrefs() {
     let initial = {};
     const el = document.getElementById('chat-prefs-data');
@@ -53,10 +53,6 @@ window.chatPreferences = function chatPreferences() {
 
     return {
         prefs: { ...window._chatPrefsCache },
-        callSounds: (function () {
-            const el = document.getElementById('call-sounds-enabled-data');
-            return el ? JSON.parse(el.textContent) : true;
-        })(),
 
         init() {
             window.addEventListener('chat:preferences-changed', function(e) {
@@ -91,16 +87,6 @@ window.chatPreferences = function chatPreferences() {
                 return;
             }
             window.dispatchEvent(new CustomEvent('chat:refresh-messages'));
-        },
-
-        saveCallSounds(value) {
-            this.callSounds = value;
-            // Apply live: the call-sounds engine reads its enabled flag from the
-            // json_script seed only at init, so without this a toggle would not
-            // take effect until the page reloads (the toggle and calls now live
-            // on the same page).
-            if (window.chatCallSounds) window.chatCallSounds.setEnabled(value);
-            window.saveUserSetting('chat', 'call_sounds', value).catch(function() {});
         },
 
         _broadcast() {

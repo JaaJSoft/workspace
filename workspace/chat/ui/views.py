@@ -22,7 +22,6 @@ from workspace.chat.models import (
 )
 from workspace.chat.serializers import ConversationSerializer
 from workspace.chat.services.avatar import avatar_initial_for
-from workspace.chat.services.conversation_rows import conversation_row
 from workspace.chat.services.conversations import (
     active_members_queryset,
     display_name_for,
@@ -231,50 +230,8 @@ def chat_view(request, conversation_uuid=None):
             "initial_conversation_uuid": str(conversation_uuid)
             if conversation_uuid
             else "",
-            "ice_servers": settings.CHAT_CALL_ICE_SERVERS,
-            "call_sounds_enabled": get_setting(
-                request.user, "chat", "call_sounds", default=True
-            ),
             "chat_prefs": _chat_prefs(request.user),
             "message_animations": MESSAGE_ANIMATIONS,
-            "chat_groups": _chat_groups(request.user),
-            "voice_max_seconds": settings.CHAT_VOICE_MAX_SECONDS,
-            "message_max_length": settings.CHAT_MESSAGE_MAX_LENGTH,
-            "notification_levels": _notification_levels(),
-            "group_avatar_types": SOURCE_TYPES,
-        },
-    )
-
-
-@login_required
-@ensure_csrf_cookie
-def chat_room_view(request, conversation_uuid):
-    """Dedicated voice-room page for a single conversation.
-
-    Opens in its own browser tab and owns the WebRTC call. Access is gated by
-    active membership, exactly like the message endpoints.
-    """
-    membership = get_active_membership(request.user, conversation_uuid)
-    if not membership:
-        return HttpResponseForbidden()
-
-    conversation_data = ConversationSerializer(
-        conversation_row(request.user, conversation_uuid), context={"request": request}
-    ).data
-
-    return render(
-        request,
-        "chat/ui/room.html",
-        {
-            "conversation_uuid": str(conversation_uuid),
-            "conversation": conversation_data,
-            "ice_servers": settings.CHAT_CALL_ICE_SERVERS,
-            "call_sounds_enabled": get_setting(
-                request.user, "chat", "call_sounds", default=True
-            ),
-            "chat_prefs": _chat_prefs(request.user),
-            "message_animations": MESSAGE_ANIMATIONS,
-            "current_user_id": request.user.id,
             "chat_groups": _chat_groups(request.user),
             "voice_max_seconds": settings.CHAT_VOICE_MAX_SECONDS,
             "message_max_length": settings.CHAT_MESSAGE_MAX_LENGTH,

@@ -1,8 +1,8 @@
 'use strict';
 
-// The conversation pane's page-level wiring, shared by the chat page and the
-// call room: a pick in the emoji picker lands in the composer or as a
-// reaction, and Save to Files from the attachment viewer reaches the mixin.
+// The conversation pane's page-level wiring: a pick in the emoji picker lands
+// in the composer or as a reaction, and Save to Files from the attachment
+// viewer reaches the mixin.
 
 const assert = require('node:assert');
 const { test } = require('node:test');

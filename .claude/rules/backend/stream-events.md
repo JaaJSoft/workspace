@@ -25,7 +25,7 @@ The app announces what happens as events: one class per type, one call to say it
 
 **Types**
 
-- `<module>.<resource>.<verb>`, lowercase, the verb in the past: `chat.message.created`, `files.lock.released`, `imports.job.progressed`. A compound word takes an underscore (`chat.call_participant.joined`), never a dash.
+- `<module>.<resource>.<verb>`, lowercase, the verb in the past: `chat.message.created`, `files.lock.released`, `imports.job.progressed`. A compound word takes an underscore (`calls.diagnostic_signal.sent`), never a dash.
 - The first segment is the module that owns the resource, not the slug of the stream that carries it: the `presence` stream carries `users.presence.changed`.
 - One type per verb, never one type with an `action` field: `chat.reaction.added` and `chat.reaction.removed`.
 - **A fact, emitted by the code that made it happen, whenever someone or something did it**: a message posted, someone typing (`chat.typing.started`), a reply a bot starts and ends (`ai.generation.started`, `ai.generation.finished`), a notification created. Never a state the stream works out by polling when a service could say it.

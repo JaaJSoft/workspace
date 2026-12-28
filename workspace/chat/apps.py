@@ -70,6 +70,11 @@ class ChatConfig(AppConfig):
 
         event_registry.register_module(events)
 
+        from workspace.calls.sources import call_source_registry
+        from workspace.chat.services.call_source import ConversationCalls
+
+        call_source_registry.register(ConversationCalls())
+
         registry.register_commands(
             [
                 CommandInfo(

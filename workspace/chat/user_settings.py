@@ -20,4 +20,3 @@ class ChatPreferences(Preferences):
 
 class ChatSettings(SidebarSettings):
     preferences = ChatPreferences()
-    call_sounds = serializers.BooleanField()

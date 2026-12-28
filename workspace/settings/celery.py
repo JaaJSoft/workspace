@@ -228,9 +228,9 @@ CELERY_BEAT_SCHEDULE = {
         "task": "notifications.prune_read",
         "schedule": crontab(hour=4, minute=30),  # Every day at 4:30 AM
     },
-    "end-stale-calls": {
-        "task": "chat.end_stale_calls",
-        "schedule": 60.0,  # Every minute: reap calls whose tabs all vanished
+    "drop-silent-call-participants": {
+        "task": "calls.drop_silent",
+        "schedule": 60.0,  # Every minute: the pages that vanished from a call
     },
     # Invitation replies a broker outage kept from leaving.
     "resend-invitation-replies": {

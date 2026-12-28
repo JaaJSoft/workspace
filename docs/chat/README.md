@@ -100,34 +100,17 @@ set up (see [Notifications](../notifications/README.md)).
 
 ## Calls
 
-- **Starting a call**: any member of a direct message or a group can start
-  an audio call. Other members see a *Call in progress* banner and can join
-  at any time. The call ends when the last person hangs up. Calls are not
-  available in conversations with a bot.
-- **The voice room** opens in its own window, so pop-ups must be allowed.
-  It stays connected while you use the rest of the app. In the room you can
-  mute, turn your camera on, share your screen, put one participant in the
-  spotlight, and keep chatting. A call that drops after a network change
-  reconnects by itself.
-- The conversation history records when each call started and how long it
-  lasted. Sound cues on join, leave and mute can be turned off in the
-  preferences.
-- **Test call connection**, in the preferences, checks your microphone, the
-  network path and a full loopback through the server. It does not start a
-  real call. The *Connection diagnostic* button in the room runs the same
-  check during a call.
+The phone button in the header of a direct message or a group opens its
+audio and video call: see [Calls](../calls/README.md).
 
 ## Administration
 
 ### Background work
 
-The Celery worker fetches link previews. Celery beat runs two chat tasks:
-
-- `chat.end_stale_calls`, every minute, ends calls whose participants all
-  closed their window without hanging up.
-- `chat.purge_orphan_attachments`, daily, deletes attachment files that no
-  message uses, and conversations that every person has left. Run it by hand
-  with `python manage.py purge_orphan_attachments` (`--dry-run` to preview).
+The Celery worker fetches link previews. Every day Celery beat runs
+`chat.purge_orphan_attachments`, which deletes attachment files that no
+message uses, and conversations that every person has left. Run it by hand
+with `python manage.py purge_orphan_attachments` (`--dry-run` to preview).
 
 `python manage.py rerender_messages` rebuilds the HTML of every stored
 message, for example after a Markdown rendering change (`--dry-run` to count
@@ -137,28 +120,6 @@ earlier messages without rewriting the rest.
 
 Link previews are fetched by the server. Addresses on private or internal
 networks are refused.
-
-### Calls
-
-Call audio and video travel directly between the participants' browsers,
-one connection per pair of participants. The server only relays the setup
-messages. Out of the box the browsers find each other through Google's
-public STUN server. Users behind strict NATs or firewalls need a TURN
-server, and a TURN server also avoids contacting Google.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `CHAT_CALL_ICE_SERVERS` | `stun:stun.l.google.com:19302` | Comma-separated STUN and TURN URLs. |
-| `CHAT_CALL_TURN_USERNAME` | empty | Username added to every `turn:` and `turns:` URL. |
-| `CHAT_CALL_TURN_CREDENTIAL` | empty | Credential added to every `turn:` and `turns:` URL. |
-| `CHAT_CALL_MAX_PARTICIPANTS` | `6` | Most people in one call. Each participant sends their stream to every other one, so keep it low. |
-| `CHAT_CALL_PRESENCE_TTL` | `12` | Seconds before a participant who stopped responding is dropped from the call. |
-
-```bash
-CHAT_CALL_ICE_SERVERS=stun:stun.l.google.com:19302,turn:turn.example.com:3478
-CHAT_CALL_TURN_USERNAME=workspace
-CHAT_CALL_TURN_CREDENTIAL=...
-```
 
 ### API
 

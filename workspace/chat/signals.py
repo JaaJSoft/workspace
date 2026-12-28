@@ -55,9 +55,13 @@ def handle_conversation_pre_delete(sender, instance, origin, **kwargs):
     """Every way a conversation goes crosses here: with its last group, with
     the account of whoever made it, purged once abandoned. Before the
     deletion: its members are the first rows to go."""
+    from workspace.calls.services.calls import discard
+
+    from .services.call_source import ConversationCalls
     from .services.conversations import announce_deleted
 
     announce_deleted(instance.pk, but=_accounts_going(origin))
+    discard(ConversationCalls.slug, instance.pk)
 
 
 def handle_group_pre_delete(sender, instance, **kwargs):

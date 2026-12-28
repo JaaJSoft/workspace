@@ -146,9 +146,9 @@ def default_group_title(users):
 def display_name_for(kind, title, partner=None):
     """The name a conversation is labelled with, wherever it is rendered.
 
-    The sidebar row and the voice room's heading are two renderings of the same
+    The sidebar row and the heading of its call are two renderings of the same
     label, so they read it from here rather than each deriving it from whatever
-    they happen to have loaded - which is how the room ended up listing members
+    they happen to have loaded - which is how a call ended up listing members
     under a conversation the sidebar called "Group".
 
     *partner* is only consulted for a direct message: a group is named by its
@@ -394,12 +394,20 @@ def _active_bot_members(conversation_id):
 
 
 def is_bot_conversation(conversation_id):
-    """Whether the conversation includes an active AI bot member.
-
-    Used to disable features that make no sense with a bot, such as calls. A
-    bot that has left does not count: the people remaining can still call.
-    """
+    """Whether the conversation includes an active AI bot member: one that
+    has left does not count."""
     return _active_bot_members(conversation_id).exists()
+
+
+def callable_conversations(user):
+    """The conversations *user* may call from: those they are in, but for the
+    ones with a bot, where nobody would answer."""
+    from ..models import Conversation
+
+    return Conversation.objects.filter(
+        ~Exists(_active_bot_members(OuterRef("pk"))),
+        pk__in=user_conversation_ids(user),
+    )
 
 
 def conversation_bot(conversation_id, *, other_than=None):

@@ -154,33 +154,15 @@ test('does nothing for an empty uuid list', async () => {
   assert.equal(calls.fullRefresh, 0);
 });
 
-/**
- * Same app with the real refreshConversationList, which listens on $el.
- */
-function buildAppWithFullRefresh(dom) {
+test('a conversation the list does not hold has the whole list drawn again', async () => {
   const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/conversations.js', {
-    document: { getElementById: (id) => dom[id] || null },
+    document: { getElementById: (id) => (id === 'conversation-list' ? {} : null) },
   });
   const calls = { ajax: [] };
-  const app = ctx.chatConversationsMixin();
-  Object.assign(app, {
+  const app = Object.assign(ctx.chatConversationsMixin(), {
     $el: { addEventListener() {} },
     async $ajax(url, options) { calls.ajax.push({ url, options }); },
   });
-  return { app, calls };
-}
-
-test('a page without the sidebar (voice room) sends no request for a new message', async () => {
-  const { app, calls } = buildAppWithFullRefresh({});
-
-  await app.refreshConversationItems(['a']);
-  app.refreshConversationList();
-
-  assert.equal(calls.ajax.length, 0);
-});
-
-test('the full-list refresh still runs when the sidebar is on the page', async () => {
-  const { app, calls } = buildAppWithFullRefresh({ 'conversation-list': {} });
 
   await app.refreshConversationItems(['new-conv']);
 

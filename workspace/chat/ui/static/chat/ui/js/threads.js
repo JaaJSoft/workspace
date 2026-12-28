@@ -1,10 +1,9 @@
 // Threads: the side panel that reads and writes one thread, plus the routing
 // that decides where an incoming message belongs.
 //
-// The panel is a second instance of the conversation mixins on the same page,
-// the way the voice room is a second instance on its own page. Everything that
-// differs between the two surfaces goes through the hooks chatMessagesMixin
-// exposes, so no message-loading logic is duplicated here.
+// The panel is a second instance of the conversation mixins on the same page.
+// Everything that differs between the two surfaces goes through the hooks
+// chatMessagesMixin exposes, so no message-loading logic is duplicated here.
 
 /**
  * Where an incoming SSE message should land.

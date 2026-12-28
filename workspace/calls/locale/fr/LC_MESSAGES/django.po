@@ -1,0 +1,132 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: workspace\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-27 19:53+0000\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n == 0 || n == 1) ? 0 : n != 0 && n % "
+"1000000 == 0 ? 1 : 2;\n"
+
+#: ui/templates/calls/ui/call.html
+msgid "Call"
+msgstr "Appel"
+
+#: ui/templates/calls/ui/call.html
+msgid "Joining the call..."
+msgstr "Connexion à l’appel..."
+
+#: ui/templates/calls/ui/call.html
+msgid "Join again"
+msgstr "Rejoindre à nouveau"
+
+#: ui/templates/calls/ui/call.html
+#, python-format
+msgid "Back to %(name)s"
+msgstr "Retour à %(name)s"
+
+#: ui/templates/calls/ui/call.html
+msgid "Waiting for others to join..."
+msgstr "En attente des autres participants..."
+
+#: ui/templates/calls/ui/call.html
+msgid "Mute"
+msgstr "Couper le micro"
+
+#: ui/templates/calls/ui/call.html
+msgid "Unmute"
+msgstr "Réactiver le micro"
+
+#: ui/templates/calls/ui/call.html
+msgid "Turn camera off"
+msgstr "Couper la caméra"
+
+#: ui/templates/calls/ui/call.html
+msgid "Turn camera on"
+msgstr "Activer la caméra"
+
+#: ui/templates/calls/ui/call.html
+msgid "Stop sharing"
+msgstr "Arrêter le partage"
+
+#: ui/templates/calls/ui/call.html
+msgid "Share screen"
+msgstr "Partager l’écran"
+
+#: ui/templates/calls/ui/call.html
+msgid "Close the chat"
+msgstr "Fermer le chat"
+
+#: ui/templates/calls/ui/call.html
+msgid "Open the chat"
+msgstr "Ouvrir le chat"
+
+#: ui/templates/calls/ui/call.html
+#: ui/templates/calls/ui/partials/diagnostic.html
+msgid "Connection diagnostic"
+msgstr "Diagnostic de connexion"
+
+#: ui/templates/calls/ui/call.html
+msgid "Leave call"
+msgstr "Quitter l’appel"
+
+#: ui/templates/calls/ui/partials/chat.html
+msgid "Call chat"
+msgstr "Chat de l’appel"
+
+#: ui/templates/calls/ui/partials/chat.html
+msgid "Only those who are in the call read these messages. They are not kept."
+msgstr ""
+"Ces messages ne sont visibles que par les participants à l’appel et ne sont "
+"pas conservés."
+
+#: ui/templates/calls/ui/partials/chat.html
+msgid "Write a message..."
+msgstr "Écrivez un message..."
+
+#: ui/templates/calls/ui/partials/diagnostic.html
+msgid "Stop hearing myself"
+msgstr "Ne plus m’entendre"
+
+#: ui/templates/calls/ui/partials/diagnostic.html
+msgid "Hear myself"
+msgstr "M’entendre"
+
+#: ui/templates/calls/ui/partials/diagnostic.html
+msgid "Checks your microphone, network, and a test call through the server."
+msgstr "Vérifie votre micro, votre réseau et un appel de test via le serveur."
+
+#: ui/templates/calls/ui/partials/diagnostic.html
+msgid "Speak - the bar should move (audio sent through the test connection)."
+msgstr "Parlez : la barre doit bouger (le son passe par la connexion de test)."
+
+#: ui/templates/calls/ui/partials/diagnostic.html
+msgid "Use headphones to avoid echo."
+msgstr "Utilisez un casque pour éviter l’écho."
+
+#: ui/templates/calls/ui/partials/diagnostic.html
+msgid "Run again"
+msgstr "Relancer"
+
+#: ui/templates/calls/ui/partials/preferences.html
+msgid "Call sounds"
+msgstr "Sons d’appel"
+
+#: ui/templates/calls/ui/partials/preferences.html
+msgid "Test call connection"
+msgstr "Tester la connexion d’appel"
+
+#: ui/templates/calls/ui/partials/tile.html
+#, python-format
+msgid "Spotlight %%(name)s"
+msgstr "Mettre %%(name)s en avant"
+
+#: ui/templates/calls/ui/partials/tile.html
+msgid "Microphone off"
+msgstr "Micro coupé"
+
+#: views.py
+msgid "Call is full."
+msgstr "L’appel est complet."

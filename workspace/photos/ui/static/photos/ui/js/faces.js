@@ -1771,6 +1771,8 @@ window.facesReview = function facesReview() {
     pickerOpen: false,
     query: '',
     results: [],
+    // The typed name `results` answers.
+    _resultsFor: '',
     active: 0,
     searching: false,
     // The key of the card being settled.
@@ -2063,7 +2065,10 @@ window.facesReview = function facesReview() {
           break;
         case 'Escape':
           if (this.pickerOpen) this.closePicker();
-          else if (this.query) this.query = '';
+          else if (this.query) {
+            this.query = '';
+            this._searchSoon(0);
+          }
           break;
         case 'Tab': {
           const sibling = this._sibling(card, event.shiftKey ? -1 : 1);
@@ -2084,18 +2089,19 @@ window.facesReview = function facesReview() {
 
     async searchReviewNames() {
       const generation = ++this._searchGeneration;
+      const query = this.query;
+      let results = [];
       this.searching = true;
       try {
-        const results = await facesRequest(personsUrl(this.query));
-        if (generation === this._searchGeneration) {
-          this.results = results;
-          this.active = 0;
-        }
+        results = await facesRequest(personsUrl(query));
       } catch (_) {
-        if (generation === this._searchGeneration) this.results = [];
-      } finally {
-        if (generation === this._searchGeneration) this.searching = false;
+        // Nobody found: the typed name can still be added to People.
       }
+      if (generation !== this._searchGeneration) return;
+      this.results = results;
+      this._resultsFor = query;
+      this.active = 0;
+      this.searching = false;
     },
 
     moveActive(card, step) {
@@ -2109,7 +2115,9 @@ window.facesReview = function facesReview() {
 
     // Enter in a card's name field: the highlighted contact while the list
     // is open, otherwise the guess. Without a guess, a closed list opens
-    // rather than answering with a contact nobody looked at.
+    // rather than answering with a contact nobody looked at. Until the search
+    // answers, the list still holds the contacts of the name typed before:
+    // nobody is picked from it.
     pickActive(card) {
       const options = this.options(card);
       const option = this.pickerOpen
@@ -2119,6 +2127,7 @@ window.facesReview = function facesReview() {
         this.openPicker(card);
         return null;
       }
+      if (!option.suggested && this._resultsFor !== this.query) return null;
       return this.pick(card, option, true);
     },
 
@@ -2214,8 +2223,11 @@ window.facesReview = function facesReview() {
       else this.toCheck = Math.max(0, this.toCheck - 1);
       if (this.isActive(card)) {
         this.position = null;
-        this.query = '';
         this.pickerOpen = false;
+        if (this.query) {
+          this.query = '';
+          this._searchSoon(0);
+        }
       }
       // What was left out, and the cards past this page, come now.
       if (!this.cards.length) {

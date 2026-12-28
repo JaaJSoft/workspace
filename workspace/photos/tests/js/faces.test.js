@@ -1157,6 +1157,48 @@ test('enter without a guess opens the contacts instead of taking the first one',
   assert.deepEqual(requests.map((r) => r.body), [{ person: 'o' }]);
 });
 
+test('enter before the search answers names nobody', async () => {
+  const { component, requests } = reviewPage({ cards: [clusterCard('c1', 'f1')] });
+  const card = component.cards[0];
+  await component.searchReviewNames();
+  component.results = [NINA];
+  component.typeName(card, 'Noah');
+  clearTimeout(component._searchTimer);
+
+  component.onKeydown(card, key('Enter'));
+  assert.deepEqual(requests, []);
+
+  // The search answered, with nobody: Enter takes what the list offers now.
+  await component.searchReviewNames();
+  await component.onKeydown(card, key('Enter'));
+  assert.deepEqual(requests.map((r) => [r.method, r.url]).slice(0, 1), [['POST', PEOPLE]]);
+});
+
+test('a name cleared searches again, so enter is not left waiting', async () => {
+  const { component, requests } = reviewPage({ cards: [clusterCard('c1', 'f1'), clusterCard('c2', 'f2')] });
+  const [first, second] = component.cards;
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+  await component.searchReviewNames();
+
+  component.typeName(first, 'Noah');
+  await component.searchReviewNames();
+  component.closePicker();
+  component.onKeydown(first, key('Escape'));
+  await settled();
+  component.results = [NOAH];
+  component.openPicker(first);
+  component.onKeydown(first, key('Enter'));
+  assert.deepEqual(requests.map((r) => r.body), [{ person: 'o' }]);
+  await settled();
+
+  component.typeName(second, 'Nina');
+  await component.searchReviewNames();
+  await component.pick(second, { kind: 'person', person: NINA });
+  assert.equal(component.query, '');
+  await settled();
+  assert.equal(component._resultsFor, '');
+});
+
 test('tab and shift+tab go from card to card, past the last one tab leaves the list', () => {
   const { component } = reviewPage({ cards: [clusterCard('c1', 'f1'), clusterCard('c2', 'f2')] });
   const [first, second] = component.cards;

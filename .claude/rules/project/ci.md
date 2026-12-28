@@ -28,4 +28,5 @@ Tests run in CI with one job per module (see `.github/workflows/tests.yml`), in 
 `.github/workflows/code-review.yml` reviews each pull request with OpenCodeReview on a self-hosted model. **Its rules are these guidelines**: `scripts/review_rules.py` writes them from `CLAUDE.md` and from the topic files whose `paths:` match the changed files. A convention is therefore written here only, never in a `.opencodereview/rule.json`.
 
 - A section of `CLAUDE.md` whose heading names a topic file is left out, the topic file saying it in full. A new section on how to work on the repository, and not on the code, joins `NOT_ABOUT_THE_CODE` in the script.
+- **How much it reports is set in two places**: `THRESHOLD` in the script says what deserves a finding, and `route_severity_below` in the workflow sends the `low` ones to the summary comment instead of a thread each. A kind of finding that keeps coming back wrong is added to `THRESHOLD`.
 - A new version of the tool changes two lines of the workflow: the action's commit and `ocr_version`.

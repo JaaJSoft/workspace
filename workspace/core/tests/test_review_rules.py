@@ -48,6 +48,12 @@ class TopicTests(SimpleTestCase):
         entries = review_rules.rules_for(["workspace/chat/models.py"])["rules"]
         self.assertTrue(entries[0]["merge_system_rule"])
 
+    def test_every_entry_opens_with_what_deserves_a_finding(self):
+        names = ["workspace/chat/models.py", "Dockerfile"]
+        for entry in review_rules.rules_for(names)["rules"]:
+            with self.subTest(path=entry["path"]):
+                self.assertTrue(entry["rule"].startswith(review_rules.THRESHOLD))
+
     def test_the_files_the_reviewer_is_not_shown_are_named(self):
         catalog = "workspace/mail/locale/fr/LC_MESSAGES/djangojs"
         bundle = "workspace/files/ui/static/files/ui/js/vendor/monaco/editor.js"

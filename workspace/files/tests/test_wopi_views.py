@@ -1,11 +1,12 @@
 """WOPI host endpoints: CheckFileInfo, GetFile, PutFile and lock operations."""
 
+import hashlib
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -130,6 +131,21 @@ class PutFileTests(WopiViewTestBase):
                 file=self.file, action=FileEvent.Action.CONTENT_REPLACED
             ).exists()
         )
+
+    @override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024)
+    def test_put_larger_than_what_django_holds_in_memory_is_stored(self):
+        body = b"PK\x03\x04" + bytes(range(256)) * 16
+        for spool_limit in (1024, 1024 * 1024):
+            with (
+                self.subTest(spool_limit=spool_limit),
+                self.settings(FILE_UPLOAD_MAX_MEMORY_SIZE=spool_limit),
+            ):
+                self.assertEqual(self._put(body).status_code, 200)
+                self.assertEqual(self._blob(), body)
+                self.assertEqual(self.file.size, len(body))
+                self.assertEqual(
+                    self.file.content_hash, hashlib.sha256(body).hexdigest()
+                )
 
     def test_read_only_token_cannot_write(self):
         resp = self._put(token=self._token(can_write=False))

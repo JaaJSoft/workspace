@@ -20,8 +20,12 @@ share cuts running sessions off at the next editor round-trip.
 """
 
 import logging
+import shutil
+import tempfile
+from contextlib import contextmanager
 
-from django.core.files.base import ContentFile
+from django.conf import settings
+from django.core.files.base import File as DjangoFile
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -164,6 +168,24 @@ class WopiFileView(View):
         return response
 
 
+@contextmanager
+def _spooled_body(request, name):
+    """The document *request* carries, as content the files module can store.
+
+    ``request.body`` refuses anything past ``DATA_UPLOAD_MAX_MEMORY_SIZE``,
+    which is meant for forms: the quota is what limits a document.
+    """
+    with tempfile.SpooledTemporaryFile(
+        max_size=settings.FILE_UPLOAD_MAX_MEMORY_SIZE
+    ) as spool:
+        shutil.copyfileobj(request, spool, 1024 * 1024)
+        size = spool.tell()
+        spool.seek(0)
+        content = DjangoFile(spool, name=name)
+        content.size = size
+        yield content
+
+
 @method_decorator(csrf_exempt, name="dispatch")
 class WopiFileContentsView(View):
     """GetFile (GET) and PutFile (POST)."""
@@ -203,14 +225,14 @@ class WopiFileContentsView(View):
         if not outcome.ok:
             return _lock_conflict(outcome)
 
-        content = ContentFile(request.body, name=file_obj.name)
         try:
-            update_content(
-                file_obj,
-                content,
-                acting_user=user,
-                expected_hash=_expected_version(request, file_obj),
-            )
+            with _spooled_body(request, file_obj.name) as content:
+                update_content(
+                    file_obj,
+                    content,
+                    acting_user=user,
+                    expected_hash=_expected_version(request, file_obj),
+                )
         except QuotaExceeded as exc:
             # A plain Django view: nothing translates a DRF exception here, so
             # an escaping QuotaExceeded would reach the editor as a 500.

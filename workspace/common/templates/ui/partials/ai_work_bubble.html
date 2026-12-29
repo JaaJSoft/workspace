@@ -3,6 +3,7 @@
   runs them, and the dots of a reply being written.
   Params:
   - cancel: the expression that stops it.
+  - full_width: no bubble, over the whole width of its host (optional).
   Reads the aiWorkMixin() (ui/js/ai_work.js) of the component it is included
   in. The page loads ui/js/ai_tool_call.js too.
 
@@ -11,15 +12,17 @@
   details truncate. The absolute bound is the one of a message's text.
 {% endcomment %}
 {% load i18n %}
-<div class="group flex items-center gap-2 min-w-0 max-w-[min(75%,36rem)]">
+<div
+  class="group flex items-center gap-2 min-w-0 {% if not full_width %}max-w-[min(75%,36rem)]{% endif %}"
+>
   {% comment %} Thinking bubble, chat-message shaped. Tool steps stack
        inside as they stream in: each row is the element the
        timeline of the finished message is made of
        (ai-tool-call), expandable on its own arguments. The
   running/done marker is added here, around it. {% endcomment %}
   <div
-    class="ai-thinking-bubble rounded-2xl min-w-0 max-w-full"
-    :class="botSteps.length || botStatus ? 'px-3 py-2' : 'px-8 py-3.5 min-w-36'"
+    class="min-w-0 {% if full_width %}flex-1{% else %}ai-thinking-bubble rounded-2xl max-w-full{% endif %}"
+    {% if not full_width %}:class="botSteps.length || botStatus ? 'px-3 py-2' : 'px-8 py-3.5 min-w-36'"{% endif %}
   >
     <div class="flex flex-col gap-1 min-w-0">
       {% comment %} Status line: the round the reply is on, how long it has
@@ -69,8 +72,8 @@
       {% endcomment %}
       <div
         x-show="!botStepsRunning()"
-        class="ai-thinking-dots"
-        :class="botSteps.length ? 'ml-4.5' : 'self-center'"
+        class="ai-thinking-dots {% if full_width %}self-start{% endif %}"
+        :class="botSteps.length ? 'ml-4.5' : '{% if not full_width %}self-center{% endif %}'"
       >
         <span class="ai-thinking-dot"></span>
         <span class="ai-thinking-dot"></span>

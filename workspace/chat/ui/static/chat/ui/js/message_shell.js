@@ -52,8 +52,9 @@
  *   container.appendChild(group);
  *
  * The `embedded` attribute is for a message shown out of the chat page
- * (chat/ui/partials/answer.html): its bubble alone, which reads nothing of
- * that page's scope. The host says who wrote it.
+ * (chat/ui/partials/answer.html): what it says alone, with no bubble and over
+ * the whole width of its host, reading nothing of that page's scope. The host
+ * says who wrote it.
  *
  * The `pending` attribute covers the optimistic extras: reduced bubble
  * opacity, a loading spinner in place of the footer slot, non-interactive
@@ -151,16 +152,11 @@
       else this.replaceChildren(this._avatarColumn(continues), column);
     }
 
-    _bubbleClasses() {
-      return ['msg-bubble', 'rounded-2xl', 'text-sm', 'text-base-content', this._own ? 'bg-module/15' : 'bg-base-200'];
-    }
-
     _renderEmbedded() {
       const message = this.querySelector(':scope > [slot="message"]');
       message.removeAttribute('slot');
-      message.classList.add(...this._bubbleClasses(), 'px-3', 'py-1.5', 'min-w-0', this._own ? 'max-w-[75%]' : 'max-w-full');
-      this.classList.add('flex');
-      if (this._own) this.classList.add('justify-end');
+      message.classList.add('text-sm', 'text-base-content', 'min-w-0');
+      this.classList.add('block');
       this._placeParts(message);
     }
 
@@ -229,7 +225,7 @@
         return;
       }
 
-      bubble.classList.add(...this._bubbleClasses());
+      bubble.classList.add('msg-bubble', 'rounded-2xl', 'text-sm', 'text-base-content', this._own ? 'bg-module/15' : 'bg-base-200');
 
       const { afterBubble, below } = this._placeParts(bubble);
 

@@ -41,21 +41,22 @@
         </a>
       </div>
       <div
-        class="space-y-3 p-4 {% if size == 'lg' %}max-h-112 overflow-y-auto{% elif not container_class %}max-h-96 overflow-y-auto{% endif %}"
+        class="space-y-4 p-4 {% if size == 'lg' %}max-h-112 overflow-y-auto{% elif not container_class %}max-h-96 overflow-y-auto{% endif %}"
         role="log"
       >
-        <template x-for="turn in exchange.turns" :key="turn.uuid">
-          <div data-palette-turn class="scroll-my-4 space-y-3">
-            <chat-message-group embedded own>
-            <div slot="message">
-              <div
-                class="msg-body prose prose-sm max-w-144 wrap-break-word"
-                x-html="turn.questionHtml"
-              ></div>
-            </div>
-            </chat-message-group>
+        <template x-for="(turn, index) in exchange.turns" :key="turn.uuid">
+          <div
+            data-palette-turn
+            class="scroll-my-4 space-y-2"
+            :class="{ 'border-t border-base-300 pt-4': index > 0 }"
+          >
+            {# Known to who asked it: a reminder, the answer has the room. #}
+            <p
+              class="line-clamp-2 text-xs text-base-content/60 wrap-break-word"
+              x-text="turn.question"
+            ></p>
             <template x-if="turn.isPending">
-              {% include "ui/partials/ai_work_bubble.html" with cancel="cancelBotResponse()" %}
+              {% include "ui/partials/ai_work_bubble.html" with cancel="cancelBotResponse()" full_width=True %}
             </template>
             <template x-if="turn.answer">
               {# Its text at once, until the server's drawing takes its place. #}
@@ -68,7 +69,7 @@
                   <chat-message-group embedded>
                   <div slot="message">
                     <div
-                      class="msg-body prose prose-sm max-w-144 wrap-break-word"
+                      class="msg-body prose prose-sm max-w-none wrap-break-word"
                       x-html="turn.answer.body_html"
                     ></div>
                   </div>

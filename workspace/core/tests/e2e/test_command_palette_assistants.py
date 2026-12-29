@@ -116,6 +116,11 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
         with self.page.expect_request("**/read"):
             conversation = self._answer("**Two** things")
         expect(self.turns.locator("strong")).to_have_text("Two")
+        # However short, it has the whole width: the question gives it the room.
+        self.assertEqual(
+            self.turns.locator(".msg-body").evaluate("e => e.clientWidth"),
+            self.turns.evaluate("e => e.clientWidth"),
+        )
         expect(self.input).to_be_focused()
 
         self.page.keyboard.type("and tomorrow?")
@@ -189,7 +194,7 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
             "| Task | Due |\n|---|---|\n| Demo | Friday |\n\n```python\nx = 1\n```"
         )
         # Drawn by the server, in place of the text shown at first.
-        answer = self.turns.locator("chat-message-group:not([own]) .msg-body")
+        answer = self.turns.locator("chat-message-group .msg-body")
         expect(answer).to_contain_text("Friday")
         in_palette = answer.evaluate(look)
 

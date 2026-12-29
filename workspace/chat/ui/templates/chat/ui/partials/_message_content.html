@@ -4,13 +4,18 @@
   <chat-message-group>, which places the attachments.
   Params:
   - msg, with its reader_html; is_own; is_bot
-  - embedded: shown out of the chat page, by answer.html (optional). What needs
-    the scope of that page is left out: saving an attachment to Files.
+  - embedded: shown out of the chat page, by answer.html (optional). It takes
+    the whole width of its host, and what needs the scope of that page is left
+    out: saving an attachment to Files.
 {% endcomment %}
 {% load i18n chat_tags ui_filters %}
 {% if msg.body_html %}
   {# Capped here, not on the bubble: attachments sit in it too #}
-  <div class="msg-body prose prose-sm max-w-144 wrap-break-word">{{ msg.reader_html|default:msg.body_html|safe }}</div>
+  <div
+    class="msg-body prose prose-sm {% if embedded %}max-w-none{% else %}max-w-144{% endif %} wrap-break-word"
+  >
+    {{ msg.reader_html|default:msg.body_html|safe }}
+  </div>
 {% endif %}
 {% if is_bot %}
   {# One line under the text: the reasoning summary on the left, what the reply cost on the right. #}

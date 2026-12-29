@@ -322,7 +322,6 @@ window.commandPaletteDropdown = function () {
       exchange.turns.push({
         uuid: message.uuid,
         question,
-        questionHtml: message.body_html,
         isPending: true,
         isCancelled: false,
         answer: null,

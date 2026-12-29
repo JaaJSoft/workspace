@@ -78,22 +78,34 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
       return `/api/v1/calendars/${uuid}/feed`;
     },
 
+    // Each opening of the dialog has a feed object of its own, so an answer
+    // that comes late writes on the one it was asked for, not on the dialog
+    // of another calendar.
     async _loadCalendarFeed(uuid) {
-      this.calendarFeed = { loading: true, busy: false, url: null };
+      this.calendarFeed = { loading: true, busy: false, failed: false, url: null };
+      const feed = this.calendarFeed;
       try {
         const resp = await fetch(this._calendarFeedUrl(uuid), { credentials: 'same-origin' });
-        const data = resp.ok ? await resp.json() : { url: null };
-        // The modal may have moved on to another calendar meanwhile.
-        if (this.calendarForm.uuid === uuid) this.calendarFeed = { loading: false, busy: false, url: data.url };
+        if (resp.ok) feed.url = (await resp.json()).url;
+        else feed.failed = true;
       } catch {
-        if (this.calendarForm.uuid === uuid) this.calendarFeed = { loading: false, busy: false, url: null };
+        feed.failed = true;
       }
+      feed.loading = false;
+    },
+
+    // The link a write left calendar *uuid* with. A new object: a read sent
+    // before the write, still on its way, would put the former link back.
+    _setCalendarFeed(uuid, url) {
+      if (this.calendarForm.uuid !== uuid) return;
+      this.calendarFeed = { loading: false, busy: false, failed: false, url };
     },
 
     async enableCalendarFeed() {
       const uuid = this.calendarForm.uuid;
-      if (!uuid || this.calendarFeed.busy) return;
-      if (this.calendarFeed.url) {
+      const feed = this.calendarFeed;
+      if (!uuid || feed.busy) return;
+      if (feed.url) {
         const ok = await AppDialog.confirm({
           title: gettext('Replace the link'),
           message: gettext('Apps subscribed with the current link will stop receiving updates.'),
@@ -102,23 +114,26 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
         });
         if (!ok) return;
       }
-      this.calendarFeed.busy = true;
+      feed.busy = true;
       try {
         const resp = await fetch(this._calendarFeedUrl(uuid), {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
-        if (resp.ok) this.calendarFeed.url = (await resp.json()).url;
+        if (resp.ok) this._setCalendarFeed(uuid, (await resp.json()).url);
         else window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not create the link')));
+      } catch {
+        window.AppAlert?.error(gettext('Could not create the link'));
       } finally {
-        this.calendarFeed.busy = false;
+        feed.busy = false;
       }
     },
 
     async disableCalendarFeed() {
       const uuid = this.calendarForm.uuid;
-      if (!uuid || this.calendarFeed.busy) return;
+      const feed = this.calendarFeed;
+      if (!uuid || feed.busy) return;
       const ok = await AppDialog.confirm({
         title: gettext('Turn off the link'),
         message: gettext('Apps subscribed with this link will stop receiving updates.'),
@@ -128,17 +143,19 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
         iconClass: 'bg-error/10 text-error',
       });
       if (!ok) return;
-      this.calendarFeed.busy = true;
+      feed.busy = true;
       try {
         const resp = await fetch(this._calendarFeedUrl(uuid), {
           method: 'DELETE',
           credentials: 'same-origin',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
-        if (resp.ok) this.calendarFeed.url = null;
+        if (resp.ok) this._setCalendarFeed(uuid, null);
         else window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not turn off the link')));
+      } catch {
+        window.AppAlert?.error(gettext('Could not turn off the link'));
       } finally {
-        this.calendarFeed.busy = false;
+        feed.busy = false;
       }
     },
 
@@ -167,19 +184,23 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
       });
       if (!ok) return;
 
-      const resp = await fetch(`/api/v1/calendars/${cal.uuid}`, {
-        method: 'DELETE',
-        credentials: 'same-origin',
-        headers: { 'X-CSRFToken': getCSRFToken() },
-      });
-      if (resp.ok) {
-        this.ownedCalendars = this.ownedCalendars.filter(c => c.uuid !== cal.uuid);
-        delete this.visibleCalendars[cal.uuid];
-        this._saveVisibility();
-        if (this.calendar) this.calendar.refetchEvents();
-        this.refetchAgenda();
-      } else {
-        window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not delete the calendar.')));
+      try {
+        const resp = await fetch(`/api/v1/calendars/${cal.uuid}`, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'X-CSRFToken': getCSRFToken() },
+        });
+        if (resp.ok) {
+          this.ownedCalendars = this.ownedCalendars.filter(c => c.uuid !== cal.uuid);
+          delete this.visibleCalendars[cal.uuid];
+          this._saveVisibility();
+          if (this.calendar) this.calendar.refetchEvents();
+          this.refetchAgenda();
+        } else {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not delete the calendar.')));
+        }
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not delete the calendar.'));
       }
     },
 
@@ -238,19 +259,23 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
       });
       if (!ok) return;
 
-      const resp = await fetch(`/api/v1/calendars/${ext.uuid}`, {
-        method: 'DELETE',
-        credentials: 'same-origin',
-        headers: { 'X-CSRFToken': getCSRFToken() },
-      });
-      if (resp.ok) {
-        this.externalCalendars = this.externalCalendars.filter(c => c.uuid !== ext.uuid);
-        delete this.visibleCalendars[ext.uuid];
-        this._saveVisibility();
-        if (this.calendar) this.calendar.refetchEvents();
-        this.refetchAgenda();
-      } else {
-        window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not remove the calendar.')));
+      try {
+        const resp = await fetch(`/api/v1/calendars/${ext.uuid}`, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'X-CSRFToken': getCSRFToken() },
+        });
+        if (resp.ok) {
+          this.externalCalendars = this.externalCalendars.filter(c => c.uuid !== ext.uuid);
+          delete this.visibleCalendars[ext.uuid];
+          this._saveVisibility();
+          if (this.calendar) this.calendar.refetchEvents();
+          this.refetchAgenda();
+        } else {
+          window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not remove the calendar.')));
+        }
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not remove the calendar.'));
       }
     },
 
@@ -272,6 +297,8 @@ window.calendarCalendarsMixin = function calendarCalendarsMixin() {
           if (this.calendar) this.calendar.refetchEvents();
           this.refetchAgenda();
         }, 3000);
+      } catch (e) {
+        window.AppAlert?.error(gettext('Could not sync the calendar.'));
       } finally {
         // Keep spinner for a few seconds while backend syncs
         setTimeout(() => {

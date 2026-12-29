@@ -67,8 +67,17 @@ function makeApp(search = '?view=month') {
     changeView(v) { this.moves.push(v); },
     setOption() {},
     updateSize() {},
+    refetchEvents() {},
+    render() {},
   };
+  // What initCalendar() draws the grid with.
+  ctx.FullCalendar = { Calendar: function (el, options) { fc.options = options; return fc; } };
+  ctx.addEventListener = () => {};
+  ctx.navigator = { language: 'en' };
+  ctx.setTimeout = () => {};
+  ctx.getUserTimeFormat = () => '24h';
   const app = ctx.calendarApp();
+  app.$refs = { calendarEl: {} };
   app.calendar = fc;
   app.currentView = 'dayGridMonth';
   app.$nextTick = (fn) => fn();
@@ -200,4 +209,171 @@ test('an action of the hover card is about the occurrence the card showed', asyn
   // A card of an event that does not repeat names no slot.
   await app.handleEventCardAction({ detail: { action: 'edit', eventId: EVENT_B, start: '' } });
   assert.equal(asked[1], `/api/v1/events/${EVENT_B}`);
+});
+
+const SLOT = '2026-03-27T09:00:00Z';
+
+function occurrence(uuid, slot = SLOT) {
+  return {
+    ...rawEvent(uuid),
+    start: slot,
+    end: slot.replace('T09', 'T10'),
+    is_recurring: true,
+    original_start: slot,
+  };
+}
+
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+test('the address of an occurrence names its slot', () => {
+  const { app, location } = makeApp();
+
+  app.openViewPanel(occurrence(EVENT_A));
+
+  const params = new URLSearchParams(location.search);
+  assert.equal(params.get('event'), EVENT_A);
+  assert.equal(params.get('original_start'), SLOT);
+});
+
+test('landing on the address of an occurrence opens that occurrence', async () => {
+  const { app, ctx, fc, location } = makeApp(
+    `?view=month&event=${EVENT_A}&original_start=${encodeURIComponent(SLOT)}`,
+  );
+  const asked = [];
+  ctx.fetch = async (url) => { asked.push(url); return { ok: true, json: async () => occurrence(EVENT_A) }; };
+
+  app.initCalendar();
+  await settled();
+
+  assert.equal(new URL(asked[0], 'http://x').searchParams.get('original_start'), SLOT);
+  assert.equal(app._panelRaw.original_start, SLOT);
+  assert.deepStrictEqual(fc.moves, [SLOT]);
+  assert.equal(new URLSearchParams(location.search).get('original_start'), SLOT);
+});
+
+test('a link to a slot the series left opens the series in the same entry', async () => {
+  const { app, ctx, writes, location } = makeApp(
+    `?view=month&event=${EVENT_A}&original_start=${encodeURIComponent(SLOT)}`,
+  );
+  const series = { ...rawEvent(EVENT_A), is_recurring: true, original_start: null };
+  ctx.fetch = async (url) => (url.includes('original_start')
+    ? { ok: false, status: 404 }
+    : { ok: true, json: async () => series });
+
+  app.initCalendar();
+  await settled();
+
+  assert.equal(app._panelRaw.uuid, EVENT_A);
+  assert.equal(new URLSearchParams(location.search).has('original_start'), false);
+  assert.ok(!writes.some(([kind]) => kind === 'push'));
+});
+
+test('a restore onto another occurrence of the series on screen opens that one', async () => {
+  const { app, ctx, location } = makeApp();
+  const next = '2026-04-03T09:00:00Z';
+  app.openViewPanel(occurrence(EVENT_A));
+  const asked = [];
+  ctx.fetch = async (url) => { asked.push(url); return { ok: true, json: async () => occurrence(EVENT_A, next) }; };
+
+  app.restoreFromUrl(restoreEvent());
+  assert.deepStrictEqual(asked, [], 'the occurrence on screen is not read again');
+
+  location.search = `?view=month&event=${EVENT_A}&original_start=${encodeURIComponent(next)}`;
+  app.restoreFromUrl(restoreEvent());
+  await settled();
+
+  assert.equal(app._panelRaw.original_start, next);
+});
+
+test('a copied link names the occurrence, from the panel and from the menu', () => {
+  const { app, ctx } = makeApp();
+  const copied = [];
+  ctx.navigator = { clipboard: { writeText: async (text) => { copied.push(text); } } };
+  ctx.location.origin = 'http://x';
+  app.openViewPanel(occurrence(EVENT_A));
+
+  app.copyEventLink();
+  app.ctxMenu.event = occurrence(EVENT_A);
+  app.ctxMenuAction('copy_link');
+
+  assert.equal(copied.length, 2);
+  for (const link of copied) {
+    assert.equal(new URL(link).searchParams.get('original_start'), SLOT);
+  }
+});
+
+test('a date the address misspells is ignored, on landing and on a restore', () => {
+  for (const date of ['abc', '2026-02-31', '2026-3-1', '2026-13-01']) {
+    const { app, fc, location } = makeApp(`?view=month&date=${date}`);
+    app.initCalendar();
+    assert.equal('initialDate' in fc.options, false, date);
+
+    location.search = `?view=month&date=${date}`;
+    app.restoreFromUrl(restoreEvent());
+    assert.deepStrictEqual(fc.moves, ['today'], date);
+  }
+  const { app, fc } = makeApp('?view=month&date=2026-02-28');
+  app.initCalendar();
+  assert.equal(fc.options.initialDate, '2026-02-28');
+});
+
+test('an event that loads slowly does not replace the one opened meanwhile', async () => {
+  const { app, ctx, fc } = makeApp();
+  let respond;
+  ctx.fetch = () => new Promise((resolve) => { respond = resolve; });
+
+  const opening = app.openEventById(EVENT_A);
+  app.openViewPanel(rawEvent(EVENT_B));
+  respond({ ok: true, json: async () => rawEvent(EVENT_A) });
+  await opening;
+
+  assert.equal(app.form.uuid, EVENT_B);
+  assert.equal(app.loadingEvent, false);
+  assert.deepStrictEqual(fc.moves, []);
+});
+
+test('an action of the hover card is dropped when another event was opened meanwhile', async () => {
+  const { app, ctx } = makeApp();
+  ctx.document.querySelectorAll = () => [];
+  let respond;
+  ctx.fetch = () => new Promise((resolve) => { respond = resolve; });
+  let deletions = 0;
+  app.deleteEvent = () => { deletions += 1; };
+
+  const acting = app.handleEventCardAction({ detail: { action: 'delete', eventId: EVENT_A, start: '' } });
+  app.openViewPanel(rawEvent(EVENT_B));
+  respond({ ok: true, json: async () => rawEvent(EVENT_A) });
+  await acting;
+
+  assert.equal(deletions, 0);
+});
+
+test('entering the agenda reads it again, staying on it does not', () => {
+  const { app } = makeApp();
+  let loads = 0;
+  app.loadAgenda = () => { loads += 1; };
+  app.agenda.events = [rawEvent(EVENT_A)];
+
+  app.changeView('agenda');
+  app.changeView('agenda');
+  assert.equal(loads, 1);
+
+  app.changeView('dayGridMonth');
+  app.changeView('agenda');
+  assert.equal(loads, 2);
+});
+
+test('the shortcuts are off while a dialog of the calendar is open', () => {
+  const { app } = makeApp();
+  let created = 0;
+  app.createEventNow = () => { created += 1; };
+  const press = () => app.handleKeydown({ key: 'n', target: { tagName: 'BUTTON' }, preventDefault() {} });
+
+  app.showExternalModal = true;
+  press();
+  assert.equal(created, 0);
+
+  app.showExternalModal = false;
+  press();
+  assert.equal(created, 1);
 });

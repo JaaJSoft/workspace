@@ -1,10 +1,13 @@
 """Tests for workspace.calendar.ui.views."""
 
+from datetime import UTC, datetime
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
 
 from workspace.calendar.models import Calendar
+from workspace.calendar.services.recurrence_rule import apply_rule
 from workspace.users.services.settings import set_setting
 
 User = get_user_model()
@@ -140,6 +143,20 @@ class EventCardMembersTests(TestCase):
         self.client.login(username="cardowner", password="pass123")
         resp = self.client.get(self._url() + "?start=2026-13-40T10:00")
         self.assertEqual(resp.status_code, 200)
+
+    def test_the_view_link_names_the_occurrence_the_card_shows(self):
+        self.event.start = datetime(2026, 7, 1, 10, tzinfo=UTC)
+        self.event.end = datetime(2026, 7, 1, 11, tzinfo=UTC)
+        apply_rule(self.event, "RRULE:FREQ=WEEKLY")
+        self.event.save()
+        self.client.login(username="cardowner", password="pass123")
+        path = f"/calendar?event={self.event.pk}"
+
+        resp = self.client.get(self._url(), {"start": "2026-07-15T10:00:00Z"})
+        self.assertContains(
+            resp, f'href="{path}&original_start=2026-07-15T10%3A00%3A00%2B00%3A00"'
+        )
+        self.assertContains(self.client.get(self._url()), f'href="{path}"')
 
     def test_attendees_exclude_declined_and_cap_at_five(self):
         self.client.login(username="cardowner", password="pass123")

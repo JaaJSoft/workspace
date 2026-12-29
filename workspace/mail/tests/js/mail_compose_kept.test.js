@@ -16,7 +16,7 @@ class FormDataStub {
   append() {}
 }
 
-// A server whose requests wait for `answer(url, body, status)`, oldest first,
+// A server whose requests wait for `answer(url, status, data)`, oldest first,
 // unless `auto` answers them: true for success, or a (url) => status.
 function setup({ auto = null, signature = '', restore = false, fullStorage = false } = {}) {
   const store = {};
@@ -191,6 +191,18 @@ test('a draft neither the server nor the browser takes stays on screen', async (
   assert.equal(dialog.open, true);
   assert.equal(app.compose, written);
   assert.equal(written.error, 'Draft not saved');
+});
+
+test('a draft nothing takes is still reported once another message replaced it', async () => {
+  const { app, answer, alerts } = setup({ fullStorage: true });
+  await write(app, 'Numbers');
+  const closing = app.closeCompose();
+  const next = await write(app, 'Another');
+  await answer(DRAFTS, 409, { detail: 'The account has no Drafts folder.' });
+  await closing;
+
+  assert.deepEqual(alerts.map((a) => a.message), ['The account has no Drafts folder.']);
+  assert.equal(app.compose, next);
 });
 
 test('an unsaved draft outlives the messages sent, closed and discarded after it', async () => {

@@ -379,16 +379,16 @@ def trash_message(message, refresh=True, expunge=True, folders=None):
     would be lost passes False, and the message stays where it is.
 
     Returns TRASHED, EXPUNGED, KEPT_IN_TRASH for a message `expunge` kept in
-    Trash, or None for one it kept on an account that has none. A move to Trash raises whatever the
-    IMAP layer raises, having written nothing locally (the `move_to_folder`
-    invariant). An expunge retires the row first and asks the server after:
-    a server that refuses leaves the message where the next sync finds it
-    under a row already soft-deleted, so the failure is only logged.
+    Trash, or None for one it kept on an account that has none. A move to Trash
+    raises whatever the IMAP layer raises, having written nothing locally (the
+    `move_to_folder` invariant). An expunge retires the row first and asks the
+    server after: a server that refuses leaves the message where the next sync
+    finds it under a row already soft-deleted, so the failure is only logged.
 
     The message's notification is settled unless None is returned: the user is
-    done with it, and a trashed message no longer shows up on the page that would
-    mark it read. `refresh=False` leaves the folder and label counters and
-    the notification to a caller batching several deletes, which passes its
+    done with it, and a trashed message no longer shows up on the page that
+    would mark it read. `refresh=False` leaves the folder and label counters
+    and the notification to a caller batching several deletes, which passes its
     `SpecialFolders`.
     """
     from .imap_messages import delete_message

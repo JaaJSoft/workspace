@@ -80,7 +80,9 @@ sidebar lists each account's folders, with the labels at its foot.
   server for good. A delete confirmed as a move to the Trash never does: a
   message that got there in the meantime stays there. The API asks for the
   same with `trash_only` (`DELETE /api/v1/mail/messages/{uuid}?trash_only=true`,
-  or `"data": {"trash_only": true}` in a batch delete).
+  or `"data": {"trash_only": true}` in a batch delete). On an account without
+  a Trash folder the message is then kept: the first answers 409, the batch
+  leaves it out of its answer.
 - **Keyboard**: `J`/`K` next and previous, `C` compose, `R` reply, `A` reply
   all, `F` forward, `S` star, `U` read/unread, `E` archive, `!` spam or not
   spam, `#` delete, `?` the full list. `E` and `!` act on the selection when

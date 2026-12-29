@@ -107,6 +107,11 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
         )
         return conversation
 
+    def _drawn_answer(self):
+        """The text of the answer as the server draws it. It takes the place of
+        the one shown at first, which leaves the page under who measures it."""
+        return self.turns.locator("[data-has-body] .msg-body")
+
     def test_the_answer_shows_in_the_palette_and_is_followed_up_there(self):
         self.page.keyboard.type("? what is due")
         expect(self._assistants()).to_have_count(2)
@@ -118,7 +123,7 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
         expect(self.turns.locator("strong")).to_have_text("Two")
         # However short, it has the whole width: the question gives it the room.
         self.assertEqual(
-            self.turns.locator(".msg-body").evaluate("e => e.clientWidth"),
+            self._drawn_answer().evaluate("e => e.clientWidth"),
             self.turns.evaluate("e => e.clientWidth"),
         )
         expect(self.input).to_be_focused()
@@ -193,8 +198,7 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
             "Some **bold** and `code`\n\n- a list\n\n"
             "| Task | Due |\n|---|---|\n| Demo | Friday |\n\n```python\nx = 1\n```"
         )
-        # Drawn by the server, in place of the text shown at first.
-        answer = self.turns.locator("chat-message-group .msg-body")
+        answer = self._drawn_answer()
         expect(answer).to_contain_text("Friday")
         in_palette = answer.evaluate(look)
 

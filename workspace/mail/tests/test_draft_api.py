@@ -107,6 +107,7 @@ class StartDraftApiTests(DraftApiTestCase):
         self.assertEqual(resp.data["status"], "pending")
         self.assertIsNone(resp.data["progress"])
         self.assertIsNone(resp.data["error"])
+        self.assertIsNone(resp.data["failure"])
         self.assertIsNone(resp.data["copy"])
         self.assertEqual(resp.data["account"]["uuid"], str(self.account.uuid))
 
@@ -229,6 +230,7 @@ class StartDraftApiTests(DraftApiTestCase):
         read = self.client.get(f"{URL}/{resp.data['uuid']}").json()
         self.assertEqual(read["status"], "failed")
         self.assertEqual(read["error"], "The mail server refused the draft.")
+        self.assertEqual(read["failure"], "refused")
         self.assertFalse(MailMessage.objects.exists())
 
     def test_an_account_without_a_drafts_folder_answers_409(self):

@@ -19,7 +19,9 @@ from imapclient.exceptions import IMAPClientError
 
 from workspace.common.closing import close_all
 from workspace.common.logging import scrub
+from workspace.core.events import emit
 
+from ..events import DraftSaved, DraftSaveFailed
 from ..models import MailDraft, MailFolder, MailMessage
 from ..queries import special_folder
 
@@ -228,14 +230,14 @@ def flush_draft(draft_uuid):
 
     folder = drafts_folder(draft.account)
     if folder is None:
-        _fail(draft, revision, MailDraft.Failure.NO_DRAFTS_FOLDER)
+        _fail_save(draft, revision, MailDraft.Failure.NO_DRAFTS_FOLDER)
         return revision
     MailDraft.objects.filter(pk=draft.pk, revision=revision).update(
         status=MailDraft.Status.RUNNING
     )
     failure = _store(draft, folder)
     if failure and failure != MailDraft.Failure.INCOMPLETE:
-        _fail(draft, revision, failure)
+        _fail_save(draft, revision, failure)
         return revision
 
     copy = (
@@ -257,7 +259,9 @@ def flush_draft(draft_uuid):
         status=MailDraft.Status.COMPLETED,
         failure="",
     )
-    if not landed:
+    if landed:
+        emit(DraftSaved, draft)
+    else:
         # A newer version came in meanwhile, and the next run stores it.
         MailDraft.objects.filter(pk=draft.pk).update(copy=copy)
     _drop_superseded(draft)
@@ -391,10 +395,19 @@ def _replaced_uid(draft, folder):
 
 
 def _fail(draft, revision, failure):
+    """Returns whether `revision` is still the newest version."""
     # updated_at stays the last save's: `prune_drafts` ends the retries.
-    MailDraft.objects.filter(pk=draft.pk, revision=revision).update(
+    return MailDraft.objects.filter(pk=draft.pk, revision=revision).update(
         status=MailDraft.Status.FAILED, failure=failure
     )
+
+
+def _fail_save(draft, revision, failure):
+    # `draft` was read before the attempt: a retry that ends like the one
+    # before is no news.
+    known = draft.failure == failure
+    if _fail(draft, revision, failure) and not known:
+        emit(DraftSaveFailed, draft)
 
 
 def _remove(draft):

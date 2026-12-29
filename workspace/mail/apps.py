@@ -13,6 +13,15 @@ class MailConfig(AppConfig):
 
         user_settings_registry.register("mail", MailSettings)
 
+        from workspace.core.events import event_registry
+        from workspace.core.sse_registry import SSEProviderInfo, sse_registry
+
+        from . import events
+        from .sse_provider import SLUG, MailSSEProvider
+
+        sse_registry.register(SSEProviderInfo(slug=SLUG, provider_cls=MailSSEProvider))
+        event_registry.register_module(events)
+
         from workspace.common.search.schema import register_fulltext_index
         from workspace.mail.search import MAIL_FTS, search_contacts, search_mail
 

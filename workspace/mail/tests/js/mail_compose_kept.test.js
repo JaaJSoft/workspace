@@ -12,13 +12,18 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 const DRAFTS = '/api/v1/mail/drafts';
 const SEND = '/api/v1/mail/messages/send';
 
+const SAVED = { status: 'completed' };
+const REFUSED = { status: 'failed', failure: 'refused', error: 'The mail server refused the draft.' };
+const UNREACHABLE = { status: 'failed', failure: 'unreachable', error: 'The mail server could not be reached.' };
+
 class FormDataStub {
   append() {}
 }
 
 // A server whose requests wait for `answer(url, status, data)`, oldest first,
-// unless `auto` answers them: true for success, or a (url) => status.
-function setup({ auto = null, signature = '', restore = false, fullStorage = false } = {}) {
+// unless `auto` answers them: true for success, or a (url) => status. Reading
+// a draft answers `outcomes[uuid]`, on its way to the mailbox by default.
+function setup({ auto = null, outcomes = {}, signature = '', restore = false, fullStorage = false } = {}) {
   const store = {};
   const alerts = [];
   const confirms = [];
@@ -51,7 +56,8 @@ function setup({ auto = null, signature = '', restore = false, fullStorage = fal
 
   const response = (url, method, status, body) => {
     if (status === 0) return Promise.reject(new TypeError('Failed to fetch'));
-    const answered = status === 202 ? { uuid: `md-${started += 1}`, copy: null } : body;
+    const saved = () => (method === 'PUT' ? url.split('/').pop() : `md-${started += 1}`);
+    const answered = status === 202 ? { uuid: saved(), copy: null } : body;
     return Promise.resolve({
       ok: status < 400,
       status,
@@ -69,6 +75,10 @@ function setup({ auto = null, signature = '', restore = false, fullStorage = fal
     folders: {},
     _fetch(url, { method = 'GET', body } = {}) {
       requests.push({ url, method, body });
+      if (method === 'GET' && url.startsWith(`${DRAFTS}/`)) {
+        const draft = { status: 'pending', failure: null, error: null, ...outcomes[url.split('/').pop()] };
+        return response(url, method, draft.httpStatus || 200, draft);
+      }
       const success = url.startsWith(DRAFTS) && method !== 'DELETE' ? 202 : 204;
       if (auto || method === 'DELETE') {
         const status = typeof auto === 'function' ? auto(url) || success : success;
@@ -88,7 +98,7 @@ function setup({ auto = null, signature = '', restore = false, fullStorage = fal
 
   const settled = () => new Promise((resolve) => setImmediate(resolve));
   return {
-    app, alerts, confirms, requests, store, dialog, settled,
+    app, alerts, confirms, requests, store, dialog, settled, outcomes,
     async answer(url, status, data = {}) {
       await settled();
       const index = waiting.findIndex((request) => request.url.startsWith(url));
@@ -250,7 +260,9 @@ test('a draft nothing takes is still reported once another message replaced it',
 
 test('an unsaved draft outlives the messages sent, closed and discarded after it', async () => {
   let refuse = true;
-  const { app, confirms } = setup({ auto: (url) => (refuse && url === DRAFTS ? 409 : null), restore: true });
+  const { app, confirms } = setup({
+    auto: (url) => (refuse && url === DRAFTS ? 409 : null), restore: true, outcomes: { 'md-1': SAVED },
+  });
   await write(app, 'Lost?');
   await app.closeCompose();
   refuse = false;
@@ -268,19 +280,6 @@ test('an unsaved draft outlives the messages sent, closed and discarded after it
 
   await app.sendEmail();
   assert.equal(app._getLocalStorageDraft(), null, 'sent, there is nothing left to restore');
-});
-
-test('an unsaved draft does not expire, a copy of a stored one does', async () => {
-  for (const [status, expected] of [[409, 'Numbers'], [null, undefined]]) {
-    const { app, store } = setup({ auto: () => status });
-    await write(app, 'Numbers');
-    await app.closeCompose();
-    const [copy] = JSON.parse(store.mail_compose_draft);
-    copy.saved_at -= 2 * 86400000;
-    store.mail_compose_draft = JSON.stringify([copy]);
-
-    assert.equal(app._getLocalStorageDraft()?.subject, expected);
-  }
 });
 
 test('refusing to restore a draft drops that one', async () => {
@@ -363,4 +362,152 @@ test('a message discarded while sending is not brought back by a failed send', a
   assert.deepEqual(saves(), []);
   assert.deepEqual(alerts, []);
   assert.deepEqual(store, {});
+});
+
+// ----- What became of a save the server accepted -----
+
+async function closeSaved(options) {
+  const page = setup({ auto: true, ...options });
+  await write(page.app, 'Numbers');
+  await page.app.closeCompose();
+  return page;
+}
+
+for (const [name, outcome] of [
+  ['a save that reached the Drafts folder', SAVED],
+  ['one that left older copies next to it', { ...REFUSED, failure: 'incomplete' }],
+  ['a draft sent or discarded from another page', { httpStatus: 404 }],
+]) {
+  test(`${name} drops the browser copy, and says nothing`, async () => {
+    const { app, alerts, store } = await closeSaved({ outcomes: { 'md-1': outcome } });
+
+    await app.settleDraft('md-1');
+
+    assert.deepEqual(store, {});
+    assert.deepEqual(alerts, []);
+  });
+}
+
+test('a save the mail server refuses after the composer closed is reported once and kept', async () => {
+  const { app, alerts, outcomes } = await closeSaved();
+  outcomes['md-1'] = REFUSED;
+
+  await app.settleDraft('md-1');
+  await app.settleDraftCopies();
+
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].title, 'The mail server refused the draft.');
+  assert.match(alerts[0].message, /kept in this browser/);
+  assert.equal(app._getLocalStorageDraft().subject, 'Numbers');
+});
+
+test('a server out of reach is said to be tried again, and the copy goes once it answered', async () => {
+  const { app, alerts, outcomes, store } = await closeSaved();
+  outcomes['md-1'] = UNREACHABLE;
+  await app.settleDraft('md-1');
+  assert.match(alerts[0].message, /once the server answers/);
+
+  outcomes['md-1'] = SAVED;
+  await app.settleDraft('md-1');
+
+  assert.equal(alerts.length, 1);
+  assert.deepEqual(store, {});
+});
+
+test('a refusal shows in the composer still open, and closing it saves again', async () => {
+  const { app, alerts, outcomes, saves } = setup({ auto: true });
+  const written = await write(app, 'Numbers');
+  await app._saveDraft();
+  outcomes['md-1'] = REFUSED;
+
+  await app.settleDraft('md-1');
+  assert.equal(written.save_error, 'The mail server refused the draft.');
+  assert.deepEqual(alerts, []);
+
+  await app.closeCompose();
+  assert.equal(saves().length, 2);
+  await app.settleDraft('md-1');
+  assert.equal(alerts.length, 1);
+});
+
+test('the open composer takes back its error once a new attempt landed', async () => {
+  const { app, outcomes, saves } = setup({ auto: true });
+  const written = await write(app, 'Numbers');
+  await app._saveDraft();
+  outcomes['md-1'] = UNREACHABLE;
+  await app.settleDraft('md-1');
+  assert.equal(written.save_error, UNREACHABLE.error);
+  outcomes['md-1'] = SAVED;
+
+  await app.settleDraft('md-1');
+
+  assert.equal(written.save_error, '');
+  await app.closeCompose();
+  assert.equal(saves().length, 1, 'nothing changed since the save that landed');
+});
+
+test('the news of a save that comes before its answer waits for it', async () => {
+  const { app, answer, alerts, settled } = setup({ outcomes: { 'md-1': REFUSED } });
+  await write(app, 'Numbers');
+
+  const closing = app.closeCompose();
+  await app.settleDraft('md-1');
+  assert.deepEqual(alerts, []);
+  await answer(DRAFTS);
+  await closing;
+  await settled();
+
+  assert.deepEqual(alerts.map((a) => a.title), ['The mail server refused the draft.']);
+  assert.equal(app._getLocalStorageDraft().subject, 'Numbers');
+});
+
+test('the outcome of an older save leaves the newer one alone', async () => {
+  const { app, outcomes, store } = setup({ auto: true });
+  await write(app, 'Numbers');
+  await app._saveDraft();
+  outcomes['md-1'] = SAVED;
+
+  const settling = app.settleDraft('md-1');
+  app.compose.body = 'Newer';
+  await app._saveDraft();
+  await settling;
+
+  assert.equal(JSON.parse(store.mail_compose_draft)[0].body, 'Newer');
+});
+
+test('several saves on their way are all kept until their outcome', async () => {
+  const { app, outcomes, store } = setup({ auto: true });
+  for (const subject of ['One', 'Two']) {
+    await write(app, subject);
+    await app.closeCompose();
+  }
+  assert.equal(JSON.parse(store.mail_compose_draft).length, 2);
+  outcomes['md-2'] = SAVED;
+  outcomes['md-1'] = REFUSED;
+
+  await app.settleDraftCopies();
+
+  assert.deepEqual(JSON.parse(store.mail_compose_draft).map((c) => c.subject), ['One']);
+});
+
+test('a new message offers only what did not reach the Drafts folder', async () => {
+  for (const [outcome, offered] of [[SAVED, 0], [REFUSED, 1]]) {
+    const { app, alerts, confirms } = await closeSaved({ outcomes: { 'md-1': outcome } });
+
+    await app.showCompose();
+
+    assert.equal(confirms.length, offered);
+    assert.deepEqual(alerts, [], 'offering it back says enough');
+  }
+});
+
+test('the copy of another user of the browser is neither asked about nor dropped', async () => {
+  const { app, requests, store } = await closeSaved();
+  app.accounts = [{ uuid: 'acct-2', email: 'other@example.com', signature: '' }];
+
+  await app.settleDraftCopies();
+  await app.settleDraft('md-1');
+
+  assert.deepEqual(requests.filter((r) => r.method === 'GET'), []);
+  assert.equal(JSON.parse(store.mail_compose_draft).length, 1);
 });

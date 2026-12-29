@@ -239,6 +239,13 @@ function mailApp() {
       // or a bfcache restore after a mobile back).
       window.addEventListener('sse:reconnect', () => this.resync());
 
+      // A draft save is answered before the mail server has its say.
+      for (const news of ['sse:mail.draft.saved', 'sse:mail.draft.save_failed']) {
+        window.addEventListener(news, (e) => this.settleDraft(e.detail.uuid));
+      }
+      // A blank composer opening settles them itself.
+      if (!composeRequested || composeTo) this.settleDraftCopies();
+
       // Listen for mail:compose events from contact card popovers
       document.addEventListener('mail:compose', (e) => {
         this.showCompose(e.detail || {});
@@ -290,6 +297,7 @@ function mailApp() {
       ]);
       // Self-guards when nothing is selected yet.
       await this.loadMessages();
+      await this.settleDraftCopies();
     },
 
     // ── Shared HTTP helper ─────────────────────────────────

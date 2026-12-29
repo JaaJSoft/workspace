@@ -9,9 +9,11 @@ window.mailComposeMixin = function mailComposeMixin() {
     _composeSession: 0,
     // Browser copies of the messages being sent: not offered to restore.
     _sendingCopies: [],
+    // Drafts whose news came before the page could act on it.
+    _earlyDraftNews: new Set(),
 
     async showCompose(defaults = {}) {
-      this._composeSession++;
+      const session = ++this._composeSession;
       let restored = false;
       this.compose = { ..._defaultCompose(), ...defaults };
       this.clearAttachments();
@@ -26,6 +28,9 @@ window.mailComposeMixin = function mailComposeMixin() {
 
       // If no defaults (fresh compose), check localStorage for a saved draft
       if (!defaults.replaces && (!defaults.to || (Array.isArray(defaults.to) && !defaults.to.length)) && !defaults.subject && !defaults.body) {
+        // Drops the copies that reached the Drafts folder since.
+        await this.settleDraftCopies({ quiet: true });
+        if (session !== this._composeSession) return;
         const saved = this._getLocalStorageDraft();
         if (saved && this._hasComposeContent(saved)) {
           const restore = await AppDialog.confirm({
@@ -442,6 +447,7 @@ window.mailComposeMixin = function mailComposeMixin() {
         await this._keepUnsent(sent);
       }
       this._sendingCopies = this._sendingCopies.filter(id => id !== copyId);
+      this._catchUpOnDraft(sent.draft);
     },
 
     // The send of a composer closed since failed: its dialog is not there to
@@ -454,9 +460,10 @@ window.mailComposeMixin = function mailComposeMixin() {
 
     // What went wrong with a message no longer on screen, and where to find
     // it. Stays until dismissed: it may appear behind another composer.
-    _reportKept(problem, { stored, kept }) {
+    _reportKept(problem, { stored = false, kept = false, retried = false }) {
       let where = '';
-      if (stored) where = gettext('Your message is being saved to your drafts.');
+      if (retried) where = gettext('Your message will be saved to your drafts once the server answers.');
+      else if (stored) where = gettext('Your message is being saved to your drafts.');
       else if (kept) where = gettext('Your message is kept in this browser. Start a new one to restore it.');
       if (where) AppAlert.error(where, { title: problem, duration: 0 });
       else AppAlert.error(problem, { duration: 0 });
@@ -492,6 +499,7 @@ window.mailComposeMixin = function mailComposeMixin() {
       draft.saving = true;
       draft._savePromise = this._writeDraft(draft).finally(() => {
         draft.saving = false;
+        this._catchUpOnDraft(draft.draft);
       });
       return draft._savePromise;
     },
@@ -583,6 +591,62 @@ window.mailComposeMixin = function mailComposeMixin() {
       return stored;
     },
 
+    // ----- Outcome of a queued save -----
+    // Asks the server what became of a save it accepted, on its news
+    // (`mail.draft.saved`, `mail.draft.save_failed`) or when they may have
+    // been missed. In the mailbox, the browser copy has done its time. Not
+    // there, the open composer says so, or an alert when it is closed.
+    async settleDraft(uuid, { quiet = false } = {}) {
+      const acceptedCopy = () => this._ownCopies().find(c => c.accepted && c.draft === uuid);
+      const copy = acceptedCopy();
+      const open = this.compose.draft === uuid ? this.compose : null;
+      if (open?.saving || (!copy && !open) || this._sendingCopies.includes(copy?._copyId)) {
+        this._earlyDraftNews.add(uuid);
+        return;
+      }
+      const accepted = open?._savedFingerprint;
+      let draft = null;
+      try {
+        const res = await this._fetch(`/api/v1/mail/drafts/${uuid}`);
+        if (res.ok) draft = await res.json();
+        // Sent or discarded since, from another page.
+        else if (res.status !== 404) return;
+      } catch (e) { return; }
+
+      const current = acceptedCopy();
+      const unchanged = copy && current?._copyId === copy._copyId && current.saved_at === copy.saved_at;
+      if (!draft || draft.status === 'completed' || draft.failure === 'incomplete') {
+        if (unchanged) this._clearLocalStorageDraft(copy);
+        // A new attempt of the save reported below landed.
+        if (open?._refusal && open.save_error === open._refusal.error) {
+          open.save_error = '';
+          open._savedFingerprint = open._refusal.fingerprint;
+        }
+        return;
+      }
+      if (draft.status !== 'failed') return;
+      if (open && this.compose === open) {
+        if (open.saving || open._savedFingerprint !== accepted) return;
+        if (accepted) open._refusal = { error: draft.error, fingerprint: accepted };
+        open.save_error = draft.error;
+        // Closing saves again, unchanged or not.
+        open._savedFingerprint = null;
+        return;
+      }
+      if (!unchanged || copy.reported) return;
+      this._storeCopy({ ...copy, reported: true });
+      if (!quiet) this._reportKept(draft.error, { kept: true, retried: draft.failure === 'unreachable' });
+    },
+
+    async settleDraftCopies(options) {
+      const drafts = new Set(this._ownCopies().filter(c => c.accepted).map(c => c.draft));
+      await Promise.all([...drafts].map(uuid => this.settleDraft(uuid, options)));
+    },
+
+    _catchUpOnDraft(uuid) {
+      if (this._earlyDraftNews.delete(uuid)) this.settleDraft(uuid);
+    },
+
     // The reader still shows a draft that a save or a send has deleted.
     _closeDraftReader(draftId) {
       if (this.messageDetail?.uuid === draftId && typeof this.closeMessage === 'function') {
@@ -591,9 +655,8 @@ window.mailComposeMixin = function mailComposeMixin() {
     },
 
     // ----- Copies kept in the browser -----
-    // A copy the server does not hold is the only one there is: it stays
-    // until its composer is sent, saved or discarded, or its restore
-    // refused. One the server holds makes way for the next composer's.
+    // One per message, until it is in the Drafts folder, sent or discarded, or
+    // its restore refused.
     _localCopyId(draft) {
       if (!draft._copyId) draft._copyId = newUuid();
       return draft._copyId;
@@ -602,22 +665,30 @@ window.mailComposeMixin = function mailComposeMixin() {
     _localCopies() {
       try {
         const copies = JSON.parse(localStorage.getItem('mail_compose_draft'));
-        if (!Array.isArray(copies)) return [];
-        // Expire after 24h
-        return copies.filter(c => !c.on_server || Date.now() - c.saved_at <= 86400000);
+        return Array.isArray(copies) ? copies : [];
       } catch (e) { return []; }
     },
 
-    _otherUnsavedCopies(draft) {
+    // The browser may be shared: a copy written from an account that is not
+    // this user's is left for its owner.
+    _ownCopies() {
+      return this._localCopies().filter(c => !c.account || this.accounts.some(a => a.uuid === c.account));
+    },
+
+    // Without what another composer had saved of the same draft, opened twice
+    // from the Drafts folder: the server holds one version of it.
+    _otherCopies(draft) {
       const id = this._localCopyId(draft);
-      return this._localCopies().filter(c => !c.on_server && c._copyId !== id);
+      return this._localCopies().filter(c => c._copyId !== id
+        && !(draft.draft && c.accepted && c.draft === draft.draft));
     },
 
     // False when the browser refuses it (storage full or blocked).
     _saveComposeToLocalStorage(draft = this.compose) {
-      const copy = {
+      return this._storeCopy({
         _copyId: this._localCopyId(draft),
-        on_server: this._isOnServer(draft),
+        // The server took it, and has yet to say it reached the mailbox.
+        accepted: this._isOnServer(draft),
         account: draft.account,
         to: draft.to,
         cc: draft.cc,
@@ -632,27 +703,28 @@ window.mailComposeMixin = function mailComposeMixin() {
         _sigBlock: draft._sigBlock,
         mail_attachments: draft.mail_attachments,
         saved_at: Date.now(),
-      };
+      });
+    },
+
+    _storeCopy(copy) {
       try {
         localStorage.setItem('mail_compose_draft',
-          JSON.stringify([...this._otherUnsavedCopies(draft), copy]));
+          JSON.stringify([...this._otherCopies(copy), copy]));
         return true;
       } catch (e) { return false; }
     },
 
     _clearLocalStorageDraft(draft) {
-      const copies = this._otherUnsavedCopies(draft);
+      const copies = this._otherCopies(draft);
       try {
         if (copies.length) localStorage.setItem('mail_compose_draft', JSON.stringify(copies));
         else localStorage.removeItem('mail_compose_draft');
       } catch (e) {}
     },
 
-    // The last copy to offer. The browser may be shared: one written from an
-    // account that is not this user's is left for its owner.
+    // The last copy to offer.
     _getLocalStorageDraft() {
-      return this._localCopies().filter(c => !this._sendingCopies.includes(c._copyId)
-        && (!c.account || this.accounts.some(a => a.uuid === c.account))).pop() || null;
+      return this._ownCopies().filter(c => !this._sendingCopies.includes(c._copyId)).pop() || null;
     },
 
     async _refreshDraftsFolderCounts(composeUuid = this.compose?.account) {

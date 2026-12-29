@@ -26,13 +26,14 @@ document: { getElementById: () => null },
     mailRulesFormMixin: () => ({}),
   });
 
-  const calls = { folders: [], labels: [], messages: 0 };
+  const calls = { folders: [], labels: [], messages: 0, drafts: 0 };
   const app = ctx.mailApp();
   Object.assign(app, {
     accounts: [{ uuid: 'acc-1' }, { uuid: 'acc-2' }],
     async loadFolders(uuid) { calls.folders.push(uuid); },
     async fetchLabels() { calls.labels.push('labels'); },
     async loadMessages() { calls.messages++; },
+    async settleDraftCopies() { calls.drafts++; },
   });
   return { app, calls };
 }
@@ -52,6 +53,14 @@ test('resync reloads the open message list', async () => {
   await app.resync();
 
   assert.equal(calls.messages, 1);
+});
+
+test('resync asks what became of the draft saves', async () => {
+  const { app, calls } = makeApp();
+
+  await app.resync();
+
+  assert.equal(calls.drafts, 1);
 });
 
 test('resync reloads messages only after the folder counts have landed', async () => {

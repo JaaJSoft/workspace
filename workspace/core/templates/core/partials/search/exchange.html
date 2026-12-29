@@ -13,7 +13,6 @@
     {# In the colour of Chat, on the page of any module. #}
     <div
       class="module-{{ chat_color }}"
-      @chat:interaction-answered.window="onInteractionAnswered($event.detail)"
       @open-embedded-chat-attachment.window="window.location.assign(`/chat/${exchange.conversation.uuid}`)"
     >
       <div
@@ -63,7 +62,7 @@
               <div
                 x-init="$nextTick(() => drawAnswer(turn.answer))"
                 @sse:chat-link_preview-generated.dot.window="$event.detail.message === turn.answer.uuid && drawAnswer(turn.answer, { scroll: false })"
-                :inert="Boolean(turn.answer.interaction) && isAnswering()"
+                :inert="Boolean(turn.answer.interaction) && (asking || isAnswering())"
               >
                 <div :id="`answer-${turn.answer.uuid}`">
                   <chat-message-group embedded>

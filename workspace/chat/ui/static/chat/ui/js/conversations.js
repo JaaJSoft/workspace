@@ -471,17 +471,22 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     // A question asked in passing, opened here: from now on a conversation
     // like any other. It joins the list on the event that says so.
     async _keepConversation(conv) {
+      let resp;
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${conv.uuid}`, {
+        resp = await fetch(`/api/v1/chat/conversations/${conv.uuid}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
           body: JSON.stringify({ is_temporary: false }),
         });
-        if (resp.ok) conv.is_temporary = false;
       } catch (e) {
-        // Opening it again keeps it.
+        console.error('Failed to keep conversation', e);
       }
+      if (resp?.ok) {
+        conv.is_temporary = false;
+        return;
+      }
+      window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Could not keep this conversation. Open it again to retry.')));
     },
 
     // ── New conversation dialog + user search ────────────────

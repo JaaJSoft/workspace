@@ -134,7 +134,12 @@ test('an option picked for an assistant says it too', async () => {
 });
 
 test('an option picked out of Chat is handed to the page around, and to it alone', async () => {
-  for (const [status, answer] of [[201, { uuid: 'reply' }], [409, null]]) {
+  const answering = ['chat:interaction-answering', { question: 'm1' }];
+  for (const [status, answer, outcome] of [
+    [201, { uuid: 'reply' }, ['chat:interaction-answered', { question: 'm1', answer: { uuid: 'reply' } }]],
+    [409, null, ['chat:interaction-answered', { question: 'm1', answer: null }]],
+    [500, null, ['chat:interaction-failed', { question: 'm1' }]],
+  ]) {
     const told = [];
     const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/message_interaction.js', {
       getCSRFToken: () => 'csrf-token',
@@ -146,6 +151,6 @@ test('an option picked out of Chat is handed to the page around, and to it alone
 
     await ctx.messageInteraction({ embedded: true }).answer('m1', 0, 'Formal');
 
-    assert.deepStrictEqual(told, [['chat:interaction-answered', { question: 'm1', answer }]]);
+    assert.deepStrictEqual(told, [answering, outcome]);
   }
 });

@@ -41,7 +41,7 @@ function buildApp({ nearBottom, focusedMeanwhile = ROW }) {
     scrollToBottom: () => calls.push('scroll'),
     getMessageInput: () => ({ focus: () => calls.push('focus') }),
   });
-  return { app, calls };
+  return { ctx, app, calls };
 }
 
 test('the opening ends on the newest message for a reader still at the end', async () => {
@@ -84,4 +84,25 @@ test('the opening takes a focus nobody has', async () => {
 
     assert.deepStrictEqual(calls, ['scroll', 'focus']);
   }
+});
+
+test('a temporary conversation that could not be kept says so, and is kept at the next opening', async () => {
+  const { ctx, app } = buildApp({ nearBottom: true });
+  const alerts = [];
+  ctx.AppAlert = { error: (message) => alerts.push(message) };
+  ctx.gettext = (text) => text;
+  ctx.apiErrorFrom = async (response, fallback) => fallback;
+  const conversation = { uuid: A, is_temporary: true };
+
+  for (const failure of [async () => ({ ok: false, status: 502 }), async () => { throw new Error('offline'); }]) {
+    ctx.fetch = failure;
+    await app._keepConversation(conversation);
+  }
+  assert.strictEqual(alerts.length, 2);
+  assert.strictEqual(conversation.is_temporary, true);
+
+  ctx.fetch = async () => ({ ok: true });
+  await app._keepConversation(conversation);
+  assert.strictEqual(alerts.length, 2);
+  assert.strictEqual(conversation.is_temporary, false);
 });

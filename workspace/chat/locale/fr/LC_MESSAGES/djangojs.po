@@ -404,3 +404,7 @@ msgstr "Impossible de marquer les conversations comme lues"
 #: ui/static/chat/ui/js/call.js
 msgid "Allow pop-ups to open the call."
 msgstr "Autorisez les fenêtres pop-up pour ouvrir l’appel."
+
+#: ui/static/chat/ui/js/conversations.js
+msgid "Could not keep this conversation. Open it again to retry."
+msgstr "Impossible de conserver cette conversation. Rouvrez-la pour réessayer."

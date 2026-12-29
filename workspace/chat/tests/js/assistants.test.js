@@ -17,6 +17,8 @@ function boot({ settings = [], respond = () => null } = {}) {
   const requests = [];
   const page = new EventTarget();
   let started = 0;
+  // The one timer of a follow: `elapse(ms)` lets its delay go by.
+  let timer = null;
   const { chatAssistants } = loadScript('workspace/chat/ui/static/chat/ui/js/assistants.js', {
     localStorage: {
       getItem: (key) => stored.get(key) ?? null,
@@ -24,6 +26,8 @@ function boot({ settings = [], respond = () => null } = {}) {
     },
     getCSRFToken: () => 'token',
     AbortController,
+    setTimeout: (run, delay) => { timer = { run, delay }; return timer; },
+    clearTimeout: (cleared) => { if (cleared === timer) timer = null; },
     addEventListener: page.addEventListener.bind(page),
     fetch: async (url, options = {}) => {
       const request = { url, body: options.body && JSON.parse(options.body) };
@@ -38,7 +42,13 @@ function boot({ settings = [], respond = () => null } = {}) {
   });
   const posted = () => requests.filter((request) => request.body);
   const announce = (type, detail) => page.dispatchEvent(Object.assign(new Event(`sse:${type}`), { detail }));
-  return { chatAssistants, requests, posted, announce };
+  const elapse = (delay) => {
+    if (!timer || timer.delay > delay) return;
+    const { run } = timer;
+    timer = null;
+    run();
+  };
+  return { chatAssistants, requests, posted, announce, elapse };
 }
 
 const ids = (assistants) => Array.from(assistants, (assistant) => assistant.id);
@@ -165,8 +175,9 @@ async function following() {
   // Newest first, as the server lists them. The answer before the question
   // belongs to an earlier one.
   let messages = [QUESTION, { uuid: 'old', author: { id: ADA.id } }];
-  const { chatAssistants, announce, requests } = boot({
-    respond: ({ url }) => (url.includes('/messages?') ? ok(messages) : null),
+  let failing = false;
+  const { chatAssistants, announce, requests, elapse } = boot({
+    respond: ({ url }) => (url.includes('/messages?') ? (failing ? refused(502) : ok(messages)) : null),
   });
   const heard = [];
   const stop = chatAssistants.follow(
@@ -182,7 +193,9 @@ async function following() {
   await flush();
   const say = async (type, detail) => { announce(type, detail); await flush(); };
   const answered = () => { messages = [ANSWER, ...messages]; };
-  return { heard, stop, say, answered, requests };
+  const fail = (value) => { failing = value; };
+  const wait = async (ms) => { elapse(ms); await flush(); };
+  return { heard, stop, say, answered, requests, fail, wait };
 }
 
 test('an answer is followed from the work on it to its message', async () => {
@@ -223,4 +236,36 @@ test('nothing is heard once stopped', async () => {
   await say('chat.message.created', { conversation: 'c1', author: { id: ADA.id } });
   assert.deepEqual(heard, []);
   assert.equal(requests.length, before);
+});
+
+test('an answer that cannot be read when the reply ends is read again', async () => {
+  const { heard, say, answered, fail, wait } = await following();
+  answered();
+  fail(true);
+  await say('ai.generation.finished', { conversation: 'c1' });
+  assert.deepEqual(heard, []);
+
+  fail(false);
+  await wait(5000);
+  assert.deepEqual(heard, [['answer', 'a']]);
+});
+
+test('a reply whose end was missed is over once the stream stops naming it', async () => {
+  const { heard, say, wait } = await following();
+  await say('ai.generation.started', { conversation: 'c1' });
+  await wait(60000);
+  assert.deepEqual(heard, []);
+  await wait(90000);
+  assert.deepEqual(heard, [['end']]);
+});
+
+test('a read tried again leaves the wait for the end as it was', async () => {
+  const { heard, say, fail, wait } = await following();
+  fail(true);
+  await say('reconnect');
+  fail(false);
+  await wait(5000);
+  assert.deepEqual(heard, []);
+  await wait(90000);
+  assert.deepEqual(heard, [['end']]);
 });

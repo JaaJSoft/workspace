@@ -7,13 +7,15 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from workspace.ai.models import AgentGoal, BotProfile
-from workspace.chat.models import Conversation, Message
+from workspace.chat.models import Conversation, Message, MessageAttachment
 from workspace.chat.search import search_chat_messages, search_conversations
 from workspace.chat.services.conversations import (
     get_unread_counts,
@@ -28,6 +30,7 @@ from workspace.core.sse_registry import read_user_events
 User = get_user_model()
 URL = "/api/v1/chat/conversations"
 TITLE_TASK = "workspace.ai.tasks.chat.generate_conversation_title.delay"
+PURGE = "workspace.chat.management.commands.purge_orphan_attachments"
 
 
 class TemporaryConversationMixin:
@@ -200,3 +203,26 @@ class PurgeTemporaryConversationsTests(
             {recent.pk, kept.pk},
         )
         self.assertFalse(Message.objects.filter(conversation_id=expired.pk).exists())
+
+    def test_one_kept_as_the_purge_reaches_it_stays_whole(self):
+        conversation = self._aged(RETENTION + timedelta(minutes=1))
+        attachment = MessageAttachment(
+            message=conversation.messages.first(),
+            original_name="pic.png",
+            mime_type="image/png",
+            size=4,
+        )
+        attachment.file.save("pic.png", ContentFile(b"\x89PNG"))
+
+        def kept_first(conversation_id):
+            with patch(TITLE_TASK):
+                keep_conversation(conversation_id)
+
+        with (
+            patch(f"{PURGE}.lock_conversation", side_effect=kept_first),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            call_command("purge_orphan_attachments", stdout=StringIO())
+
+        self.assertTrue(Conversation.objects.filter(pk=conversation.pk).exists())
+        self.assertTrue(default_storage.exists(attachment.file.name))

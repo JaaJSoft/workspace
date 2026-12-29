@@ -89,10 +89,12 @@ class PurgeTestMixin(IsolatedMediaRootMixin):
         return att
 
     def _call(self, dry_run=False):
-        call_command(
-            "purge_orphan_attachments",
-            **({"dry_run": True} if dry_run else {}),
-        )
+        # The blobs of a conversation go once its deletion is committed.
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command(
+                "purge_orphan_attachments",
+                **({"dry_run": True} if dry_run else {}),
+            )
 
 
 # ---------------------------------------------------------------

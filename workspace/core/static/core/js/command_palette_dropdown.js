@@ -128,6 +128,14 @@ window.commandPaletteDropdown = function () {
       window.addEventListener(SCOPE_EVENT, this._onScopeChanged);
       this._onAttended = () => this._noteAnswerRead();
       window.addEventListener('page:attended', this._onAttended);
+      // On the palette and not on its exchange, which may be left for the
+      // search while an option is on its way.
+      this._interactionListeners = Object.entries({
+        'chat:interaction-answering': (e) => this.onInteractionAnswering(e.detail, true),
+        'chat:interaction-failed': (e) => this.onInteractionAnswering(e.detail, false),
+        'chat:interaction-answered': (e) => this.onInteractionAnswered(e.detail),
+      });
+      for (const [type, listener] of this._interactionListeners) window.addEventListener(type, listener);
 
       if (!window.__commandPaletteShortcutBound) {
         document.addEventListener('keydown', (e) => {
@@ -183,6 +191,7 @@ window.commandPaletteDropdown = function () {
     destroy() {
       window.removeEventListener(SCOPE_EVENT, this._onScopeChanged);
       window.removeEventListener('page:attended', this._onAttended);
+      for (const [type, listener] of this._interactionListeners) window.removeEventListener(type, listener);
       this._stopFollowing?.();
     },
 
@@ -299,6 +308,15 @@ window.commandPaletteDropdown = function () {
     },
 
     _showTurn(exchange, question, message) {
+      this._addTurn(exchange, question, message);
+      this.inExchange = true;
+      this.query = '';
+      this.search();
+      this._scrollToLastTurn();
+      this.$nextTick(() => { if (this.open) this.$refs.input?.focus(); });
+    },
+
+    _addTurn(exchange, question, message) {
       this._stopFollowing?.();
       this.clearBotWork();
       exchange.turns.push({
@@ -310,11 +328,6 @@ window.commandPaletteDropdown = function () {
         answer: null,
       });
       this.exchange = exchange;
-      this.inExchange = true;
-      this.query = '';
-      this.search();
-      this._scrollToLastTurn();
-      this.$nextTick(() => { if (this.open) this.$refs.input?.focus(); });
       const { assistant, conversation } = exchange;
       const settle = (answer) => {
         const turn = this._lastTurn();
@@ -340,20 +353,47 @@ window.commandPaletteDropdown = function () {
       this._scrollToLastTurn();
     },
 
-    cancelBotResponse() {
+    // The server stops every reply under way in the conversation, so the next
+    // question waits for it: sent before, its reply could be stopped too.
+    async cancelBotResponse() {
+      const turn = this._lastTurn();
+      if (!turn?.isPending || turn.isCancelled) return;
+      turn.isCancelled = true;
+      try {
+        await window.chatAssistants.cancel(this.exchange.conversation);
+      } catch (error) {
+        // Still followed: it goes on, or has just ended.
+        turn.isCancelled = false;
+        if (error.response?.status === 409) return;
+        this.askError = await window.apiErrorFrom(error.response, gettext('The reply could not be stopped. Try again.'));
+        return;
+      }
+      if (!turn.isPending || turn !== this._lastTurn()) return;
       this._stopFollowing?.();
       this.clearBotWork();
-      Object.assign(this._lastTurn(), { isPending: false, isCancelled: true });
-      window.chatAssistants.cancel(this.exchange.conversation).catch(() => {});
+      turn.isPending = false;
     },
 
-    // An option was picked in an answer that asked something: the question is
-    // drawn again with it, and the reply to it is followed like any other.
+    _turnThatAsked(question) {
+      return this.exchange?.turns.find((turn) => turn.answer?.uuid === question);
+    },
+
+    // An option picked in an answer that asked something is a question on its
+    // way like any other: nothing else is asked meanwhile.
+    onInteractionAnswering({ question }, isUnderWay) {
+      if (this._turnThatAsked(question)) this.asking = isUnderWay;
+    },
+
+    // The question is drawn again with the option picked, and the reply to it
+    // is followed like any other.
     onInteractionAnswered({ question, answer }) {
-      const asked = this.exchange?.turns.find((turn) => turn.answer?.uuid === question);
+      const asked = this._turnThatAsked(question);
       if (!asked) return;
-      this.drawAnswer(asked.answer, { scroll: false });
-      if (answer) this._showTurn(this.exchange, answer.body, answer);
+      this.asking = false;
+      if (this.inExchange) this.drawAnswer(asked.answer, { scroll: false });
+      if (!answer) return;
+      if (this.inExchange) this._showTurn(this.exchange, answer.body, answer);
+      else this._addTurn(this.exchange, answer.body, answer);
     },
 
     _lastTurn() {
@@ -366,11 +406,17 @@ window.commandPaletteDropdown = function () {
 
     // An answer on screen is read, and rings nowhere else. One that came with
     // nobody looking stays unread until someone does.
-    _noteAnswerRead() {
-      if (!this.exchange?.isUnread || !this.open || !this.inExchange) return;
+    async _noteAnswerRead() {
+      const exchange = this.exchange;
+      if (!exchange?.isUnread || !this.open || !this.inExchange) return;
       if (!window.pageAttention.isAttended()) return;
-      this.exchange.isUnread = false;
-      window.chatAssistants.markRead(this.exchange.conversation).catch(() => {});
+      exchange.isUnread = false;
+      try {
+        await window.chatAssistants.markRead(exchange.conversation);
+      } catch {
+        // Said again the next time it is looked at.
+        exchange.isUnread = true;
+      }
     },
 
     // From its question, for an answer taller than the palette.

@@ -4,9 +4,10 @@
 //
 // - in Chat, a bubble is there at once (chat:answer-optimistic), taken back if
 //   the post fails, and chat:refresh-messages draws the question answered;
-// - with `embedded`, the message is shown out of Chat, and its host is told
-//   once it is posted: chat:interaction-answered, whose `answer` is null when
-//   somebody answered first.
+// - with `embedded`, the message is shown out of Chat, and its host is told:
+//   chat:interaction-answering as it is sent, then chat:interaction-answered,
+//   whose `answer` is null when somebody answered first, or
+//   chat:interaction-failed.
 window.messageInteraction = function messageInteraction({ embedded = false } = {}) {
   const tell = (type, detail) => window.dispatchEvent(new CustomEvent(type, { detail }));
 
@@ -20,7 +21,8 @@ window.messageInteraction = function messageInteraction({ embedded = false } = {
       this.pendingIndex = optionIndex;
 
       const tempId = '_optimistic_answer_' + Date.now();
-      if (!embedded) tell('chat:answer-optimistic', { tempId, body: optionLabel });
+      if (embedded) tell('chat:interaction-answering', { question: messageUuid });
+      else tell('chat:answer-optimistic', { tempId, body: optionLabel });
 
       try {
         const reasoning = window.chatReasoningFields?.() ?? await window.chatAssistants.reasoningFields();
@@ -39,7 +41,8 @@ window.messageInteraction = function messageInteraction({ embedded = false } = {
         else tell('chat:refresh-messages', { reason: 'interaction-answered' });
       } catch (e) {
         console.error('Failed to answer question:', e);
-        if (!embedded) tell('chat:answer-optimistic-rollback', { tempId });
+        if (embedded) tell('chat:interaction-failed', { question: messageUuid });
+        else tell('chat:answer-optimistic-rollback', { tempId });
         this.loading = false;
         this.pendingIndex = null;
       }

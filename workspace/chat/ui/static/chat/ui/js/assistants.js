@@ -3,6 +3,10 @@
 
 (function () {
   const LAST_USED_KEY = 'workspace:lastAssistant';
+  // The stream names a reply under way when it opens, then every minute: one
+  // not heard of for longer is over, its end missed.
+  const REPLY_SILENCE_MS = 90000;
+  const READ_RETRY_MS = 5000;
 
   let listing = null;
   // Assistant id -> the conversation started for a question that was then
@@ -106,12 +110,25 @@
     const listening = new AbortController();
     const listen = (type, handler) => window.addEventListener(type, handler, { signal: listening.signal });
     const isOurs = (event) => event.detail?.conversation === conversation.uuid;
-    const stop = () => listening.abort();
+    let nextRead = null;
+    const readIn = (delay, options) => {
+      clearTimeout(nextRead);
+      nextRead = setTimeout(() => readAnswer(options), delay);
+    };
+    const awaitNews = () => readIn(REPLY_SILENCE_MS, { isOver: true });
+    const stop = () => {
+      clearTimeout(nextRead);
+      listening.abort();
+    };
 
     async function readAnswer({ isOver = false } = {}) {
       // Newest first, down to the question.
-      const messages = await read(`${conversationUrl(conversation)}/messages?limit=20`).catch(() => []);
+      const messages = await read(`${conversationUrl(conversation)}/messages?limit=20`).catch(() => null);
       if (listening.signal.aborted) return;
+      if (!messages) {
+        readIn(READ_RETRY_MS, { isOver });
+        return;
+      }
       const since = messages.slice(0, Math.max(0, messages.findIndex((m) => m.uuid === message.uuid)));
       const answer = since.reverse().find((m) => m.author?.id === assistant.id && !m.deleted_at);
       if (answer) {
@@ -120,15 +137,23 @@
       } else if (isOver) {
         stop();
         onEnd();
+      } else {
+        awaitNews();
       }
     }
+
+    listen('sse:ai.generation.started', (event) => { if (isOurs(event)) awaitNews(); });
 
     for (const [type, tell] of [
       ['sse:ai.generation.progressed', onRound],
       ['sse:ai.tool_call.started', onToolStarted],
       ['sse:ai.tool_call.finished', onToolFinished],
     ]) {
-      listen(type, (event) => { if (isOurs(event)) tell(event.detail); });
+      listen(type, (event) => {
+        if (!isOurs(event)) return;
+        awaitNews();
+        tell(event.detail);
+      });
     }
     listen('sse:chat.message.created', (event) => {
       if (isOurs(event) && event.detail.author?.id === assistant.id) readAnswer();

@@ -13,7 +13,7 @@ const COMMANDS = [
 ];
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
+function boot({ assistants = [ADA, BOB], ask, cancel, markRead, enabled = true } = {}) {
   const searched = [];
   const asked = [];
   const started = [];
@@ -21,6 +21,7 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
   const followed = [];
   const read = [];
   const cancelled = [];
+  const page = new EventTarget();
   const attention = { isAttended: () => true };
   const service = {
     list: async () => {
@@ -37,8 +38,8 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
       followed.push(following);
       return () => { following.stopped = true; };
     },
-    cancel: async (conversation) => { cancelled.push(conversation.uuid); },
-    markRead: async (conversation) => { read.push(conversation.uuid); },
+    cancel: async (conversation) => { cancelled.push(conversation.uuid); await cancel?.(); },
+    markRead: async (conversation) => { read.push(conversation.uuid); await markRead?.(); },
     start: async (assistant) => {
       started.push(assistant.username);
       return { uuid: 'c2' };
@@ -62,7 +63,8 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
     setInterval: () => 1,
     clearInterval() {},
     location: { assign: (url) => visited.push(url) },
-    addEventListener() {},
+    addEventListener: page.addEventListener.bind(page),
+    removeEventListener: page.removeEventListener.bind(page),
     fetch: async (url) => {
       searched.push(url);
       return { ok: true, json: async () => [{ type: 'files', uuid: 'f1' }] };
@@ -87,7 +89,8 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
     await flush();
   };
   const reopen = () => { palette.open = true; watchers.open(true); };
-  return { palette, type, enter, reopen, attention, searched, asked, started, visited, followed, read, cancelled };
+  const tell = (type, detail) => page.dispatchEvent(Object.assign(new Event(type), { detail }));
+  return { palette, type, enter, reopen, tell, attention, searched, asked, started, visited, followed, read, cancelled };
 }
 
 const shown = (palette) => Array.from(palette.shownAssistants(), (a) => a.username);
@@ -348,13 +351,96 @@ describe('the answer, in the palette', () => {
   test('one that is stopped lets the next question through', async () => {
     const { palette, type, enter, asked, followed, cancelled } = await asking();
     followed[0].onToolStarted({ uuid: 't1', tool: 'list_tasks', arguments: '{}' });
-    palette.cancelBotResponse();
+    await palette.cancelBotResponse();
     assert.deepEqual(cancelled, ['c1']);
     assert.equal(followed[0].stopped, true);
     assert.equal(palette.botSteps.length, 0);
     await type('again');
     await enter();
     assert.deepEqual(asked[1], ['ada', 'again', 'c1']);
+  });
+
+  test('nothing is asked before the server has stopped the reply', async () => {
+    let stopped;
+    const { palette, type, enter, asked, cancelled } = await asking({
+      cancel: () => new Promise((resolve) => { stopped = resolve; }),
+    });
+    const cancelling = palette.cancelBotResponse();
+    palette.cancelBotResponse();
+    await type('again');
+    await enter();
+    assert.equal(asked.length, 1);
+    assert.deepEqual(cancelled, ['c1']);
+
+    stopped();
+    await cancelling;
+    await enter();
+    assert.equal(asked.length, 2);
+  });
+
+  test('a reply that could not be stopped is still followed', async () => {
+    for (const [status, reason] of [[500, 'The reply could not be stopped. Try again.'], [409, '']]) {
+      const { palette, followed } = await asking({
+        cancel: () => { throw Object.assign(new Error('no'), { response: { status, json: async () => ({}) } }); },
+      });
+      await palette.cancelBotResponse();
+      assert.equal(palette.askError, reason);
+      assert.equal(followed[0].stopped, false);
+      assert.equal(palette.isAnswering(), true);
+      followed[0].onAnswer(ANSWER);
+      assert.equal(palette.exchange.turns[0].answer, ANSWER);
+    }
+  });
+
+  test('a read the server did not take is said again', async () => {
+    let failing = true;
+    const { palette, followed, read, tell } = await asking({
+      markRead: () => { if (failing) throw new Error('offline'); },
+    });
+    followed[0].onAnswer(ANSWER);
+    tell('page:attended');
+    assert.deepEqual(read, ['c1']); // One at a time.
+    await flush();
+
+    failing = false;
+    tell('page:attended');
+    await flush();
+    tell('page:attended');
+    assert.deepEqual(read, ['c1', 'c1']);
+    assert.equal(palette.exchange.isUnread, false);
+  });
+
+  test('an option on its way holds the next question back', async () => {
+    const { palette, type, enter, asked, followed, tell } = await asking();
+    followed[0].onAnswer(ANSWER);
+    tell('chat:interaction-answering', { question: 'elsewhere' });
+    assert.equal(palette.asking, false);
+
+    tell('chat:interaction-answering', { question: 'a' });
+    await type('and mail');
+    await enter();
+    assert.equal(asked.length, 1);
+
+    tell('chat:interaction-failed', { question: 'a' });
+    await enter();
+    assert.equal(asked.length, 2);
+  });
+
+  test('an option picked before going back to the search is followed all the same', async () => {
+    const { palette, type, followed, tell } = await asking();
+    followed[0].onAnswer(ANSWER);
+    tell('chat:interaction-answering', { question: 'a' });
+    palette.leaveExchange();
+    await type('notes');
+    tell('chat:interaction-answered', { question: 'a', answer: { uuid: 'r', body: 'The first', body_html: '<p>The first</p>' } });
+
+    assert.equal(palette.query, 'notes');
+    assert.equal(palette.inExchange, false);
+    assert.equal(palette.asking, false);
+    assert.equal(palette.lastQuestion(), 'The first');
+    assert.equal(followed[1].question, 'r');
+    palette.resumeExchange();
+    assert.equal(palette.isAnswering(), true);
   });
 
   test('an option picked in it is a turn of its own', async () => {

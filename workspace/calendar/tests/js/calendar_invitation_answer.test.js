@@ -68,3 +68,19 @@ test('an answer the server refuses says why, and leaves the panel as it was', as
   assert.equal(app.eventMembers[0].status, 'pending');
   assert.deepEqual(alerts, ['Not invited.']);
 });
+
+test('an answer that lands late leaves alone the event opened meanwhile', async () => {
+  const reply = Promise.withResolvers();
+  const { app } = makeApp(reply.promise);
+  app._panelRaw = { uuid: 'a', original_start: null };
+
+  const answering = app.respondToInvitation('accepted');
+  app._panelRaw = { uuid: 'b', original_start: null };
+  app.myInviteStatus = null;
+  app.eventMembers = [{ user: { id: 1 }, status: 'declined' }];
+  reply.resolve({ ok: true, status: 204 });
+  await answering;
+
+  assert.equal(app.myInviteStatus, null);
+  assert.equal(app.eventMembers[0].status, 'declined');
+});

@@ -299,9 +299,11 @@
       {% endwith %}
     {% endwith %}
     <div class="space-y-2">
+      {# A series opened by a link that names no occurrence has only itself to write. #}
       <button
         type="button"
         class="btn btn-ghost btn-sm w-full justify-start gap-2"
+        x-show="_panelRaw?.original_start"
         @click="resolveScopeDialog('this')"
       >
         <i data-lucide="calendar" class="w-4 h-4"></i> {% translate "This event only" %}
@@ -309,6 +311,7 @@
       <button
         type="button"
         class="btn btn-ghost btn-sm w-full justify-start gap-2"
+        x-show="_panelRaw?.original_start"
         @click="resolveScopeDialog('future')"
       >
         <i data-lucide="calendar-range" class="w-4 h-4"></i> {% translate "This and future events" %}

@@ -34,7 +34,7 @@ window.calendarApp = function calendarApp() {
     calendarModalMode: 'create',
     calendarForm: { uuid: null, name: '', color: 'primary' },
     // Read-only ICS feed of the calendar being edited
-    calendarFeed: { loading: false, busy: false, url: null },
+    calendarFeed: { loading: false, busy: false, failed: false, url: null },
 
     // External calendars
     externalCalendars: calendarsData.filter(c => c.is_owned && c.is_external),
@@ -304,10 +304,9 @@ window.calendarApp = function calendarApp() {
 
       if (view === 'agenda') {
         // Agenda is a custom Alpine view, not a FullCalendar view.
+        // What changed while another view was on screen left the list alone.
+        if (this.currentView !== 'agenda') this.loadAgenda();
         this.currentView = 'agenda';
-        if (this.agenda.events.length === 0) {
-          this.loadAgenda();
-        }
         this._syncTitle();
         if (!restoring) this._syncUrl();
         return;
@@ -380,7 +379,12 @@ window.calendarApp = function calendarApp() {
       // The poll modal writes ?poll itself; carry it over.
       const poll = new URLSearchParams(window.location.search).get('poll');
       if (poll) params.set('poll', poll);
-      if (this.showPanel && this.form.uuid) params.set('event', this.form.uuid);
+      if (this.showPanel && this.form.uuid) {
+        params.set('event', this.form.uuid);
+        // The occurrences of a series share its uuid.
+        const slot = this._panelRaw?.original_start;
+        if (slot) params.set('original_start', slot);
+      }
       return params;
     },
 

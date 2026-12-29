@@ -87,3 +87,19 @@ class CalendarFeedLinkTests(PlaywrightTestCase):
         dialog = self.open_edit_dialog()
 
         self.assertEqual(self.link(dialog), url)
+
+    def test_a_link_that_cannot_be_read_is_not_offered_for_creation(self):
+        dialog = self.open_edit_dialog()
+        dialog.get_by_role("button", name="Create link").click()
+        url = self.link(dialog)
+
+        self.page.route("**/feed", lambda route: route.fulfill(status=502))
+        dialog = self.open_edit_dialog()
+
+        expect(dialog.get_by_text("The link could not be loaded.")).to_be_visible()
+        expect(dialog.get_by_role("button", name="Create link")).to_have_count(0)
+
+        self.page.unroute("**/feed")
+        dialog.get_by_role("button", name="Retry").click()
+        self.assertEqual(self.link(dialog), url)
+        expect(dialog.get_by_text("The link could not be loaded.")).to_have_count(0)

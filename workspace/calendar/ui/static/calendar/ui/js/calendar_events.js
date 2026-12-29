@@ -35,7 +35,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       // internal view name, falling back to the user's default when absent.
       // `_viewFromUrl` also accepts legacy slugs (dayGridMonth, listWeek, listAgenda).
       let urlView = this._viewFromUrl(urlSlug) || this.prefs.defaultView;
-      const urlDate = params.get('date');
+      const urlDate = this._dateFromUrl(params);
 
       // FullCalendar doesn't know about the custom agenda view.
       // Initialize FullCalendar with a safe fallback view; if the URL asked
@@ -187,12 +187,16 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       // Rewrite the landing address in canonical form (and without ?action),
       // so closing a panel opened from it can step back onto it.
       const eventId = params.get('event');
+      const eventSlot = params.get('original_start');
       const landing = this._buildUrlParams();
-      if (eventId && isValidUuid(eventId)) landing.set('event', eventId);
+      if (eventId && isValidUuid(eventId)) {
+        landing.set('event', eventId);
+        if (eventSlot) landing.set('original_start', eventSlot);
+      }
       window.navHistory.replace(this._urlOf(landing));
       window.addEventListener('nav:restore', (e) => this.restoreFromUrl(e));
 
-      if (eventId) this.openEventById(eventId);
+      if (eventId) this.openEventById(eventId, false, eventSlot, true);
 
       const pollId = params.get('poll');
       if (pollId) this.openPollDetail(pollId);
@@ -215,6 +219,14 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       }
     },
 
+    // The day ?date= names, or null when it names none: FullCalendar draws
+    // nothing at all from a date it cannot read.
+    _dateFromUrl(params) {
+      const date = params.get('date');
+      // A day the month does not have comes out of the shift as another one.
+      return date && BARE_DAY.test(date) && this._shiftDayLabel(date, 0) === date ? date : null;
+    },
+
     // Back or forward: view, date, event panel and poll follow the URL. The
     // calendar renders client-side, so an entry from an earlier page load is
     // rebuilt the same way instead of reloading. Writes no history: the
@@ -226,15 +238,18 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       const view = this._viewFromUrl(p.get('view')) || this.prefs.defaultView;
       if (view !== this.currentView) this.changeView(view, true);
       if (view !== 'agenda') {
-        const date = p.get('date');
+        const date = this._dateFromUrl(p);
         if (date) this.calendar.gotoDate(date);
         else this.calendar.today();
       }
       this._syncTitle();
 
       const evt = p.get('event');
-      if (evt && !(this.showPanel && this._panelRaw?.uuid === evt)) {
-        this.openEventById(evt, true);
+      const slot = p.get('original_start');
+      const shown = this.showPanel && this._panelRaw?.uuid === evt
+        && (this._panelRaw.original_start || null) === slot;
+      if (evt && !shown) {
+        this.openEventById(evt, true, slot, true);
       } else if (!evt && this.showPanel) {
         this._hidePanel();
       }
@@ -263,6 +278,13 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     // The occurrences of a series share its uuid: the slot tells them apart.
     _occurrenceKey(event) {
       return event.original_start ? `${event.uuid}:${event.original_start}` : event.uuid;
+    },
+
+    // Whether the panel still shows *event*: while a request about it was on
+    // its way, the user may have opened another one. Neither is there while
+    // an event loads.
+    _panelShows(event) {
+      return !!event && !!this._panelRaw && this._occurrenceKey(this._panelRaw) === this._occurrenceKey(event);
     },
 
     // Accounts and guests come as two lists; the panel shows them as one.
@@ -752,8 +774,10 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
       this.$nextTick(() => {
         if (newAllDay) {
-          this.form.start = this.toLocalDate(start);
-          this.form.end = this.toLocalDate(end);
+          // Wall clocks of the user's zone, so already the right day: read as
+          // instants, they would be taken for the browser's.
+          this.form.start = start.slice(0, 10);
+          this.form.end = end.slice(0, 10);
         } else {
           this.form.start = (start && !start.includes('T')) ? start + 'T09:00' : start;
           this.form.end = (end && !end.includes('T')) ? end + 'T10:00' : end;
@@ -825,17 +849,14 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
     },
 
-    // `restoring`: a back or forward already put the URL in place.
-    openViewPanel(event, restoring = false) {
-      this.loadingEvent = false;
-      this._panelRaw = event;
-      const currentUserId = String(document.body.dataset.userId);
-      const isOwner = String(event.owner.id) === currentUserId;
-
+    // The form of a stored event, which the panel and the edit dialog share.
+    // All-day events keep date-only values, so that no timezone-shifted
+    // datetime leaks into it.
+    _formOf(event) {
       const allDay = !!event.is_all_day;
       const fmt = allDay ? (s => this.toLocalDate(s)) : (s => this.toLocalDatetime(s));
       const startVal = fmt(event.start);
-      this.form = {
+      return {
         uuid: event.uuid,
         calendar_id: event.calendar?.uuid || null,
         title: event.title,
@@ -853,11 +874,24 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         recurrence_interval: event.recurrence_simple?.interval || 1,
         recurrence_end: event.recurrence_simple?.until ? this.toLocalDate(event.recurrence_simple.until) : '',
       };
+    },
+
+    _showInPanel(event) {
+      const currentUserId = String(document.body.dataset.userId);
+      const isOwner = String(event.owner.id) === currentUserId;
+      this._panelRaw = event;
+      this.form = this._formOf(event);
       this.eventOwner = event.owner;
       this.externalOrganizer = event.external_organizer || '';
       this.eventMembers = this._inviteesOf(event);
       this._selectInviteesFrom(this.eventMembers);
       this.myInviteStatus = isOwner ? null : ((event.members || []).find(m => String(m.user.id) === currentUserId)?.status || null);
+    },
+
+    // `restoring`: a back or forward already put the URL in place.
+    openViewPanel(event, restoring = false) {
+      this._dropEventLoad();
+      this._showInPanel(event);
       this.showPanel = true;
       if (!restoring) this._recordOpenedEvent();
     },
@@ -869,18 +903,24 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       if (this.calendar) window.navHistory.returnTo(this._urlOf(this._buildUrlParams()));
     },
 
-    // Also drops an event still loading, so it cannot reopen the panel.
     _hidePanel() {
+      this._dropEventLoad();
+      this.showPanel = false;
+    },
+
+    // An event still loading no longer takes the panel over when it arrives.
+    _dropEventLoad() {
       this._eventLoad = (this._eventLoad || 0) + 1;
       this.loadingEvent = false;
-      this.showPanel = false;
     },
 
     // `restoring`: the URL already names this event and its date, so neither
     // the history nor the calendar's date moves. `originalStart`: the slot of
-    // one occurrence of a recurring event. Resolves to false when the event
-    // is not there.
-    async openEventById(eventId, restoring = false, originalStart = null) {
+    // one occurrence of a recurring event. `orSeries`: show the series when it
+    // has no such slot anymore, as after a link older than a move. Resolves to
+    // true once the event is on the panel, to false when it is not there, and
+    // to nothing when the panel went on to something else meanwhile.
+    async openEventById(eventId, restoring = false, originalStart = null, orSeries = false) {
       if (!isValidUuid(eventId)) return;
       const load = this._eventLoad = (this._eventLoad || 0) + 1;
       // Clear stale panel state up-front so a 404 / network failure can't
@@ -896,7 +936,10 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       let event = null;
       try {
         const query = originalStart ? `?${new URLSearchParams({ original_start: originalStart })}` : '';
-        const resp = await fetch(`/api/v1/events/${eventId}${query}`, { credentials: 'same-origin' });
+        let resp = await fetch(`/api/v1/events/${eventId}${query}`, { credentials: 'same-origin' });
+        if (query && orSeries && [400, 404].includes(resp.status)) {
+          resp = await fetch(`/api/v1/events/${eventId}`, { credentials: 'same-origin' });
+        }
         if (resp.ok) event = await resp.json();
       } catch (e) {}
       if (load !== this._eventLoad) return;
@@ -911,6 +954,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
         this._syncTitle();
       }
       this.openViewPanel(event, restoring);
+      return true;
     },
 
     openEditModal() {
@@ -996,10 +1040,12 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
       try {
         const edited = this._panelRaw;
+        const { uuid } = this.form;
+        const editing = this.modalMode === 'edit';
         let part = null;
         let url = '/api/v1/events';
         let method = 'POST';
-        if (this.modalMode === 'edit') {
+        if (editing) {
           method = 'PATCH';
           // A recurring event is written one occurrence, the following
           // ones or the whole series at a time: the server never guesses.
@@ -1012,7 +1058,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
             // its slot says so, or they would be taken for the series' own.
             if (part !== 'all' || edited.original_start) query.set('original_start', edited.original_start);
           }
-          url = `/api/v1/events/${this.form.uuid}` + (query.size ? `?${query}` : '');
+          url = `/api/v1/events/${uuid}` + (query.size ? `?${query}` : '');
         }
 
         const resp = await fetch(url, {
@@ -1026,44 +1072,17 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           this.showModal = false;
           this.calendar.refetchEvents();
           this.refetchAgenda();
-          const slot = part === 'all' ? this._slotAfterSeriesEdit(edited, saved, payload) : null;
-          if (this.modalMode === 'edit' && this.showPanel && slot) {
+          if (editing && this.showPanel && this._panelShows(edited)) {
+            const slot = part === 'all' ? this._slotAfterSeriesEdit(edited, saved, payload) : null;
             // The answer is the series, which starts at its first occurrence:
             // the panel stays on the one that was open.
             // A rule that names its days or hours may have none there.
-            const found = await this.openEventById(saved.uuid, true, slot);
-            if (found === false) await this.openEventById(saved.uuid, true);
-          } else if (this.modalMode === 'edit' && this.showPanel) {
-            this._panelRaw = saved;
-            // Match openViewPanel(): all-day events keep date-only values to
-            // avoid timezone-shifted datetimes leaking back into panel state.
-            const fmtStart = saved.is_all_day ? this.toLocalDate.bind(this) : this.toLocalDatetime.bind(this);
-            const savedStart = fmtStart(saved.start);
-            this.form = {
-              uuid: saved.uuid,
-              calendar_id: saved.calendar?.uuid || null,
-              title: saved.title,
-              description: saved.description || '',
-              start: savedStart,
-              end: saved.end
-                ? (saved.is_all_day
-                  ? this._allDayFormEnd(savedStart, fmtStart(saved.end))
-                  : fmtStart(saved.end))
-                : '',
-              all_day: saved.is_all_day,
-              location: saved.location || '',
-              recurrence_rule: saved.recurrence_rule || '',
-              recurrence_simple: saved.recurrence_simple || null,
-              recurrence_summary: saved.recurrence_summary || '',
-              recurrence_frequency: saved.recurrence_simple?.frequency || null,
-              recurrence_interval: saved.recurrence_simple?.interval || 1,
-              recurrence_end: saved.recurrence_simple?.until ? this.toLocalDate(saved.recurrence_simple.until) : '',
-            };
-            this.eventOwner = saved.owner;
-            this.externalOrganizer = saved.external_organizer || '';
-            this.eventMembers = this._inviteesOf(saved);
-            this._selectInviteesFrom(this.eventMembers);
-
+            let superseded = false;
+            if (slot) superseded = await this.openEventById(saved.uuid, true, slot, true) === undefined;
+            else this._showInPanel(saved);
+            // The edit may have moved the occurrence, or split the series. The
+            // address is no longer the save's once the panel went on elsewhere.
+            if (!superseded) this._syncUrl();
           }
         } else {
           window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not save.')));
@@ -1076,55 +1095,42 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
     // --- Delete event ---
     async deleteEvent() {
-      if (!this.form.uuid) return;
+      // What the user is asked about is what gets deleted, whatever the panel
+      // shows by the time they answer.
+      const event = this._panelRaw;
+      const { uuid, title } = this.form;
+      if (!uuid || !event) return;
 
-      // For recurring events, ask scope instead of confirm dialog
-      if (this._panelRaw?.is_recurring) {
-        const scope = await this.openScopeDialog('delete');
-        if (!scope) return;
-
-        this.deleting = true;
-        try {
-          const query = new URLSearchParams({ occurrences: scope });
-          if (scope !== 'all') query.set('original_start', this._panelRaw.original_start);
-          const resp = await fetch(`/api/v1/events/${this.form.uuid}?${query}`, {
-            method: 'DELETE',
-            credentials: 'same-origin',
-            headers: { 'X-CSRFToken': getCSRFToken() },
-          });
-          if (resp.ok) {
-            this.closePanel();
-            this.calendar.refetchEvents();
-            this.refetchAgenda();
-          } else {
-            window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not delete the event.')));
-          }
-        } catch (e) {
-          window.AppAlert?.error(gettext('Could not delete the event.'));
-        }
-        this.deleting = false;
-        return;
+      const query = new URLSearchParams();
+      let part = null;
+      if (event.is_recurring) {
+        // Which occurrences, in place of the confirmation.
+        part = await this.openScopeDialog('delete');
+        if (!part) return;
+        query.set('occurrences', part);
+        if (part !== 'all') query.set('original_start', event.original_start);
+      } else {
+        const ok = await AppDialog.confirm({
+          title: gettext('Delete event'),
+          message: interpolate(gettext('Delete "%(title)s"?'), { title }, true),
+          okLabel: gettext('Delete'),
+          okClass: 'btn-error',
+          icon: 'trash-2',
+          iconClass: 'bg-error/10 text-error',
+        });
+        if (!ok) return;
       }
-
-      const ok = await AppDialog.confirm({
-        title: gettext('Delete event'),
-        message: interpolate(gettext('Delete "%(title)s"?'), { title: this.form.title }, true),
-        okLabel: gettext('Delete'),
-        okClass: 'btn-error',
-        icon: 'trash-2',
-        iconClass: 'bg-error/10 text-error',
-      });
-      if (!ok) return;
 
       this.deleting = true;
       try {
-        const resp = await fetch(`/api/v1/events/${this.form.uuid}`, {
+        const resp = await fetch(`/api/v1/events/${uuid}` + (query.size ? `?${query}` : ''), {
           method: 'DELETE',
           credentials: 'same-origin',
           headers: { 'X-CSRFToken': getCSRFToken() },
         });
         if (resp.ok) {
-          this.closePanel();
+          const shown = part === 'this' ? this._panelShows(event) : this._panelRaw?.uuid === event.uuid;
+          if (shown) this.closePanel();
           this.calendar.refetchEvents();
           this.refetchAgenda();
         } else {
@@ -1138,10 +1144,11 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
     // --- Respond ---
     async respondToInvitation(newStatus) {
+      const event = this._panelRaw;
       try {
         // An occurrence changed on its own carries its own invitees: the
         // slot says which answer is meant.
-        const slot = this._panelRaw.original_start;
+        const slot = event.original_start;
         const query = slot ? `?${new URLSearchParams({ original_start: slot })}` : '';
         const resp = await fetch(`/api/v1/events/${this.form.uuid}/response${query}`, {
           method: 'PUT',
@@ -1153,10 +1160,12 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not send your answer. Please try again.')));
           return;
         }
-        this.myInviteStatus = newStatus;
-        const currentUserId = String(document.body.dataset.userId);
-        const member = this.eventMembers.find(m => String(m.user?.id) === currentUserId);
-        if (member) member.status = newStatus;
+        if (this._panelShows(event)) {
+          this.myInviteStatus = newStatus;
+          const currentUserId = String(document.body.dataset.userId);
+          const member = this.eventMembers.find(m => String(m.user?.id) === currentUserId);
+          if (member) member.status = newStatus;
+        }
         this.calendar.refetchEvents();
         this.refetchAgenda();
       } catch (e) {
@@ -1283,7 +1292,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       // Skip when a modal is open
-      if (this.showModal || this.showScopeDialog || this.showCalendarModal || this.showPollListModal || this.showPollCreateModal || this.showPollDetailModal || this.showPollEditModal) return;
+      if (this.showModal || this.showScopeDialog || this.showCalendarModal || this.showExternalModal || this.showPollListModal || this.showPollCreateModal || this.showPollDetailModal || this.showPollEditModal) return;
       // Don't intercept browser shortcuts (Ctrl/Cmd+key)
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
@@ -1346,9 +1355,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
           this.openViewPanel(rawEvent);
           break;
         case 'copy_link': {
-          const url = new URL(window.location.origin + window.location.pathname);
-          url.searchParams.set('event', rawEvent.uuid);
-          navigator.clipboard.writeText(url.toString()).then(() => {
+          navigator.clipboard.writeText(this._linkTo(rawEvent)).then(() => {
             if (window.AppAlert) window.AppAlert.success(gettext('Link copied to clipboard'), { duration: 2000 });
           }).catch(() => {
             if (window.AppAlert) window.AppAlert.error(gettext('Failed to copy link'));
@@ -1384,8 +1391,7 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       // Hide any open popover
       document.querySelectorAll('.event-card-popover').forEach(p => { p.style.display = 'none'; });
 
-      await this.openEventById(eventId, false, start || null);
-      if (!this._panelRaw) return;
+      if (!await this.openEventById(eventId, false, start || null)) return;
 
       this.$nextTick(() => {
         switch (action) {
@@ -1501,10 +1507,16 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       return url ? new URL(url).host : '';
     },
 
+    // The address that opens *event*, and of a series the same occurrence.
+    _linkTo(event) {
+      const params = new URLSearchParams({ event: event.uuid });
+      if (event.original_start) params.set('original_start', event.original_start);
+      return `${window.location.origin}${window.location.pathname}?${params}`;
+    },
+
     copyEventLink() {
-      if (!this.form.uuid) return;
-      const url = `${window.location.origin}${window.location.pathname}?${new URLSearchParams({ event: this.form.uuid })}`;
-      navigator.clipboard.writeText(url).then(() => {
+      if (!this._panelRaw) return;
+      navigator.clipboard.writeText(this._linkTo(this._panelRaw)).then(() => {
         this.eventLinkCopied = true;
         setTimeout(() => { this.eventLinkCopied = false; }, 1500);
       });
@@ -1512,6 +1524,9 @@ window.calendarEventsMixin = function calendarEventsMixin() {
 
     closeModal() {
       this.showModal = false;
+      // The panel under an edit reads the same form: it goes back to the
+      // stored event, and so does the next edit.
+      if (this.modalMode === 'edit' && this._panelRaw) this.form = this._formOf(this._panelRaw);
       this._dropInviteeLookups();
     },
   };

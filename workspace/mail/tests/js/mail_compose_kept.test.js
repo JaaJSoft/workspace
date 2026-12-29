@@ -145,6 +145,49 @@ test('closing while a save is out stores the final text', async () => {
   ]);
 });
 
+test('closing a message emptied since its save deletes the stored text', async () => {
+  const { app, answer, saves, requests, store, alerts } = setup();
+  await write(app, 'Numbers');
+  app._saveDraft();
+  Object.assign(app.compose, { to: [], subject: '', body: '' });
+
+  const closing = app.closeCompose();
+  await answer(DRAFTS);
+  await closing;
+
+  assert.equal(saves().length, 1);
+  assert.deepEqual(requests.filter((r) => r.method === 'DELETE').map((r) => r.url), [`${DRAFTS}/md-1`]);
+  assert.deepEqual(store, {});
+  assert.deepEqual(alerts, []);
+});
+
+test('a stored draft emptied is deleted, one that opened blank is left alone', async () => {
+  for (const [subject, deleted] of [['Numbers', 1], ['', 0]]) {
+    const { app, requests } = setup({ auto: true });
+    await app.showCompose({ replaces: 'msg-1', subject, _sigBlock: '' });
+    app.compose.subject = '';
+
+    await app.closeCompose();
+
+    assert.equal(requests.filter((r) => r.method === 'DELETE').length, deleted);
+    if (!deleted) assert.deepEqual(requests, []);
+  }
+});
+
+test('typing while the composer closes sets no save for after it', async () => {
+  const { app, answer } = setup();
+  const written = await write(app, 'Numbers');
+
+  const closing = app.closeCompose();
+  app.compose.body = 'A last word';
+  app._scheduleDraftSave();
+  await answer(DRAFTS);
+  await closing;
+
+  assert.equal(written._saveTimer, null);
+  assert.equal(app._getLocalStorageDraft().body, 'A last word', 'offered at the next message');
+});
+
 test('discarding during that close stores nothing more', async () => {
   const { app, answer, saves, requests, store } = setup();
   await write(app, 'Numbers');
@@ -274,7 +317,7 @@ test('a send that fails after its composer closed saves the message and says so'
   await sending;
 
   assert.deepEqual(saves().map((r) => r.body.subject), ['Numbers']);
-  assert.deepEqual(alerts, [{ message: 'Your message is in your drafts.', title: 'Failed to send email' }]);
+  assert.deepEqual(alerts, [{ message: 'Your message is being saved to your drafts.', title: 'Failed to send email' }]);
 });
 
 test('with the network gone the message closed while sending stays in the browser', async () => {

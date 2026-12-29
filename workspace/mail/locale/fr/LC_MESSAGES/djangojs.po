@@ -177,8 +177,8 @@ msgid "Failed to send email"
 msgstr "Échec de l’envoi de l’e-mail"
 
 #: ui/static/mail/ui/js/mail_compose.js
-msgid "Your message is in your drafts."
-msgstr "Votre message est dans vos brouillons."
+msgid "Your message is being saved to your drafts."
+msgstr "Votre message est en cours d’enregistrement dans vos brouillons."
 
 #: ui/static/mail/ui/js/mail_compose.js
 msgid "Your message is kept in this browser. Start a new one to restore it."

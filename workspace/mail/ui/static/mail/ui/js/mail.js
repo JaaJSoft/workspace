@@ -524,7 +524,7 @@ function _defaultCompose() {
     replaces: null, draft: null, draft_account: null,
     // `save_error` says why the last draft save failed, '' once one landed.
     saving: false, last_saved: null, save_error: '',
-    closing: false, _discarded: false,
+    closing: false, _discarded: false, _openedBlank: true,
     _saveTimer: null, _sigBlock: '',
     // What the last draft save stored, to skip saving it again unchanged.
     _savedFingerprint: null,

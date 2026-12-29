@@ -69,6 +69,7 @@ window.mailComposeMixin = function mailComposeMixin() {
         this.compose._sigBlock = r.block;
       }
 
+      this.compose._openedBlank = !this._hasComposeContent();
       document.getElementById('mail-compose-dialog').showModal();
     },
 
@@ -80,11 +81,19 @@ window.mailComposeMixin = function mailComposeMixin() {
       if (closing.closing) return;
       closing.closing = true;
       if (closing._saveTimer) clearTimeout(closing._saveTimer);
+      // A save already out stores what the composer held when it started.
+      if (closing.saving && !closing.sending) await closing._savePromise;
       let stored = true;
       if (!this._hasComposeContent(closing)) {
         this._clearLocalStorageDraft(closing);
+        // Emptied: the server still holds the text that was taken out. A
+        // stored draft that opened blank may hold what the composer does not
+        // show, and was not emptied here.
+        if (!closing.sending && (closing.draft || !closing._openedBlank)) {
+          await this._deleteDraft(closing);
+        }
       } else if (!closing.sending) {
-        stored = await this._saveLatest(closing);
+        stored = await this._saveDraft(closing);
       }
       if (closing._discarded) return;
       if (closing.sending) {
@@ -447,7 +456,7 @@ window.mailComposeMixin = function mailComposeMixin() {
     // it. Stays until dismissed: it may appear behind another composer.
     _reportKept(problem, { stored, kept }) {
       let where = '';
-      if (stored) where = gettext('Your message is in your drafts.');
+      if (stored) where = gettext('Your message is being saved to your drafts.');
       else if (kept) where = gettext('Your message is kept in this browser. Start a new one to restore it.');
       if (where) AppAlert.error(where, { title: problem, duration: 0 });
       else AppAlert.error(problem, { duration: 0 });
@@ -463,14 +472,10 @@ window.mailComposeMixin = function mailComposeMixin() {
     _scheduleDraftSave() {
       const draft = this.compose;
       if (draft._saveTimer) clearTimeout(draft._saveTimer);
-      if (!this._hasComposeContent(draft)) return;
+      // Closing saves by itself: a timer set meanwhile would outlive the
+      // composer, and store again a message restored and sent since.
+      if (draft.closing || !this._hasComposeContent(draft)) return;
       draft._saveTimer = setTimeout(() => this._saveDraft(draft), 30000);
-    },
-
-    // A save already out stores what the composer held when it started.
-    async _saveLatest(draft) {
-      if (draft.saving) await draft._savePromise;
-      return this._saveDraft(draft);
     },
 
     // Bound to the compose it started from: the dialog may be closed or

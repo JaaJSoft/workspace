@@ -908,6 +908,23 @@ class ScheduleToolTests(TestCase):
             1,
         )
 
+    def test_a_conversation_that_cannot_be_kept_leaves_no_schedule(self):
+        """The bot was told of no schedule: trying again would add a second."""
+        future = (timezone.now() + timedelta(hours=2)).isoformat()
+        for when in ({"at": future}, {"every": "hours", "interval": 2}):
+            with (
+                self.subTest(when=when),
+                patch(
+                    "workspace.chat.services.temporary.keep_conversation",
+                    side_effect=RuntimeError,
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                self._call(
+                    "schedule_message", ScheduleMessageParams(prompt="Hello", **when)
+                )
+        self.assertFalse(ScheduledMessage.objects.exists())
+
     def test_schedule_once_accepts_the_datetime_format_the_tools_print(self):
         when = (timezone.now() + timedelta(hours=2)).replace(second=0, microsecond=0)
         echoed = when.astimezone(ZoneInfo("Europe/Paris")).strftime(

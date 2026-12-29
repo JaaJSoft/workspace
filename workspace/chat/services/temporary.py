@@ -2,8 +2,8 @@
 
 One is listed nowhere, so that a quick question leaves nothing behind in Chat.
 It is kept as soon as there is a reason to come back to it: its person opens
-it, or its assistant is to write in it again later. The others are purged
-(``purge_orphan_attachments``).
+or pins it, or its assistant is to write in it again later. The others are
+purged (``purge_orphan_attachments``).
 """
 
 from datetime import timedelta

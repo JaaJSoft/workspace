@@ -60,6 +60,7 @@ function boot({ assistants = [ADA, BOB], ask, cancel, markRead, enabled = true }
       addEventListener() {},
     },
     localStorage: { getItem: () => null, setItem() {} },
+    CustomEvent,
     setInterval: () => 1,
     clearInterval() {},
     location: { assign: (url) => visited.push(url) },
@@ -74,9 +75,15 @@ function boot({ assistants = [ADA, BOB], ask, cancel, markRead, enabled = true }
   const watchers = {};
   palette.$watch = (name, fn) => { watchers[name] = fn; };
   palette.$nextTick = (fn) => fn();
-  palette.$refs = {};
-  palette.$root = { querySelectorAll: () => [] };
-  palette.$dispatch = () => {};
+  const screen = { isShown: true, previews: [] };
+  palette.$root = {
+    querySelector: () => null,
+    dispatchEvent() {},
+    querySelectorAll: (selector) => (selector.endsWith('file-preview')
+      ? screen.previews.map((uuid) => ({ getAttribute: () => uuid }))
+      : []),
+    checkVisibility: () => screen.isShown,
+  };
   palette.init();
   palette.open = true;
   const type = async (query) => {
@@ -90,7 +97,7 @@ function boot({ assistants = [ADA, BOB], ask, cancel, markRead, enabled = true }
   };
   const reopen = () => { palette.open = true; watchers.open(true); };
   const tell = (type, detail) => page.dispatchEvent(Object.assign(new Event(type), { detail }));
-  return { palette, type, enter, reopen, tell, attention, searched, asked, started, visited, followed, read, cancelled };
+  return { palette, type, enter, reopen, tell, attention, screen, searched, asked, started, visited, followed, read, cancelled };
 }
 
 const shown = (palette) => Array.from(palette.shownAssistants(), (a) => a.username);
@@ -285,6 +292,47 @@ describe('the answer, in the palette', () => {
     assert.equal(palette.botStatus, null);
     assert.deepEqual(read, ['c1']);
     assert.deepEqual(visited, []);
+  });
+
+  test('one that came while the width of the page hid the palette is read once back', async () => {
+    const { palette, followed, read, screen, tell } = await asking();
+    screen.isShown = false;
+    followed[0].onAnswer(ANSWER);
+    tell('resize');
+    await flush();
+    assert.deepEqual(read, []);
+    assert.equal(palette.exchange.isUnread, true);
+
+    screen.isShown = true;
+    tell('resize');
+    await flush();
+    assert.deepEqual(read, ['c1']);
+  });
+
+  test('its attachments open in Chat, not those another palette shows', async () => {
+    const { palette, followed, screen, visited } = await asking();
+    followed[0].onAnswer(ANSWER);
+    screen.previews = ['file1'];
+    palette.openAttachment('file2');
+    assert.deepEqual(visited, []);
+    palette.openAttachment('file1');
+    assert.deepEqual(visited, ['/chat/c1']);
+  });
+
+  test('left for the search, it is the first row the arrows reach', async () => {
+    const { palette, followed } = await asking();
+    followed[0].onAnswer(ANSWER);
+    palette.leaveExchange();
+    const actions = palette.quickActions.length;
+    assert.ok(actions > 0);
+    assert.equal(palette.getItemCount(), actions + 1);
+
+    palette.navigate(1);
+    assert.equal(palette.isResumeActive(), true);
+    assert.equal(palette.isQuickActionActive(0), false);
+    palette.navigate(1);
+    assert.equal(palette.isResumeActive(), false);
+    assert.equal(palette.isQuickActionActive(0), true);
   });
 
   test('a follow-up goes on in the same conversation, once the answer is there', async () => {

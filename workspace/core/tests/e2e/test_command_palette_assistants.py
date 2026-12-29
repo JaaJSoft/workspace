@@ -144,6 +144,17 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
             ],
         )
 
+    def test_an_assistant_clicked_gives_the_input_back_and_its_answer_is_read(self):
+        """The row clicked leaves the page with the search."""
+        self.page.keyboard.type("? what is due")
+        self._assistants().filter(has_text="bob").click()
+        self._expect_asked("bob", "what is due")
+        expect(self.input).to_be_focused()
+
+        with self.page.expect_request("**/read"):
+            self._answer("Two things")
+        expect(self.turns).to_contain_text("Two things")
+
     def test_the_tools_it_runs_show_as_it_runs_them(self):
         self.page.keyboard.type("? what is due")
         expect(self._assistants()).to_have_count(2)
@@ -218,6 +229,16 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
         self.palette.get_by_role("button", name="Back to the search").click()
         expect(self.turns).to_have_count(0)
         self.palette.get_by_title("Back to the answer").click()
+        expect(self.turns).to_contain_text("Two things")
+
+        # The arrows reach it too, before the quick actions.
+        self.palette.get_by_role("button", name="Back to the search").click()
+        expect(self.input).to_be_focused()
+        # A row under the pointer is already the selected one.
+        self.page.mouse.move(0, 0)
+        expect(self.palette.get_by_title("Back to the answer")).to_be_visible()
+        self.page.keyboard.press("ArrowDown")
+        self.page.keyboard.press("Enter")
         expect(self.turns).to_contain_text("Two things")
 
     def test_opening_it_in_chat_keeps_the_conversation(self):

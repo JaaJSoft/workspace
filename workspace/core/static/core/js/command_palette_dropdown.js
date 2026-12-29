@@ -112,12 +112,16 @@ window.commandPaletteDropdown = function () {
     // Whether it takes the place of the search.
     inExchange: false,
     _stopFollowing: null,
+    _root: null,
     // The work on the last question, in ui/partials/ai_work_bubble.html.
     ...window.aiWorkMixin?.(),
     _cachedItems: null,
     _cacheKey: '',
 
     init() {
+      // Held from here: a method a click calls gets $root and $refs from the
+      // element clicked, and they find nothing once that row has left the page.
+      this._root = this.$root;
       this.quickActions = computeQuickActions();
 
       this._onScopeChanged = (e) => {
@@ -128,6 +132,8 @@ window.commandPaletteDropdown = function () {
       window.addEventListener(SCOPE_EVENT, this._onScopeChanged);
       this._onAttended = () => this._noteAnswerRead();
       window.addEventListener('page:attended', this._onAttended);
+      // Each width has its own palette: one comes back on screen with it.
+      window.addEventListener('resize', this._onAttended);
       // On the palette and not on its exchange, which may be left for the
       // search while an option is on its way.
       this._interactionListeners = Object.entries({
@@ -191,8 +197,13 @@ window.commandPaletteDropdown = function () {
     destroy() {
       window.removeEventListener(SCOPE_EVENT, this._onScopeChanged);
       window.removeEventListener('page:attended', this._onAttended);
+      window.removeEventListener('resize', this._onAttended);
       for (const [type, listener] of this._interactionListeners) window.removeEventListener(type, listener);
       this._stopFollowing?.();
+    },
+
+    _input() {
+      return this._root.querySelector('input');
     },
 
     isMineOnly() {
@@ -208,7 +219,7 @@ window.commandPaletteDropdown = function () {
       searchScopeWrite = searchScopeWrite.then(() => window.saveUserSetting('core', 'search_scope', scope).catch(() => {}));
       window.dispatchEvent(new CustomEvent(SCOPE_EVENT, { detail: { scope } }));
       this.search();
-      this.$nextTick(() => this.$refs.input?.focus());
+      this.$nextTick(() => this._input()?.focus());
     },
 
     trackCommand(url) {
@@ -299,7 +310,7 @@ window.commandPaletteDropdown = function () {
         }
         this.open = true;
         // The mobile palette sits in an overlay that has a state of its own.
-        this.$dispatch('palette:reopen');
+        this._root.dispatchEvent(new CustomEvent('palette:reopen'));
         // After the query's watcher, which clears it.
         this.$nextTick(() => { this.askError = reason; });
       } finally {
@@ -313,7 +324,7 @@ window.commandPaletteDropdown = function () {
       this.query = '';
       this.search();
       this._scrollToLastTurn();
-      this.$nextTick(() => { if (this.open) this.$refs.input?.focus(); });
+      this.$nextTick(() => { if (this.open) this._input()?.focus(); });
     },
 
     _addTurn(exchange, question, message) {
@@ -412,7 +423,7 @@ window.commandPaletteDropdown = function () {
     async _noteAnswerRead() {
       const exchange = this.exchange;
       if (!exchange?.isUnread || !this.open || !this.inExchange) return;
-      if (!window.pageAttention.isAttended()) return;
+      if (!window.pageAttention.isAttended() || !this._root.checkVisibility()) return;
       exchange.isUnread = false;
       try {
         await window.chatAssistants.markRead(exchange.conversation);
@@ -425,7 +436,7 @@ window.commandPaletteDropdown = function () {
     // From its question, for an answer taller than the palette.
     _scrollToLastTurn() {
       this.$nextTick(() => {
-        const turns = this.$root.querySelectorAll('[data-palette-turn]');
+        const turns = this._root.querySelectorAll('[data-palette-turn]');
         turns[turns.length - 1]?.scrollIntoView({ block: 'nearest' });
       });
     },
@@ -442,6 +453,15 @@ window.commandPaletteDropdown = function () {
       if (scroll) this._scrollToLastTurn();
     },
 
+    // The attachment of an answer opens in Chat, which has the viewer for it.
+    // Every exchange on the page hears of the click: only the one showing the
+    // file follows it.
+    openAttachment(uuid) {
+      const previews = Array.from(this._root.querySelectorAll('[data-palette-turn] file-preview'));
+      if (!previews.some((preview) => preview.getAttribute('uuid') === uuid)) return;
+      window.location.assign(`/chat/${this.exchange.conversation.uuid}`);
+    },
+
     lastQuestion() {
       return this._lastTurn()?.question || '';
     },
@@ -451,14 +471,14 @@ window.commandPaletteDropdown = function () {
       this.query = '';
       this._noteAnswerRead();
       this._scrollToLastTurn();
-      this.$nextTick(() => this.$refs.input?.focus());
+      this.$nextTick(() => this._input()?.focus());
     },
 
     leaveExchange() {
       this.inExchange = false;
       this.query = '';
       this.search();
-      this.$nextTick(() => this.$refs.input?.focus());
+      this.$nextTick(() => this._input()?.focus());
     },
 
     enterAskMode() {
@@ -468,7 +488,7 @@ window.commandPaletteDropdown = function () {
       this.open = true;
       this.search();
       this.$nextTick(() => {
-        const input = this.$refs.input;
+        const input = this._input();
         if (!input) return;
         input.focus();
         input.setSelectionRange?.(this.query.length, this.query.length);
@@ -529,7 +549,7 @@ window.commandPaletteDropdown = function () {
       this.open = true;
       this.search();
       this.$nextTick(() => {
-        const input = this.$refs.input;
+        const input = this._input();
         if (!input) return;
         input.focus();
         input.setSelectionRange?.(COMMAND_PREFIX.length, COMMAND_PREFIX.length);
@@ -637,12 +657,12 @@ window.commandPaletteDropdown = function () {
     getAllItems() {
       if (!this.open) return [];
 
-      const cacheKey = `${this.query.length}-${this.commands.length}-${this.results.length}-${this.shownAssistants().length}`;
+      const cacheKey = `${this.query.length}-${this.commands.length}-${this.results.length}-${this.shownAssistants().length}-${this.quickActionsOffset()}`;
       if (this._cachedItems && this._cacheKey === cacheKey) {
         return this._cachedItems;
       }
 
-      const root = this.$root;
+      const root = this._root;
       const allItems = Array.from(root.querySelectorAll('a[href], button[data-palette-item]'));
       const visibleItems = allItems.filter(el => {
         let current = el;
@@ -669,9 +689,18 @@ window.commandPaletteDropdown = function () {
         return this.shownAssistants().length;
       }
       if (this.showQuickActions()) {
-        return this.quickActions.length;
+        return this.quickActionsOffset() + this.quickActions.length;
       }
       return 0;
+    },
+
+    // The way back to an exchange comes before the quick actions.
+    quickActionsOffset() {
+      return this.exchange ? 1 : 0;
+    },
+
+    isResumeActive() {
+      return this.open && this.showQuickActions() && Boolean(this.exchange) && this.activeIndex === 0;
     },
 
     isCommandActive(index) {
@@ -699,7 +728,7 @@ window.commandPaletteDropdown = function () {
     isQuickActionActive(index) {
       if (!this.open) return false;
       if (this.activeIndex < 0) return false;
-      return this.showQuickActions() && this.activeIndex === index;
+      return this.showQuickActions() && this.activeIndex === this.quickActionsOffset() + index;
     },
 
     isActive(el) {

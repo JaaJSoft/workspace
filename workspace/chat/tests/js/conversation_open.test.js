@@ -86,6 +86,35 @@ test('the opening takes a focus nobody has', async () => {
   }
 });
 
+test('one left for another before it was open does not touch the other', async () => {
+  const { app, calls } = buildApp({ nearBottom: true });
+  const B = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
+  let kept;
+  app._keepConversation = () => new Promise((resolve) => { kept = resolve; });
+  const opening = app.selectConversation({ uuid: A, is_temporary: true });
+  while (!kept) await new Promise((resolve) => setImmediate(resolve));
+  await app.selectConversation({ uuid: B });
+  assert.deepStrictEqual(calls, ['scroll', 'focus']);
+
+  kept();
+  await opening;
+  assert.deepStrictEqual(calls, ['scroll', 'focus']);
+});
+
+test('the pins that come after another conversation was opened are not its own', async () => {
+  const { ctx } = buildApp({ nearBottom: true });
+  loadScripts(['workspace/chat/ui/static/chat/ui/js/messages.js'], {}, ctx);
+  const app = Object.assign(ctx.chatMessagesMixin(), { pinnedMessages: [], activeConversation: { uuid: A } });
+  ctx.fetch = async () => ({ ok: true, json: async () => ['pin of A'] });
+
+  await app.loadPinnedMessages(A);
+  assert.deepStrictEqual(Array.from(app.pinnedMessages), ['pin of A']);
+  app.activeConversation = { uuid: 'B' };
+  app.pinnedMessages = ['pin of B'];
+  await app.loadPinnedMessages(A);
+  assert.deepStrictEqual(Array.from(app.pinnedMessages), ['pin of B']);
+});
+
 test('a temporary conversation that could not be kept says so, and is kept at the next opening', async () => {
   const { ctx, app } = buildApp({ nearBottom: true });
   const alerts = [];

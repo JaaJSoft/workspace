@@ -7,6 +7,7 @@
   // not heard of for longer is over, its end missed.
   const REPLY_SILENCE_MS = 90000;
   const READ_RETRY_MS = 5000;
+  const PAGE_SIZE = 20;
 
   let listing = null;
   // Assistant id -> the conversation started for a question that was then
@@ -121,15 +122,29 @@
       listening.abort();
     };
 
+    // What was posted after the question, the newest first. It can be far:
+    // Chat may have gone on in the conversation, in another tab.
+    async function readSince() {
+      const since = [];
+      for (;;) {
+        const page = await read(
+          `${conversationUrl(conversation)}/messages?limit=${PAGE_SIZE}&offset=${since.length}`,
+        );
+        const asked = page.findIndex((m) => m.uuid === message.uuid);
+        if (asked >= 0) return [...since, ...page.slice(0, asked)];
+        // Not there any more: nothing tells its answer from the others.
+        if (page.length < PAGE_SIZE) return [];
+        since.push(...page);
+      }
+    }
+
     async function readAnswer({ isOver = false } = {}) {
-      // Newest first, down to the question.
-      const messages = await read(`${conversationUrl(conversation)}/messages?limit=20`).catch(() => null);
+      const since = await readSince().catch(() => null);
       if (listening.signal.aborted) return;
-      if (!messages) {
+      if (!since) {
         readIn(READ_RETRY_MS, { isOver });
         return;
       }
-      const since = messages.slice(0, Math.max(0, messages.findIndex((m) => m.uuid === message.uuid)));
       const answer = since.reverse().find((m) => m.author?.id === assistant.id && !m.deleted_at);
       if (answer) {
         stop();
@@ -159,7 +174,11 @@
       if (isOurs(event) && event.detail.author?.id === assistant.id) readAnswer();
     });
     listen('sse:ai.generation.finished', (event) => {
-      if (isOurs(event)) readAnswer({ isOver: true });
+      if (!isOurs(event)) return;
+      // The end of another reply is no end of this one, yet it may have been
+      // held back until then.
+      const answered = event.detail.message;
+      readAnswer({ isOver: !answered || answered === message.uuid });
     });
     listen('sse:reconnect', () => readAnswer());
     // It may have come before anyone listened.

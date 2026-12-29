@@ -32,7 +32,14 @@ class GenerationStarted(_AboutAGeneration):
 
 
 class GenerationFinished(_AboutAGeneration):
+    """No reply is being written any more: the last one under way is over."""
+
     type = "ai.generation.finished"
+
+    # What it answered, for who waits on one answer: the end of the reply
+    # before can come after the next question. Null when nobody asked (a
+    # schedule, a goal) and when the stream itself finds the reply gone.
+    message = serializers.UUIDField(allow_null=True)
 
 
 class GenerationProgressed(_AboutAGeneration):

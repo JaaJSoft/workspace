@@ -450,6 +450,8 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       await this.loadPinnedMessages(conv.uuid);
 
       conv.unread_count = 0;
+      // Another one opened meanwhile has its own scroll and focus to settle.
+      if (this.activeConversation?.uuid !== conv.uuid) return;
 
       // Double $nextTick: first lets Alpine render, second lets the browser layout
       this.$nextTick(() => {

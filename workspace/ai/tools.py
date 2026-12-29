@@ -1643,6 +1643,8 @@ schedules with a similar prompt — update or cancel the old one instead of crea
             if dt <= now:
                 raise ToolError("scheduled time must be in the future")
 
+            # First: were it to fail, no schedule must be left behind.
+            keep_conversation(conversation_id, by=user)
             schedule = ScheduledMessage.objects.create(
                 conversation_id=conversation_id,
                 bot=bot,
@@ -1652,7 +1654,6 @@ schedules with a similar prompt — update or cancel the old one instead of crea
                 scheduled_at=dt,
                 next_run_at=dt,
             )
-            keep_conversation(conversation_id, by=user)
             dt_local = dt.astimezone(user_tz)
             return f"Scheduled one-time message for {dt_local.strftime('%Y-%m-%d %H:%M')} ({user_tz}) (id: {schedule.uuid})"
 
@@ -1704,8 +1705,9 @@ schedules with a similar prompt — update or cancel the old one instead of crea
             recurrence_day=recurrence_day,
         )
         schedule.compute_next_run(user_tz=user_tz)
-        schedule.save()
+        # First: were it to fail, no schedule must be left behind.
         keep_conversation(conversation_id, by=user)
+        schedule.save()
         next_run = schedule.next_run_at
 
         detail = f"every {interval} {every}"

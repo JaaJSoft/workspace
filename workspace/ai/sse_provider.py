@@ -70,12 +70,15 @@ class AIStreamSSEProvider(SSEProvider):
         self._last_check = time.monotonic()
         return [
             *(self._generation(GenerationStarted, c) for c in sorted(running)),
-            *(self._generation(GenerationFinished, c) for c in sorted(ended)),
+            *(
+                self._generation(GenerationFinished, c, message=None)
+                for c in sorted(ended)
+            ),
         ]
 
     @staticmethod
-    def _generation(event_cls, conversation):
-        return envelope(event_cls, {"conversation": conversation})
+    def _generation(event_cls, conversation, **data):
+        return envelope(event_cls, {"conversation": conversation, **data})
 
     @staticmethod
     def _reply_starts(running):

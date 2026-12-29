@@ -13,7 +13,7 @@
     {# In the colour of Chat, on the page of any module. #}
     <div
       class="module-{{ chat_color }}"
-      @open-embedded-chat-attachment.window="window.location.assign(`/chat/${exchange.conversation.uuid}`)"
+      @open-embedded-chat-attachment.window="openAttachment($event.detail.uuid)"
     >
       <div
         class="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm"

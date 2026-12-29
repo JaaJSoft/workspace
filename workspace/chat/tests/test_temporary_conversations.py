@@ -119,6 +119,16 @@ class TemporaryConversationApiTests(TemporaryConversationMixin, APITestCase):
         conversation.refresh_from_db()
         self.assertFalse(conversation.is_temporary)
 
+    def test_a_pin_keeps_it(self):
+        """Left out of the list, it would make every new order of the pins
+        incomplete, and be purged with its pin."""
+        conversation = self._asked()
+        with patch(TITLE_TASK):
+            resp = self.client.put(f"{URL}/{conversation.pk}/pin")
+        self.assertEqual(resp.status_code, 204)
+        conversation.refresh_from_db()
+        self.assertFalse(conversation.is_temporary)
+
 
 class TemporaryConversationIsHiddenTests(TemporaryConversationMixin, TestCase):
     def test_the_chat_page_does_not_list_it(self):

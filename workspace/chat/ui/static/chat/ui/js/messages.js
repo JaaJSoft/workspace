@@ -1194,7 +1194,10 @@ window.chatMessagesMixin = function chatMessagesMixin() {
           `/api/v1/chat/conversations/${conversationId}/messages?pinned=true&ordering=-pinned_at&limit=1000`,
           { credentials: 'same-origin' },
         );
-        if (resp.ok) this.pinnedMessages = await resp.json();
+        if (!resp.ok) return;
+        const pinned = await resp.json();
+        // Another conversation may have been opened meanwhile.
+        if (this.activeConversation?.uuid === conversationId) this.pinnedMessages = pinned;
       } catch (e) {
         console.error('Failed to load pinned messages', e);
       }

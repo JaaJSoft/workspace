@@ -176,8 +176,13 @@ async function following() {
   // belongs to an earlier one.
   let messages = [QUESTION, { uuid: 'old', author: { id: ADA.id } }];
   let failing = false;
+  const page = (url) => {
+    const { searchParams } = new URL(url, 'http://test');
+    const [limit, offset] = ['limit', 'offset'].map((name) => Number(searchParams.get(name)));
+    return messages.slice(offset, offset + limit);
+  };
   const { chatAssistants, announce, requests, elapse } = boot({
-    respond: ({ url }) => (url.includes('/messages?') ? (failing ? refused(502) : ok(messages)) : null),
+    respond: ({ url }) => (url.includes('/messages?') ? (failing ? refused(502) : ok(page(url))) : null),
   });
   const heard = [];
   const stop = chatAssistants.follow(
@@ -193,9 +198,12 @@ async function following() {
   await flush();
   const say = async (type, detail) => { announce(type, detail); await flush(); };
   const answered = () => { messages = [ANSWER, ...messages]; };
+  const goOn = (count) => {
+    messages = [...Array.from({ length: count }, (_, i) => ({ uuid: `later${i}`, author: { id: 9 } })), ...messages];
+  };
   const fail = (value) => { failing = value; };
   const wait = async (ms) => { elapse(ms); await flush(); };
-  return { heard, stop, say, answered, requests, fail, wait };
+  return { heard, stop, say, answered, goOn, requests, fail, wait };
 }
 
 test('an answer is followed from the work on it to its message', async () => {
@@ -219,6 +227,24 @@ test('a reply that ends without a message is said to have ended', async () => {
   await say('ai.generation.finished', { conversation: 'other' });
   await say('ai.generation.finished', { conversation: 'c1' });
   assert.deepEqual(heard, [['end']]);
+});
+
+test('the end of the reply before is not the end of this one', async () => {
+  const { heard, say, answered } = await following();
+  await say('ai.generation.finished', { conversation: 'c1', message: 'the question before' });
+  assert.deepEqual(heard, []);
+
+  answered();
+  await say('ai.generation.finished', { conversation: 'c1', message: QUESTION.uuid });
+  assert.deepEqual(heard, [['answer', 'a']]);
+});
+
+test('an answer is found however far the conversation went on since', async () => {
+  const { heard, say, answered, goOn } = await following();
+  answered();
+  goOn(45);
+  await say('ai.generation.finished', { conversation: 'c1', message: QUESTION.uuid });
+  assert.deepEqual(heard, [['answer', 'a']]);
 });
 
 test('an answer missed while the stream was down is read when it is back', async () => {

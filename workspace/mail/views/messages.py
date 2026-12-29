@@ -15,7 +15,7 @@ from rest_framework.generics import (
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from workspace.common.exceptions import BadGateway
+from workspace.common.exceptions import BadGateway, Conflict
 from workspace.common.logging import scrub
 from workspace.common.mixins import CacheControlMixin
 from workspace.common.serializers import unreachable
@@ -34,9 +34,11 @@ from ..queries import (
 )
 from ..serializers import (
     MailMessageSerializer,
+    MessageBatchDeleteSerializer,
     MessageBatchEditSerializer,
     MessageBatchLabelSerializer,
     MessageBodySerializer,
+    MessageDeleteSerializer,
     MessageHeadersSerializer,
 )
 from ..services import bulk_triage
@@ -94,7 +96,15 @@ class MailMessageListView(CacheControlMixin, ListAPIView):
         ),
     ),
     delete=extend_schema(
-        summary="Move a message to the Trash, or delete it for good from there"
+        summary="Move a message to the Trash, or delete it for good from there",
+        description=(
+            "Which of the two is decided from the folder the message is in when "
+            "the request is served, and an account without a Trash folder "
+            "deletes for good. With `trash_only`, nothing is ever deleted for "
+            "good: a message already in the Trash stays there, and an account "
+            "without a Trash folder answers 409."
+        ),
+        parameters=[MessageDeleteSerializer],
     ),
 )
 class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
@@ -143,8 +153,12 @@ class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
         serializer.instance = rows.get(pk=message.pk)
 
     def perform_destroy(self, message):
+        query = MessageDeleteSerializer(data=self.request.query_params)
+        query.is_valid(raise_exception=True)
         try:
-            trash_message(message)
+            outcome = trash_message(
+                message, expunge=not query.validated_data["trash_only"]
+            )
         # Ours, not the server's, which may have moved the message already.
         except DatabaseError:
             raise
@@ -155,6 +169,8 @@ class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
                 scrub(error),
             )
             raise BadGateway(_("Failed to move the message to trash")) from None
+        if outcome is None:
+            raise Conflict(_("The account has no Trash folder."))
 
 
 @extend_schema(tags=["Mail - Messages"])
@@ -165,7 +181,8 @@ class MailMessageBatchView(BatchView):
     undone: one unknown uuid still refuses the whole request, then the
     answer is the messages that changed. One its server refused, or one that
     had nowhere to go (archived already, of another account than the folder
-    or the label), is left out of it.
+    or the label), is left out of it. A delete with `trash_only` answers a
+    message that was already in the Trash too: it is where it was asked to be.
     """
 
     permission_classes = [IsAuthenticated]
@@ -174,7 +191,7 @@ class MailMessageBatchView(BatchView):
     batch_name = "MailMessage"
     batch_actions = {
         "edit": MessageBatchEditSerializer,
-        "delete": None,
+        "delete": MessageBatchDeleteSerializer,
         "archive": None,
         "spam": None,
         "not_spam": None,
@@ -221,7 +238,9 @@ class MailMessageBatchView(BatchView):
         return self._answer(messages, bulk_triage.file_messages(messages, filing))
 
     def perform_delete(self, messages, data):
-        return self._file(messages, "delete")
+        # `data` may be missing altogether.
+        expunge = not data.get("trash_only", False)
+        return self._answer(messages, bulk_triage.delete_messages(messages, expunge))
 
     def perform_archive(self, messages, data):
         return self._file(messages, "archive")

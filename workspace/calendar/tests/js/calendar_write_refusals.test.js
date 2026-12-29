@@ -67,7 +67,7 @@ function eventsApp(reply) {
       location: '',
     },
   });
-  return { app, alerts, requests, closed: () => closed };
+  return { app, ctx, alerts, requests, closed: () => closed };
 }
 
 test('an event the server refuses keeps the modal open and says why', async () => {
@@ -139,7 +139,8 @@ function calendarsApp(reply) {
     getCSRFToken: () => 'token',
     AppDialog: { confirm: async () => true },
     AppAlert: { error: (message) => alerts.push(message) },
-    fetch: async () => reply,
+    fetch: async () => (reply instanceof Error ? Promise.reject(reply) : reply),
+    setTimeout: () => {},
   });
   const app = {
     ...ctx.calendarCalendarsMixin(),
@@ -154,6 +155,7 @@ function calendarsApp(reply) {
     showExternalModal: true,
     savingCalendar: false,
     savingExternal: false,
+    syncingExternal: {},
     calendar: null,
     refetchAgenda() {},
     _saveVisibility() {},
@@ -198,4 +200,58 @@ test('an external calendar the server will not remove stays in the list, and the
 
   assert.deepEqual(alerts, ['Not found.']);
   assert.deepEqual(app.externalCalendars.map((c) => c.uuid), ['x1']);
+});
+
+test('what gets deleted is the event the confirmation named', async () => {
+  for (const recurring of [false, true]) {
+    const { app, ctx, requests, closed } = eventsApp({ ok: true, status: 204 });
+    const slot = '2026-03-20T09:00:00Z';
+    app._panelRaw = { uuid: EVENT, is_recurring: recurring, original_start: recurring ? slot : null };
+    // Another event takes the panel over while the dialog is open.
+    const moveOn = () => {
+      app._panelRaw = { uuid: 'other', is_recurring: recurring, original_start: '2026-04-01T09:00:00Z' };
+      app.form = { ...app.form, uuid: 'other' };
+    };
+    app.openScopeDialog = async () => { moveOn(); return 'this'; };
+    ctx.AppDialog.confirm = async () => { moveOn(); return true; };
+
+    await app.deleteEvent();
+
+    const url = new URL(requests[0][1], 'http://x');
+    assert.equal(url.pathname, `/api/v1/events/${EVENT}`);
+    assert.equal(url.searchParams.get('original_start'), recurring ? slot : null);
+    assert.equal(closed(), 0, 'the other event stays on the panel');
+  }
+});
+
+test('deleting the event on the panel closes it', async () => {
+  const { app, closed } = eventsApp({ ok: true, status: 204 });
+  app._panelRaw = { uuid: EVENT, is_recurring: false, original_start: null };
+
+  await app.deleteEvent();
+
+  assert.equal(closed(), 1);
+});
+
+test('a calendar action that gets no answer says it failed', async () => {
+  const actions = {
+    'Could not delete the calendar.': (app) => app.deleteCalendar(app.ownedCalendars[0]),
+    'Could not remove the calendar.': (app) => app.deleteExternalCalendar(app.externalCalendars[0]),
+    'Could not sync the calendar.': (app) => app.syncExternalCalendar(app.externalCalendars[0]),
+    'Could not create the link': (app) => app.enableCalendarFeed(),
+    'Could not turn off the link': (app) => app.disableCalendarFeed(),
+  };
+  for (const [message, act] of Object.entries(actions)) {
+    const { app, alerts } = calendarsApp(new TypeError('Failed to fetch'));
+    app.calendarForm = { uuid: 'c1', name: 'Work', color: 'primary' };
+    app.calendarFeed = { loading: false, busy: false, failed: false, url: 'https://example.test/feed.ics' };
+
+    await act(app);
+
+    assert.deepEqual(alerts, [message]);
+    assert.equal(app.ownedCalendars.length, 1);
+    assert.equal(app.externalCalendars.length, 1);
+    assert.equal(app.calendarFeed.busy, false);
+    assert.equal(app.calendarFeed.url, 'https://example.test/feed.ics');
+  }
 });

@@ -93,3 +93,16 @@ test('the default end is one hour after the start across a DST switch', () => {
   // fall back: the browser's 03:30 is then two hours later.
   assert.equal(app._addHour('2026-10-25T00:30:00Z'), '2026-10-25T01:30:00.000Z');
 });
+
+test('ticking all day keeps the days of the form', () => {
+  // 20:00 in Paris is 03:00 the next day in Tokyo.
+  const app = makeApp('Asia/Tokyo');
+  app.$nextTick = (fn) => fn();
+  app.form = { start: '2026-08-05T20:00', end: '2026-08-05T21:00', all_day: false };
+
+  app.toggleAllDay();
+
+  assert.equal(app.form.all_day, true);
+  assert.equal(app.form.start, '2026-08-05');
+  assert.equal(app.form.end, '2026-08-05');
+});

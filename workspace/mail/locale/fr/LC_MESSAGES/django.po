@@ -1300,6 +1300,10 @@ msgid "Failed to move the message to trash"
 msgstr "Impossible de déplacer le message dans la corbeille"
 
 #: views/messages.py
+msgid "The account has no Trash folder."
+msgstr "Le compte n’a pas de dossier Corbeille."
+
+#: views/messages.py
 msgid "The server no longer has this message"
 msgstr "Le serveur n’a plus ce message"
 

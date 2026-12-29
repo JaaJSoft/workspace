@@ -12,6 +12,9 @@ const MAIL_BATCH_REQUESTS = {
   mark_unread: { action: 'edit', data: { is_read: false } },
   star: { action: 'edit', data: { is_starred: true } },
   unstar: { action: 'edit', data: { is_starred: false } },
+  // To the Trash, and never for good, wherever the message is by then.
+  trash: { action: 'delete', data: { trash_only: true } },
+  // For good from the Trash, or on an account that has none.
   delete: { action: 'delete' },
   archive: { action: 'archive' },
   spam: { action: 'spam' },
@@ -465,12 +468,13 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       return !folders.some(f => f.type === 'trash');
     },
 
-    // Whether the user goes on with deleting `msgs`. A delete that cannot be
-    // undone asks whatever the preference says.
-    async _confirmDelete(msgs) {
-      const permanentCount = msgs.filter(m => this._deleteIsPermanent(m)).length;
+    // Whether the user goes on with deleting `count` messages, of which
+    // `permanentCount` for good. A delete that cannot be undone asks whatever
+    // the preference says. The caller sends the request that matches what was
+    // asked here: the messages may have changed folder while the dialog was
+    // open.
+    async _confirmDelete(count, permanentCount) {
       if (!permanentCount && this.mailPrefs.confirmBeforeDelete === false) return true;
-      const count = msgs.length;
       let message;
       if (!permanentCount) {
         message = ngettext('Move this message to trash?', 'Move %(count)s messages to trash?', count);
@@ -496,13 +500,15 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     },
 
     async deleteMessage(msg) {
-      if (!await this._confirmDelete([msg])) return;
+      const permanent = this._deleteIsPermanent(msg);
+      if (!await this._confirmDelete(1, permanent ? 1 : 0)) return;
 
       this.actionsInFlight += 1;
       // Optimistic UI update
       this._optimisticRemoveMessages([msg.uuid]);
       try {
-        const res = await this._fetch(`/api/v1/mail/messages/${msg.uuid}`, { method: 'DELETE' });
+        const url = `/api/v1/mail/messages/${msg.uuid}`;
+        const res = await this._fetch(permanent ? url : `${url}?trash_only=true`, { method: 'DELETE' });
         if (!res.ok) throw new Error('DELETE failed');
       } catch (e) {
         // Reinserting a removed message at its original position in a paged
@@ -511,6 +517,16 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       } finally {
         this.actionsInFlight -= 1;
       }
+    },
+
+    // Deletes the messages of a selection, for good only those the user was
+    // told about. Answers those that went, as `_batchMessages` does.
+    async _deleteMessages(uuids, permanentUuids) {
+      const gone = [];
+      const trashed = uuids.filter(uuid => !permanentUuids.includes(uuid));
+      if (trashed.length) gone.push(...await this._batchMessages(MAIL_BATCH_REQUESTS.trash, trashed));
+      if (permanentUuids.length) gone.push(...await this._batchMessages(MAIL_BATCH_REQUESTS.delete, permanentUuids));
+      return gone;
     },
 
     async dismissExtraction(extraction, message) {
@@ -544,7 +560,10 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       if (this.selectedMessages.length === 0) return;
       const msgUuids = [...this.selectedMessages];
       const affectedMsgs = this.messages.filter(m => msgUuids.includes(m.uuid));
-      if (action === 'delete' && !await this._confirmDelete(affectedMsgs)) return;
+      const permanentUuids = action === 'delete'
+        ? affectedMsgs.filter(m => this._deleteIsPermanent(m)).map(m => m.uuid)
+        : [];
+      if (action === 'delete' && !await this._confirmDelete(affectedMsgs.length, permanentUuids.length)) return;
       this.batchInProgress = true;
 
       // Optimistic UI update
@@ -575,7 +594,9 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         ? { action: 'edit', data: { folder: targetFolderId } }
         : MAIL_BATCH_REQUESTS[action];
       try {
-        const changed = await this._batchMessages(request, msgUuids);
+        const changed = action === 'delete'
+          ? await this._deleteMessages(msgUuids, permanentUuids)
+          : await this._batchMessages(request, msgUuids);
         if (changed.length < msgUuids.length) {
           if (action === 'move') {
             window.AppAlert.error(gettext('Some messages could not be moved.'));

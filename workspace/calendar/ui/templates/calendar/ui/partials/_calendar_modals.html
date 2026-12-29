@@ -68,7 +68,21 @@
         <div x-show="calendarFeed.loading" class="mt-3">
           <span class="loading loading-spinner loading-xs"></span>
         </div>
-        <template x-if="!calendarFeed.loading && !calendarFeed.url">
+        <template x-if="calendarFeed.failed">
+          <inline-alert type="error" class="mt-3" message="{% translate "The link could not be loaded." %}">
+          <button
+            slot="actions"
+            type="button"
+            class="btn btn-xs"
+            @click="_loadCalendarFeed(calendarForm.uuid)"
+          >
+            {% translate "Retry" %}
+          </button>
+          </inline-alert>
+        </template>
+        <template
+          x-if="!calendarFeed.loading && !calendarFeed.failed && !calendarFeed.url"
+        >
           <button
             type="button"
             class="btn btn-sm btn-outline mt-3"

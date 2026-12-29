@@ -366,6 +366,7 @@ def _take_out_of_folder(message, refresh):
 
 TRASHED = "trashed"
 EXPUNGED = "expunged"
+KEPT_IN_TRASH = "kept_in_trash"
 
 
 def trash_message(message, refresh=True, expunge=True, folders=None):
@@ -374,19 +375,20 @@ def trash_message(message, refresh=True, expunge=True, folders=None):
     Outside Trash the message is moved there with `move_to_folder`, so it
     stays recoverable, on the server and from every other client. Only a
     message already in Trash, or on an account that has none, is deleted for
-    good - and only when `expunge` allows it: an automated caller passes
-    False and gets None back, with nothing touched.
+    good - and only when `expunge` allows it: a caller nobody told the message
+    would be lost passes False, and the message stays where it is.
 
-    Returns TRASHED, EXPUNGED or None. A move to Trash raises whatever the
-    IMAP layer raises, having written nothing locally (the `move_to_folder`
-    invariant). An expunge retires the row first and asks the server after:
-    a server that refuses leaves the message where the next sync finds it
-    under a row already soft-deleted, so the failure is only logged.
+    Returns TRASHED, EXPUNGED, KEPT_IN_TRASH for a message `expunge` kept in
+    Trash, or None for one it kept on an account that has none. A move to Trash
+    raises whatever the IMAP layer raises, having written nothing locally (the
+    `move_to_folder` invariant). An expunge retires the row first and asks the
+    server after: a server that refuses leaves the message where the next sync
+    finds it under a row already soft-deleted, so the failure is only logged.
 
-    The message's notification is settled either way: the user is done with
-    it, and a trashed message no longer shows up on the page that would
-    mark it read. `refresh=False` leaves the folder and label counters and
-    the notification to a caller batching several deletes, which passes its
+    The message's notification is settled unless None is returned: the user is
+    done with it, and a trashed message no longer shows up on the page that
+    would mark it read. `refresh=False` leaves the folder and label counters
+    and the notification to a caller batching several deletes, which passes its
     `SpecialFolders`.
     """
     from .imap_messages import delete_message
@@ -401,7 +403,11 @@ def trash_message(message, refresh=True, expunge=True, folders=None):
             settle_message_notifications(message.account.owner, [message.pk])
         return TRASHED
     if not expunge:
-        return None
+        if trash is None:
+            return None
+        if refresh:
+            settle_message_notifications(message.account.owner, [message.pk])
+        return KEPT_IN_TRASH
 
     with transaction.atomic():
         message.deleted_at = timezone.now()

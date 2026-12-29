@@ -37,6 +37,7 @@ function setup() {
     'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
   ], {
     localStorage,
+    crypto: globalThis.crypto,
     _defaultCompose,
     _parseEmails: (v) => (Array.isArray(v) ? v : []),
     AppDialog: {},

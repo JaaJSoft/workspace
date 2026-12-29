@@ -176,6 +176,20 @@ msgstr "Ajoutez au moins un destinataire"
 msgid "Failed to send email"
 msgstr "Échec de l’envoi de l’e-mail"
 
+#: ui/static/mail/ui/js/mail_compose.js
+msgid "Your message is being saved to your drafts."
+msgstr "Votre message est en cours d’enregistrement dans vos brouillons."
+
+#: ui/static/mail/ui/js/mail_compose.js
+msgid "Your message is kept in this browser. Start a new one to restore it."
+msgstr ""
+"Votre message est conservé dans ce navigateur. Commencez-en un nouveau pour "
+"le restaurer."
+
+#: ui/static/mail/ui/js/mail_compose.js
+msgid "Draft not saved"
+msgstr "Brouillon non enregistré"
+
 #: ui/static/mail/ui/js/mail_folders.js
 msgid "Some accounts could not be synced."
 msgstr "Certains comptes n’ont pas pu être synchronisés."

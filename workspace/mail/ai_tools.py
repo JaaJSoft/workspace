@@ -128,8 +128,18 @@ def _run_remote(action, fn, *args, **kwargs):
     is streaming, and an exception would end the response instead of
     telling the user what did not happen.
     """
+    from workspace.mail.services.smtp import DeliveryUnknown
+
     try:
         return fn(*args, **kwargs), None
+    except DeliveryUnknown as exc:
+        logger.warning("Unconfirmed %s: %s", scrub(action), scrub(str(exc)))
+        return None, (
+            "The mail server took the message and dropped the connection before "
+            "confirming it: it may or may not have been sent. Tell the user so, "
+            "and do not send it again unless they ask for it knowing that the "
+            "recipients may get it twice."
+        )
     except Exception as exc:
         logger.warning("Mail tool could not %s: %s", scrub(action), scrub(str(exc)))
         return None, (

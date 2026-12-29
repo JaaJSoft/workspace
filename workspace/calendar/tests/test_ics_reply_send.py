@@ -1,6 +1,7 @@
 import email
 import email.policy
 from datetime import UTC, datetime, timedelta
+from smtplib import SMTPServerDisconnected
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
@@ -242,6 +243,13 @@ class ReplyOwedTest(ReplyFixtureMixin, TestCase):
     def test_sending_the_reply_clears_it(self):
         since = self._owe("accepted", timezone.now())
         with patch("workspace.mail.services.smtp.connect_smtp"):
+            self._send("accepted", since)
+        self.assertIsNone(self._owed_since())
+
+    def test_a_reply_accepted_before_the_connection_dropped_clears_it(self):
+        since = self._owe("accepted", timezone.now())
+        with patch("workspace.mail.services.smtp.connect_smtp") as connect:
+            connect.return_value.quit.side_effect = SMTPServerDisconnected("gone")
             self._send("accepted", since)
         self.assertIsNone(self._owed_since())
 

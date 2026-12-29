@@ -296,7 +296,12 @@
           <span x-show="compose.saving" class="inline-flex items-center gap-1">
             <span class="loading loading-spinner loading-xs"></span> {% translate "Saving..." %}
           </span>
-          <span x-show="!compose.saving && compose.last_saved">{% translate "Draft saved" %}</span>
+          <span x-show="!compose.saving && !compose.save_error && compose.last_saved">{% translate "Draft saved" %}</span>
+          <span
+            x-show="!compose.saving && compose.save_error"
+            class="text-error"
+            :title="compose.save_error"
+          >{% translate "Draft not saved" %}</span>
         </span>
 
         <button

@@ -522,10 +522,14 @@ function _defaultCompose() {
     // The stored draft of the Drafts folder this compose goes on with, until
     // a save starts the draft that does (`draft`, on `draft_account`).
     replaces: null, draft: null, draft_account: null,
-    saving: false, last_saved: null,
+    // `save_error` says why the last draft save failed, '' once one landed.
+    saving: false, last_saved: null, save_error: '',
+    closing: false, _discarded: false, _openedBlank: true,
     _saveTimer: null, _sigBlock: '',
     // What the last draft save stored, to skip saving it again unchanged.
     _savedFingerprint: null,
+    // Names this compose among the copies kept in the browser.
+    _copyId: null,
   };
 }
 

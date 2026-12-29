@@ -694,6 +694,31 @@ def thread_messages_view(request, root_uuid):
 
 
 @login_required
+def answer_view(request, conversation_uuid, message_uuid):
+    """Partial: one message as the conversation shows it, for a page that is
+    not the chat's."""
+    message = (
+        Message.objects.filter(
+            pk=message_uuid,
+            conversation_id=conversation_uuid,
+            conversation_id__in=user_conversation_ids(request.user),
+            deleted_at__isnull=True,
+        )
+        .select_related("author", "author__bot_profile", "conversation", "interaction")
+        .prefetch_related("attachments", "link_previews__preview", _ai_usage_prefetch())
+        .first()
+    )
+    if message is None:
+        raise Http404
+    with_reader_html([message], request.user)
+    return render(
+        request,
+        "chat/ui/partials/answer.html",
+        {"msg": message, "is_bot": hasattr(message.author, "bot_profile")},
+    )
+
+
+@login_required
 def message_readers_view(request, conversation_uuid, message_uuid):
     """Partial: server-rendered popover content showing who read a message."""
     membership = get_active_membership(request.user, conversation_uuid)

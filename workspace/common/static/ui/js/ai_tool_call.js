@@ -1,5 +1,5 @@
 /**
- * <chat-tool-call> - one tool a bot ran, or is running: a summary line (icon,
+ * <ai-tool-call> - one tool a bot ran, or is running: a summary line (icon,
  * label, the argument that tells which call this was) that opens on the
  * arguments and the result.
  *
@@ -8,8 +8,8 @@
  * reply under way bind it from the events (conversation_pane.html), which
  * name a call by its tool and its arguments alone:
  *
- *   <chat-tool-call icon="🌤" label="Checked the weather" detail-key="location"
- *     arguments='{"location": "Lyon"}' result="12 °C"></chat-tool-call>
+ *   <ai-tool-call icon="🌤" label="Checked the weather" detail-key="location"
+ *     arguments='{"location": "Lyon"}' result="12 °C"></ai-tool-call>
  *
  * Attributes:
  *   - icon           the tool's emoji.
@@ -30,8 +30,8 @@
 
 // What a page shows of a call it is only told the tool and the arguments of:
 // the tool's badge, from the catalogue the page embeds
-// (#chat-tool-badges-data), in the shape the element takes.
-window.chatToolCall = (function chatToolCallHelpers() {
+// (#ai-tool-badges-data), in the shape the element takes.
+window.aiToolCall = (function aiToolCallHelpers() {
   const UNKNOWN_ICON = '⚡';
   let badges = null;
 
@@ -39,7 +39,7 @@ window.chatToolCall = (function chatToolCallHelpers() {
     if (badges) return badges;
     badges = {};
     try {
-      const embedded = document.getElementById('chat-tool-badges-data');
+      const embedded = document.getElementById('ai-tool-badges-data');
       if (embedded) badges = JSON.parse(embedded.textContent) || {};
     } catch (e) {
       // Calls then show under the name of their tool.
@@ -137,11 +137,11 @@ window.chatToolCall = (function chatToolCallHelpers() {
   return { attributesFor, parseArguments, asText, detailOf };
 })();
 
-(function defineChatToolCall() {
+(function defineAiToolCall() {
   if (typeof HTMLElement === 'undefined' || typeof customElements === 'undefined') return;
 
   const OBSERVED = ['icon', 'label', 'running-label', 'detail-key', 'arguments', 'result', 'running', 'error'];
-  const { parseArguments, asText, detailOf } = window.chatToolCall;
+  const { parseArguments, asText, detailOf } = window.aiToolCall;
 
   function make(tag, className, text) {
     const el = document.createElement(tag);
@@ -150,7 +150,7 @@ window.chatToolCall = (function chatToolCallHelpers() {
     return el;
   }
 
-  class ChatToolCall extends HTMLElement {
+  class AiToolCall extends HTMLElement {
     static get observedAttributes() {
       return OBSERVED;
     }
@@ -229,7 +229,7 @@ window.chatToolCall = (function chatToolCallHelpers() {
     }
   }
 
-  if (!customElements.get('chat-tool-call')) {
-    customElements.define('chat-tool-call', ChatToolCall);
+  if (!customElements.get('ai-tool-call')) {
+    customElements.define('ai-tool-call', AiToolCall);
   }
 })();

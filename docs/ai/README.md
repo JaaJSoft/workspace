@@ -17,7 +17,7 @@ editor. Everything is off until the administrator sets `AI_API_KEY`.
   member's rights would be shown to all the others.
 - **From any page**: type a question in the search bar (`Ctrl+K` / `Cmd+K`)
   and press `Ctrl+Enter` / `Cmd+Enter`, or pick *Ask …* under the results. The
-  bot you talked to last answers right there, without leaving the page, and
+  bot you talked to last answers right there, shown as in Chat, and
   you can go on with other questions. A leading `?` skips the search and lists
   every bot you may use; `Enter` then asks the first one. These exchanges stay
   out of the conversation list: *Open in Chat* keeps one, as does a reminder

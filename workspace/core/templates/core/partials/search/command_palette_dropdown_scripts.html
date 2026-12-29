@@ -6,5 +6,7 @@
 {{ workspace_search_scope|json_script:"search-scope-data" }}
 {% if ai_enabled %}
   <script src="{% static 'chat/ui/js/assistants.js' %}"></script>
+  {# An answer shows here as in Chat. #}
+  {% include "chat/ui/partials/_message_scripts.html" %}
 {% endif %}
 <script src="{% static 'core/js/command_palette_dropdown.js' %}"></script>

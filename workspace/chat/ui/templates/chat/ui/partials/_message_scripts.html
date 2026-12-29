@@ -1,0 +1,15 @@
+{# What draws a message and the work of an assistant on one: loaded once by any page that shows them. #}
+{% load static chat_tags %}
+{# Draws the Mermaid code blocks of a message; the renderer itself loads with the first one. #}
+<script
+  src="{% static 'ui/js/mermaid_diagram.js' %}"
+  data-bundle-url="{% static 'ui/js/vendor/mermaid/mermaid-diagram.js' %}"
+></script>
+<script src="{% static 'chat/ui/js/message_shell.js' %}"></script>
+<script src="{% static 'chat/ui/js/message_interaction.js' %}"></script>
+{# How each tool shows, for the steps of a reply under way: its events name a tool, not its label. #}
+{% tool_badges as tool_badges %}
+{{ tool_badges|json_script:"ai-tool-badges-data" }}
+<script src="{% static 'ui/js/ai_tool_call.js' %}"></script>
+<script src="{% static 'ui/js/ai_work.js' %}"></script>
+<script src="{% static 'chat/ui/js/audio.js' %}"></script>

@@ -120,7 +120,7 @@ test('a message to a person says nothing of it', async () => {
 
 test('an option picked for an assistant says it too', async () => {
   const bodies = [];
-  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/messages.js', {
+  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/message_interaction.js', {
     getCSRFToken: () => 'csrf-token',
     chatReasoningFields: () => ({ reasoning_effort: 'low' }),
     CustomEvent: class {},
@@ -131,4 +131,21 @@ test('an option picked for an assistant says it too', async () => {
   await ctx.messageInteraction().answer('m1', 0, 'Formal');
 
   assert.deepStrictEqual(bodies, [{ option_index: 0, reasoning_effort: 'low' }]);
+});
+
+test('an option picked out of Chat is handed to the page around, and to it alone', async () => {
+  for (const [status, answer] of [[201, { uuid: 'reply' }], [409, null]]) {
+    const told = [];
+    const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/message_interaction.js', {
+      getCSRFToken: () => 'csrf-token',
+      chatAssistants: { reasoningFields: async () => ({}) },
+      CustomEvent: class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } },
+      dispatchEvent: (event) => told.push([event.type, { ...event.detail }]),
+      fetch: async () => ({ ok: status === 201, status, json: async () => answer }),
+    });
+
+    await ctx.messageInteraction({ embedded: true }).answer('m1', 0, 'Formal');
+
+    assert.deepStrictEqual(told, [['chat:interaction-answered', { question: 'm1', answer }]]);
+  }
 });

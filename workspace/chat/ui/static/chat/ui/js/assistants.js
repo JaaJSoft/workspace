@@ -97,9 +97,12 @@
   }
 
   // Follows the answer to *message*, read from the server whenever the stream
-  // says there may be one. Calls `onProgress(text)` while it is written, then
-  // `onAnswer(message)`, or `onEnd()` when none came. Returns what stops it.
-  function follow({ conversation, assistant, message }, { onProgress, onAnswer, onEnd }) {
+  // says there may be one. While it is written, calls `onRound`,
+  // `onToolStarted` and `onToolFinished` with what the stream says of it, for
+  // an aiWorkMixin(); then `onAnswer(message)`, or `onEnd()` when none came.
+  // Returns what stops it.
+  function follow({ conversation, assistant, message }, handlers) {
+    const { onRound, onToolStarted, onToolFinished, onAnswer, onEnd } = handlers;
     const listening = new AbortController();
     const listen = (type, handler) => window.addEventListener(type, handler, { signal: listening.signal });
     const isOurs = (event) => event.detail?.conversation === conversation.uuid;
@@ -120,10 +123,13 @@
       }
     }
 
-    listen('sse:ai.generation.progressed', (event) => {
-      const text = (event.detail?.text || event.detail?.thinking || '').trim();
-      if (isOurs(event) && text) onProgress(text);
-    });
+    for (const [type, tell] of [
+      ['sse:ai.generation.progressed', onRound],
+      ['sse:ai.tool_call.started', onToolStarted],
+      ['sse:ai.tool_call.finished', onToolFinished],
+    ]) {
+      listen(type, (event) => { if (isOurs(event)) tell(event.detail); });
+    }
     listen('sse:chat.message.created', (event) => {
       if (isOurs(event) && event.detail.author?.id === assistant.id) readAnswer();
     });
@@ -136,10 +142,15 @@
     return stop;
   }
 
+  // Stops the reply under way: it ends without a message.
+  function cancel(conversation) {
+    return post(`${conversationUrl(conversation)}/cancel-reply`, {});
+  }
+
   // Clears the notification of the answer, for one read outside Chat.
   function markRead(conversation) {
     return post(`${conversationUrl(conversation)}/read`, {});
   }
 
-  window.chatAssistants = { list, start, ask, follow, markRead };
+  window.chatAssistants = { list, start, ask, reasoningFields, follow, cancel, markRead };
 })();

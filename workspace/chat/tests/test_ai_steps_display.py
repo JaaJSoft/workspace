@@ -88,7 +88,7 @@ class RenderAiStepsTagTests(SimpleTestCase):
 
     def test_arguments_are_handed_over_as_they_were_stored(self):
         # What they hold, and whether they are the JSON of an object at all,
-        # is the row's to read (<chat-tool-call>).
+        # is the row's to read (<ai-tool-call>).
         ctx = render_ai_steps(FakeMessage([make_round(arguments="{not json")]))
         self.assertEqual(tool_steps(ctx)[0]["arguments"], "{not json")
 
@@ -224,7 +224,7 @@ class AiStepsPartialTests(SimpleTestCase):
         rounds = [make_round(name=f"tool_{i}", call_id=f"call_{i}") for i in range(3)]
         html = render_partial(rounds)
         self.assertNotIn("Used 3 tools", html)
-        self.assertEqual(html.count("<chat-tool-call"), 3)
+        self.assertEqual(html.count("<ai-tool-call"), 3)
         self.assertNotIn("<details", html)
 
     def test_more_than_three_tools_collapse_behind_summary(self):
@@ -233,7 +233,7 @@ class AiStepsPartialTests(SimpleTestCase):
         self.assertIn("Used 4 tools", html)
         # One wrapper around the four rows.
         self.assertEqual(html.count("<details"), 1)
-        self.assertEqual(html.count("<chat-tool-call"), 4)
+        self.assertEqual(html.count("<ai-tool-call"), 4)
 
     def test_reasoning_collapses_behind_reasoned_summary(self):
         rnd = make_round()
@@ -243,7 +243,7 @@ class AiStepsPartialTests(SimpleTestCase):
         self.assertIn("used 1 tool", html)
         # Outer wrapper + 2 thinking rows, around 1 tool row.
         self.assertEqual(html.count("<details"), 3)
-        self.assertEqual(html.count("<chat-tool-call"), 1)
+        self.assertEqual(html.count("<ai-tool-call"), 1)
         self.assertIn("let me look", html)
         self.assertIn("final thought", html)
 
@@ -273,9 +273,9 @@ class AiStepsPartialTests(SimpleTestCase):
 
     def test_error_result_gets_error_styling(self):
         html = render_partial([make_round(result_content="boom", failed=True)])
-        self.assertRegex(html, r"<chat-tool-call[^>]*\berror\b")
+        self.assertRegex(html, r"<ai-tool-call[^>]*\berror\b")
         self.assertNotRegex(
-            render_partial([make_round()]), r"<chat-tool-call[^>]*\berror\b"
+            render_partial([make_round()]), r"<ai-tool-call[^>]*\berror\b"
         )
 
     def test_a_finished_call_is_never_written_as_running(self):

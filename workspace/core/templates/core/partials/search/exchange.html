@@ -6,11 +6,16 @@
   - size: 'lg' for a taller list (optional)
   Reads the commandPaletteDropdown() scope it is included in.
 {% endcomment %}
-{% load i18n %}
-{% translate "Working on it..." as working_label %}
+{% load chat_tags i18n %}
 {% if ai_enabled %}
+  {% chat_module_color as chat_color %}
   <template x-if="inExchange && exchange">
-    <div>
+    {# In the colour of Chat, on the page of any module. #}
+    <div
+      class="module-{{ chat_color }}"
+      @chat:interaction-answered.window="onInteractionAnswered($event.detail)"
+      @open-embedded-chat-attachment.window="window.location.assign(`/chat/${exchange.conversation.uuid}`)"
+    >
       <div
         class="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm"
       >
@@ -37,50 +42,42 @@
         </a>
       </div>
       <div
-        class="space-y-5 p-4 {% if size == 'lg' %}max-h-112 overflow-y-auto{% elif not container_class %}max-h-96 overflow-y-auto{% endif %}"
+        class="space-y-3 p-4 {% if size == 'lg' %}max-h-112 overflow-y-auto{% elif not container_class %}max-h-96 overflow-y-auto{% endif %}"
         role="log"
       >
         <template x-for="turn in exchange.turns" :key="turn.uuid">
-          <div data-palette-turn class="scroll-my-4 space-y-2">
-            <p
-              class="text-sm text-base-content/60 whitespace-pre-line wrap-break-word"
-              x-text="turn.question"
-            ></p>
+          <div data-palette-turn class="scroll-my-4 space-y-3">
+            <chat-message-group embedded own>
+              <div slot="message">
+                <div
+                  class="msg-body prose prose-sm max-w-144 wrap-break-word"
+                  x-html="turn.questionHtml"
+                ></div>
+              </div>
+            </chat-message-group>
             <template x-if="turn.isPending">
-              <p class="flex items-center gap-2 text-sm text-base-content/60">
-                <span class="loading loading-dots loading-xs shrink-0 text-primary"></span>
-                <span
-                  class="min-w-0 truncate"
-                  x-text="turn.progress || '{{ working_label|escapejs }}'"
-                ></span>
-              </p>
+              {% include "ui/partials/ai_work_bubble.html" with cancel="cancelBotResponse()" %}
             </template>
             <template x-if="turn.answer">
-              <div class="space-y-2">
-                <div
-                  class="msg-body prose prose-sm max-w-none wrap-break-word"
-                  x-html="turn.answer.body_html"
-                ></div>
-                <template
-                  x-for="image in turn.answer.attachments.filter((a) => a.is_image)"
-                  :key="image.uuid"
-                >
-                  <img
-                    :src="image.content_url"
-                    alt=""
-                    :alt="image.original_name"
-                    class="max-h-64 max-w-full rounded-lg"
-                  />
-                </template>
-                <template x-if="isContinuedInChat(turn.answer)">
-                  <a
-                    :href="`/chat/${exchange.conversation.uuid}`"
-                    class="link link-primary text-sm"
-                  >{% translate "Continue in Chat" %}</a>
-                </template>
+              {# Its text at once, until the server's drawing takes its place. #}
+              <div
+                x-init="$nextTick(() => drawAnswer(turn.answer))"
+                @sse:chat-link_preview-generated.dot.window="$event.detail.message === turn.answer.uuid && drawAnswer(turn.answer, { scroll: false })"
+                :inert="Boolean(turn.answer.interaction) && isAnswering()"
+              >
+                <div :id="`answer-${turn.answer.uuid}`">
+                  <chat-message-group embedded>
+                    <div slot="message">
+                      <div
+                        class="msg-body prose prose-sm max-w-144 wrap-break-word"
+                        x-html="turn.answer.body_html"
+                      ></div>
+                    </div>
+                  </chat-message-group>
+                </div>
               </div>
             </template>
-            <template x-if="!turn.isPending && !turn.answer">
+            <template x-if="!turn.isPending && !turn.answer && !turn.isCancelled">
               <p class="text-sm text-base-content/60">{% translate "No answer came. Try again." %}</p>
             </template>
           </div>

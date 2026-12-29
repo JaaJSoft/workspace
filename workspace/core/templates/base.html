@@ -40,8 +40,9 @@
        CDN which shipped a 140KB JIT compiler that re-ran on every page. -->
     <link href="{% static 'css/app.css' %}" rel="stylesheet" />
     {% if user.is_authenticated %}
-      {# An assistant's answer shows in the command palette, on any page. #}
-      <link href="{% static 'chat/ui/css/message_body.css' %}" rel="stylesheet" />
+      {# An assistant works and answers in the command palette, on any page. #}
+      <link href="{% static 'ui/css/ai-thinking.css' %}" rel="stylesheet" />
+      <link href="{% static 'ui/css/message-body.css' %}" rel="stylesheet" />
     {% endif %}
 
     <!-- Alpine.js + plugins - locally built (see scripts/frontend/). Alpine holds

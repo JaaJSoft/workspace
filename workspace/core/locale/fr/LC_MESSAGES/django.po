@@ -442,20 +442,12 @@ msgid "Assistant"
 msgstr "Assistant"
 
 #: templates/core/partials/search/exchange.html
-msgid "Working on it..."
-msgstr "En cours..."
-
-#: templates/core/partials/search/exchange.html
 msgid "Back to the search"
 msgstr "Revenir à la recherche"
 
 #: templates/core/partials/search/exchange.html
 msgid "Open in Chat"
 msgstr "Ouvrir dans Chat"
-
-#: templates/core/partials/search/exchange.html
-msgid "Continue in Chat"
-msgstr "Continuer dans Chat"
 
 #: templates/core/partials/search/exchange.html
 msgid "No answer came. Try again."

@@ -20,6 +20,7 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
   const visited = [];
   const followed = [];
   const read = [];
+  const cancelled = [];
   const attention = { isAttended: () => true };
   const service = {
     list: async () => {
@@ -36,6 +37,7 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
       followed.push(following);
       return () => { following.stopped = true; };
     },
+    cancel: async (conversation) => { cancelled.push(conversation.uuid); },
     markRead: async (conversation) => { read.push(conversation.uuid); },
     start: async (assistant) => {
       started.push(assistant.username);
@@ -46,6 +48,8 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
     'workspace/common/static/ui/js/text.js',
     'workspace/common/static/ui/js/api_errors.js',
     'workspace/users/ui/static/users/ui/js/user_name.js',
+    'workspace/common/static/ui/js/ai_tool_call.js',
+    'workspace/common/static/ui/js/ai_work.js',
     'workspace/core/static/core/js/command_palette_dropdown.js',
   ], {
     chatAssistants: enabled ? service : undefined,
@@ -55,6 +59,8 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
       addEventListener() {},
     },
     localStorage: { getItem: () => null, setItem() {} },
+    setInterval: () => 1,
+    clearInterval() {},
     location: { assign: (url) => visited.push(url) },
     addEventListener() {},
     fetch: async (url) => {
@@ -81,7 +87,7 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
     await flush();
   };
   const reopen = () => { palette.open = true; watchers.open(true); };
-  return { palette, type, enter, reopen, attention, searched, asked, started, visited, followed, read };
+  return { palette, type, enter, reopen, attention, searched, asked, started, visited, followed, read, cancelled };
 }
 
 const shown = (palette) => Array.from(palette.shownAssistants(), (a) => a.username);
@@ -260,13 +266,20 @@ describe('the answer, in the palette', () => {
     assert.equal(palette.showQuickActions(), false);
     assert.equal(palette.getItemCount(), 0);
 
-    followed[0].onProgress('Reading the tasks');
-    assert.equal(turn.progress, 'Reading the tasks');
+    followed[0].onRound({ round: 1, started: new Date().toISOString(), text: 'Reading the tasks', thinking: '' });
+    followed[0].onToolStarted({ uuid: 't1', tool: 'list_tasks', arguments: '{}' });
+    assert.equal(palette.botStatusText(), 'Reading the tasks');
+    assert.equal(palette.botStepsRunning(), true);
+    followed[0].onToolFinished({ uuid: 't1' });
+    assert.equal(palette.botStepsRunning(), false);
+    assert.equal(palette.botSteps.length, 1);
     assert.deepEqual(read, []);
 
     followed[0].onAnswer(ANSWER);
     assert.equal(turn.answer, ANSWER);
     assert.equal(palette.isAnswering(), false);
+    assert.equal(palette.botSteps.length, 0);
+    assert.equal(palette.botStatus, null);
     assert.deepEqual(read, ['c1']);
     assert.deepEqual(visited, []);
   });
@@ -332,13 +345,42 @@ describe('the answer, in the palette', () => {
     assert.equal(asked.length, 2);
   });
 
-  test('what the palette cannot draw goes on in Chat', () => {
-    const { palette } = boot();
-    const file = { is_image: false };
-    const image = { is_image: true };
-    assert.equal(palette.isContinuedInChat({ ...ANSWER, attachments: [image] }), false);
-    assert.equal(palette.isContinuedInChat({ ...ANSWER, attachments: [image, file] }), true);
-    assert.equal(palette.isContinuedInChat({ ...ANSWER, interaction: { kind: 'question' } }), true);
+  test('one that is stopped lets the next question through', async () => {
+    const { palette, type, enter, asked, followed, cancelled } = await asking();
+    followed[0].onToolStarted({ uuid: 't1', tool: 'list_tasks', arguments: '{}' });
+    palette.cancelBotResponse();
+    assert.deepEqual(cancelled, ['c1']);
+    assert.equal(followed[0].stopped, true);
+    assert.equal(palette.botSteps.length, 0);
+    await type('again');
+    await enter();
+    assert.deepEqual(asked[1], ['ada', 'again', 'c1']);
+  });
+
+  test('an option picked in it is a turn of its own', async () => {
+    const { palette, followed } = await asking();
+    const drawn = [];
+    palette.$ajax = async (url) => { drawn.push(url); };
+    followed[0].onAnswer(ANSWER);
+    palette.onInteractionAnswered({ question: 'elsewhere', answer: { uuid: 'x', body: 'No' } });
+    assert.equal(palette.exchange.turns.length, 1);
+
+    palette.onInteractionAnswered({ question: 'a', answer: { uuid: 'r', body: 'The first', body_html: '<p>The first</p>' } });
+    assert.deepEqual(drawn, ['/chat/c1/messages/a']);
+    assert.equal(palette.lastQuestion(), 'The first');
+    assert.equal(followed[1].question, 'r');
+  });
+
+  test('is drawn by the server as Chat draws it, and stays as text when that fails', async () => {
+    const { palette, followed } = await asking();
+    followed[0].onAnswer(ANSWER);
+    const drawn = [];
+    palette.$ajax = async (url, options) => { drawn.push([url, options.target]); };
+    await palette.drawAnswer(ANSWER);
+    assert.deepEqual(drawn, [['/chat/c1/messages/a', 'answer-a']]);
+
+    palette.$ajax = async () => { throw new Error('offline'); };
+    await palette.drawAnswer(ANSWER);
   });
 });
 

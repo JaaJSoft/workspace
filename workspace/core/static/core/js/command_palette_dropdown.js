@@ -2,6 +2,15 @@
 // toggles reach the server in click order and the last one is what stays saved.
 let searchScopeWrite = Promise.resolve();
 
+// The element of an answer of the exchange, by the id of its message.
+const PALETTE_ANSWER_ID_PREFIX = 'answer-';
+
+// alpine-ajax would remove the answer on screen when the server no longer has
+// it: what is drawn stays.
+document.addEventListener('ajax:missing', (event) => {
+  if (event.detail?.target?.id?.startsWith(PALETTE_ANSWER_ID_PREFIX)) event.preventDefault();
+});
+
 window.commandPaletteDropdown = function () {
   const STORAGE_KEY = 'workspace:recentCommands';
   const MAX_QUICK_ACTIONS = 5;
@@ -103,6 +112,8 @@ window.commandPaletteDropdown = function () {
     // Whether it takes the place of the search.
     inExchange: false,
     _stopFollowing: null,
+    // The work on the last question, in ui/partials/ai_work_bubble.html.
+    ...window.aiWorkMixin?.(),
     _cachedItems: null,
     _cacheKey: '',
 
@@ -289,8 +300,14 @@ window.commandPaletteDropdown = function () {
 
     _showTurn(exchange, question, message) {
       this._stopFollowing?.();
+      this.clearBotWork();
       exchange.turns.push({
-        uuid: message.uuid, question, isPending: true, progress: '', answer: null,
+        uuid: message.uuid,
+        question,
+        questionHtml: message.body_html,
+        isPending: true,
+        isCancelled: false,
+        answer: null,
       });
       this.exchange = exchange;
       this.inExchange = true;
@@ -301,6 +318,7 @@ window.commandPaletteDropdown = function () {
       const { assistant, conversation } = exchange;
       const settle = (answer) => {
         const turn = this._lastTurn();
+        this.clearBotWork();
         turn.isPending = false;
         turn.answer = answer;
         this.exchange.isUnread = Boolean(answer);
@@ -308,10 +326,34 @@ window.commandPaletteDropdown = function () {
         this._scrollToLastTurn();
       };
       this._stopFollowing = window.chatAssistants.follow({ conversation, assistant, message }, {
-        onProgress: (text) => { this._lastTurn().progress = text; },
+        onRound: (round) => this._followWork(() => this.showBotRound(round)),
+        onToolStarted: (call) => this._followWork(() => this.startBotStep(call)),
+        onToolFinished: (call) => this.finishBotStep(call),
         onAnswer: settle,
         onEnd: () => settle(null),
       });
+    },
+
+    // The bubble of a reply under way grows at the end of the exchange.
+    _followWork(change) {
+      change();
+      this._scrollToLastTurn();
+    },
+
+    cancelBotResponse() {
+      this._stopFollowing?.();
+      this.clearBotWork();
+      Object.assign(this._lastTurn(), { isPending: false, isCancelled: true });
+      window.chatAssistants.cancel(this.exchange.conversation).catch(() => {});
+    },
+
+    // An option was picked in an answer that asked something: the question is
+    // drawn again with it, and the reply to it is followed like any other.
+    onInteractionAnswered({ question, answer }) {
+      const asked = this.exchange?.turns.find((turn) => turn.answer?.uuid === question);
+      if (!asked) return;
+      this.drawAnswer(asked.answer, { scroll: false });
+      if (answer) this._showTurn(this.exchange, answer.body, answer);
     },
 
     _lastTurn() {
@@ -339,10 +381,16 @@ window.commandPaletteDropdown = function () {
       });
     },
 
-    // What the palette does not draw: a question of the assistant's to answer,
-    // a file that is no image.
-    isContinuedInChat(answer) {
-      return Boolean(answer.interaction) || answer.attachments.some((a) => !a.is_image);
+    // Puts the answer as Chat shows it (its steps, files, links and options)
+    // in place of its text alone, which stays when this fails.
+    async drawAnswer(answer, { scroll = true } = {}) {
+      const url = `/chat/${this.exchange.conversation.uuid}/messages/${answer.uuid}`;
+      try {
+        await this.$ajax(url, { target: `${PALETTE_ANSWER_ID_PREFIX}${answer.uuid}`, focus: false });
+      } catch {
+        return;
+      }
+      if (scroll) this._scrollToLastTurn();
     },
 
     lastQuestion() {

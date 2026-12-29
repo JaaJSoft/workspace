@@ -27,6 +27,7 @@ function chatApp(currentUserId) {
     ...chatMembersMixin(),
     ...chatPanelsMixin(),
     ...chatThreadsMixin(),
+    ...aiWorkMixin(),
     ...chatBotMixin(),
     ...chatInputMixin(),
     ...chatCallMixin(),

@@ -1,11 +1,11 @@
 'use strict';
 
-// What <chat-tool-call> reads of a call before it draws it. The drawing
-// itself needs a real DOM: chat/tests/e2e/test_bot_steps.py.
+// What <ai-tool-call> reads of a call before it draws it. The drawing
+// itself needs a real DOM: workspace/chat/tests/e2e/test_bot_steps.py.
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScript } = require('./loader');
 
 const BADGES = {
   get_weather: {
@@ -15,13 +15,13 @@ const BADGES = {
 };
 
 function load(embedded = JSON.stringify(BADGES), extraGlobals = {}) {
-  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/tool_call.js', {
+  const ctx = loadScript('workspace/common/static/ui/js/ai_tool_call.js', {
     document: {
-      getElementById: (id) => (id === 'chat-tool-badges-data' && embedded !== null ? { textContent: embedded } : null),
+      getElementById: (id) => (id === 'ai-tool-badges-data' && embedded !== null ? { textContent: embedded } : null),
     },
     ...extraGlobals,
   });
-  return ctx.chatToolCall;
+  return ctx.aiToolCall;
 }
 
 // JSON as a browser from before a reviver was handed the text of a value:

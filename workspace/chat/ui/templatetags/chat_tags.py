@@ -15,6 +15,7 @@ from workspace.chat.services.system_messages import (
     ROLE_CHANGED,
     system_message_label,
 )
+from workspace.core.module_registry import registry as module_registry
 
 register = template.Library()
 
@@ -56,6 +57,12 @@ def tool_badges():
     from workspace.ai.tool_registry import tool_registry
 
     return tool_registry.badges()
+
+
+@register.simple_tag
+def chat_module_color():
+    """The hue of the module, for a piece of it shown on another's page."""
+    return module_registry.get("chat").color
 
 
 @register.simple_tag
@@ -198,7 +205,7 @@ def _pretty_result(content):
 
 
 @register.inclusion_tag("chat/ui/partials/_ai_usage.html")
-def render_ai_usage(message):
+def render_ai_usage(message, embedded=False):
     """What the run behind a bot message cost, from its completed AI task.
 
     Reads ``message.ai_tasks``, which the message views prefetch; the figures
@@ -234,7 +241,8 @@ def render_ai_usage(message):
             "total_tokens": total,
             "seconds": task.generation_seconds,
             "tokens_per_second": speed,
-        }
+        },
+        "embedded": embedded,
     }
 
 

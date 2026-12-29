@@ -10,19 +10,6 @@ const GENERATION_SILENCE_MS = 90000;
 // share one reload of it.
 const CONVERSATION_RELOAD_MS = 300;
 
-// Whether *round* is newer than *known*: a later reply first (replies of one
-// conversation can follow each other with no end announced between them),
-// then a later round of the same reply. A reply's start is an ISO string in
-// an event and milliseconds once shown.
-function isLaterRound(known, round) {
-  if (!known) return true;
-  const startOf = (r) => (typeof r.started === 'number' ? r.started : Date.parse(r.started));
-  const knownStart = startOf(known);
-  const start = startOf(round);
-  if (start !== knownStart) return start > knownStart;
-  return round.round >= known.round;
-}
-
 window.chatSseMixin = function chatSseMixin() {
   return {
     // Conversations with a bot reply under way. Kept because a page load
@@ -563,13 +550,13 @@ window.chatSseMixin = function chatSseMixin() {
     // which may be older than one already shown.
     handleSSEGenerationProgressed(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
-      if (isLaterRound(this._generationRounds[detail.conversation], detail)) {
+      if (window.isLaterBotRound(this._generationRounds[detail.conversation], detail)) {
         this._generationRounds[detail.conversation] = detail;
       }
       if (!this._isOpenConversation(detail)) return;
       this._followBotWork(() => {
         this.botTyping = true;
-        if (isLaterRound(this.botStatus, detail)) this.setBotStatus(detail);
+        this.showBotRound(detail);
       });
       this._armBotStepFailsafe();
     },
@@ -579,27 +566,12 @@ window.chatSseMixin = function chatSseMixin() {
     // conversations), so raise the typing indicator for them too. The
     // failsafe timer hides everything again if the generation is cancelled
     // server-side and no completion message ever lands.
-    //
-    // Two events arrive per call: its start, naming the tool and what it
-    // was called with, and its end, carrying its id alone. A round runs
-    // independent tools together, so the one that ends is not necessarily
-    // the last one shown.
     handleSSEToolCallStarted(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
       this._followBotWork(() => {
         this.botTyping = true;
-        // A step can arrive twice: a tab joining a stream already open is
-        // handed the queued steps, and gets the stream's copy of one queued
-        // at that moment.
-        if (!this.botSteps.some(s => s.id === detail.uuid)) {
-          this.botSteps.push({
-            id: detail.uuid,
-            running: true,
-            ...window.chatToolCall.attributesFor(detail.tool, detail.arguments),
-          });
-          if (this.botSteps.length > 30) this.botSteps.shift();
-        }
+        this.startBotStep(detail);
       });
       this._armBotStepFailsafe();
     },
@@ -610,11 +582,8 @@ window.chatSseMixin = function chatSseMixin() {
     handleSSEToolCallFinished(detail) {
       this._generationHeardAt[detail.conversation] = Date.now();
       if (!this._isOpenConversation(detail)) return;
-      // Its start may have fallen out of the capped mailbox, or been queued
-      // before this connection opened: there is then no row to end.
       // The last one to end brings back the thinking dots below the rows.
-      const step = this.botSteps.find(s => s.id === detail.uuid);
-      if (step) this._followBotWork(() => { step.running = false; });
+      if (this.hasBotStep(detail)) this._followBotWork(() => this.finishBotStep(detail));
     },
 
     // Someone is typing. Nobody says when they stop: they read as typing

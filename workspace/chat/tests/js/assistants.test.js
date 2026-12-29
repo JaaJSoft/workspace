@@ -172,7 +172,9 @@ async function following() {
   const stop = chatAssistants.follow(
     { conversation: { uuid: 'c1' }, assistant: ADA, message: QUESTION },
     {
-      onProgress: (text) => heard.push(['progress', text]),
+      onRound: ({ round }) => heard.push(['round', round]),
+      onToolStarted: ({ uuid }) => heard.push(['tool', uuid]),
+      onToolFinished: ({ uuid }) => heard.push(['tool done', uuid]),
       onAnswer: (message) => heard.push(['answer', message.uuid]),
       onEnd: () => heard.push(['end']),
     },
@@ -183,19 +185,20 @@ async function following() {
   return { heard, stop, say, answered, requests };
 }
 
-test('an answer is followed from its progress to its message', async () => {
+test('an answer is followed from the work on it to its message', async () => {
   const { heard, say, answered } = await following();
   assert.deepEqual(heard, []);
 
-  await say('ai.generation.progressed', { conversation: 'c1', text: 'Reading the tasks' });
-  await say('ai.generation.progressed', { conversation: 'other', text: 'Elsewhere' });
-  await say('ai.generation.progressed', { conversation: 'c1', text: '', thinking: '' });
+  await say('ai.generation.progressed', { conversation: 'c1', round: 1 });
+  await say('ai.generation.progressed', { conversation: 'other', round: 2 });
+  await say('ai.tool_call.started', { conversation: 'c1', uuid: 't1' });
+  await say('ai.tool_call.finished', { conversation: 'c1', uuid: 't1' });
   answered();
   await say('chat.message.created', { conversation: 'c1', author: { id: ADA.id } });
   // Said after the message, about a reply already shown.
   await say('ai.generation.finished', { conversation: 'c1' });
 
-  assert.deepEqual(heard, [['progress', 'Reading the tasks'], ['answer', 'a']]);
+  assert.deepEqual(heard, [['round', 1], ['tool', 't1'], ['tool done', 't1'], ['answer', 'a']]);
 });
 
 test('a reply that ends without a message is said to have ended', async () => {

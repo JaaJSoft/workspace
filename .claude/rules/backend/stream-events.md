@@ -37,7 +37,7 @@ The app announces what happens as events: one class per type, one call to say it
 
 - The words of the API standard: the event's own resource is `uuid`, a relation is its bare name holding the identifier (`conversation`, `file`, `call`), a user is the `users` summary object under the name of their role (`user`, `sender`, `pinned_by`), an instant is UTC. Never a `type` key: the envelope has it.
 - An event about something with no identifier of its own names what it belongs to: `files.lock.released` carries `file`, not `uuid`.
-- Thin by default: identifiers, and the reader gets the rest through the API. An event carries no HTML and no translated text: it is built once for everyone told, in the instance's language. `chat.message.created` says which message, where and whose, and `chat.message.updated` that it was edited: a page reads the content again. What has no resource to read back carries its facts (`ai.tool_call.started`: the tool and its arguments), and the page draws them (`<chat-tool-call>`, the element the finished reply's timeline is made of).
+- Thin by default: identifiers, and the reader gets the rest through the API. An event carries no HTML and no translated text: it is built once for everyone told, in the instance's language. `chat.message.created` says which message, where and whose, and `chat.message.updated` that it was edited: a page reads the content again. What has no resource to read back carries its facts (`ai.tool_call.started`: the tool and its arguments), and the page draws them (`<ai-tool-call>`, the element the finished reply's timeline is made of).
 
 **In the code**
 

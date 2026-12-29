@@ -1,2 +1,2 @@
-{# One tool call of the timeline, drawn by <chat-tool-call> (chat/ui/js/tool_call.js). #}
-<chat-tool-call icon="{{ call.icon }}" label="{{ call.label }}" detail-key="{{ call.detail_key }}" arguments="{{ call.arguments }}" result="{{ call.result }}" {% if call.is_error %}error{% endif %}></chat-tool-call>
+{# One tool call of the timeline, drawn by <ai-tool-call> (ui/js/ai_tool_call.js). #}
+<ai-tool-call icon="{{ call.icon }}" label="{{ call.label }}" detail-key="{{ call.detail_key }}" arguments="{{ call.arguments }}" result="{{ call.result }}" {% if call.is_error %}error{% endif %}></ai-tool-call>

@@ -175,10 +175,9 @@
     });
     listen('sse:ai.generation.finished', (event) => {
       if (!isOurs(event)) return;
-      // The end of another reply is no end of this one, yet it may have been
-      // held back until then.
-      const answered = event.detail.message;
-      readAnswer({ isOver: !answered || answered === message.uuid });
+      // Only the end that names the question is its own. Any other may hide
+      // it, held back until then: the silence that follows says so.
+      readAnswer({ isOver: event.detail.message === message.uuid });
     });
     listen('sse:reconnect', () => readAnswer());
     // It may have come before anyone listened.

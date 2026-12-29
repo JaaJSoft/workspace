@@ -217,7 +217,7 @@ test('an answer is followed from the work on it to its message', async () => {
   answered();
   await say('chat.message.created', { conversation: 'c1', author: { id: ADA.id } });
   // Said after the message, about a reply already shown.
-  await say('ai.generation.finished', { conversation: 'c1' });
+  await say('ai.generation.finished', { conversation: 'c1', message: QUESTION.uuid });
 
   assert.deepEqual(heard, [['round', 1], ['tool', 't1'], ['tool done', 't1'], ['answer', 'a']]);
 });
@@ -225,14 +225,17 @@ test('an answer is followed from the work on it to its message', async () => {
 test('a reply that ends without a message is said to have ended', async () => {
   const { heard, say } = await following();
   await say('ai.generation.finished', { conversation: 'other' });
-  await say('ai.generation.finished', { conversation: 'c1' });
+  await say('ai.generation.finished', { conversation: 'c1', message: QUESTION.uuid });
   assert.deepEqual(heard, [['end']]);
 });
 
 test('the end of the reply before is not the end of this one', async () => {
   const { heard, say, answered } = await following();
-  await say('ai.generation.finished', { conversation: 'c1', message: 'the question before' });
-  assert.deepEqual(heard, []);
+  // Named by nobody when it answered no question, or when its worker died.
+  for (const message of ['the question before', null]) {
+    await say('ai.generation.finished', { conversation: 'c1', message });
+    assert.deepEqual(heard, []);
+  }
 
   answered();
   await say('ai.generation.finished', { conversation: 'c1', message: QUESTION.uuid });
@@ -268,7 +271,7 @@ test('an answer that cannot be read when the reply ends is read again', async ()
   const { heard, say, answered, fail, wait } = await following();
   answered();
   fail(true);
-  await say('ai.generation.finished', { conversation: 'c1' });
+  await say('ai.generation.finished', { conversation: 'c1', message: QUESTION.uuid });
   assert.deepEqual(heard, []);
 
   fail(false);

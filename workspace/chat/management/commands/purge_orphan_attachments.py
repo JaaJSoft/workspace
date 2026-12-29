@@ -2,7 +2,7 @@
 
 Two cleanup phases:
 1. Abandoned conversations - all human members have left, only bot messages
-   remain.  Deletes attachments (disk + DB), messages, and the conversation.
+   remain, or a temporary one was never kept.  Deletes attachments (disk + DB), messages, and the conversation.
 2. Orphan files - blobs in storage whose MessageAttachment row no longer exists.
 """
 
@@ -17,6 +17,7 @@ from workspace.chat.models import (
     Message,
     MessageAttachment,
 )
+from workspace.chat.services.temporary import expired_conversations
 from workspace.common.logging import scrub
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,8 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------
 
     def _purge_abandoned_conversations(self, dry_run, stats):
-        """Delete conversations where every human member has left."""
+        """Delete conversations where every human member has left, and the
+        temporary ones nobody kept."""
 
         # A "human" member is one whose user has no BotProfile.
         # Find conversations that have zero active human members.
@@ -81,8 +83,11 @@ class Command(BaseCommand):
             .values_list("conversation_id", flat=True)
         )
 
-        abandoned = Conversation.objects.exclude(
-            pk__in=convs_with_active_humans,
+        abandoned = (
+            Conversation.objects.exclude(
+                pk__in=convs_with_active_humans,
+            )
+            | expired_conversations()
         )
 
         count = abandoned.count()
@@ -93,6 +98,9 @@ class Command(BaseCommand):
         self.stdout.write(f"{label} {count} abandoned conversation(s)…")
 
         for conv in abandoned.iterator():
+            # Kept or written in since the listing.
+            if not abandoned.filter(pk=conv.pk).exists():
+                continue
             messages = Message.objects.filter(conversation=conv)
             attachments = MessageAttachment.objects.filter(message__in=messages)
 

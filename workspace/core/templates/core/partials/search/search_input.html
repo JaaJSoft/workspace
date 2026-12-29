@@ -7,6 +7,8 @@
   - size: "lg" for the large variant (optional)
 {% endcomment %}
 {% load i18n %}
+{% translate "Search..." as search_label %}
+{% translate "Ask a follow-up..." as follow_up_label %}
 <div class="relative group flex-1">
   <div
     class="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10"
@@ -31,6 +33,7 @@
     @palette:commands="enterCommandMode()"
     class="input w-full {% if size == 'lg' %}pl-12{% else %}pl-10{% endif %} pr-10 {% if show_kbd %}sm:pr-20{% endif %} bg-base-200/50 focus:bg-base-100 border-base-300 focus:border-primary/50 transition-all {{ input_class }}"
     placeholder="{% translate 'Search...' %}"
+    {% if ai_enabled %}:placeholder="inExchange ? '{{ follow_up_label|escapejs }}' : '{{ search_label|escapejs }}'"{% endif %}
     autocomplete="off"
   />
   <div

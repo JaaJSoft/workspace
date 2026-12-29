@@ -56,6 +56,7 @@ from ..services.conversations import (
 from ..services.group_sync import create_group_conversation, is_group_linked
 from ..services.members import add_member
 from ..services.reading import mark_all_conversations_read, mark_conversation_read
+from ..services.temporary import keep_conversation
 from ..services.typing import started_typing
 from .context import (
     GROUP_ADMINS_ONLY,
@@ -69,6 +70,7 @@ User = get_user_model()
 BOTS_ONLY_IN_DIRECT_CONVERSATIONS = gettext_lazy(
     "Bots can only be in a direct conversation."
 )
+TEMPORARY_WITH_A_BOT = gettext_lazy("Only a conversation with a bot can be temporary.")
 FOLLOWS_ITS_GROUPS = gettext_lazy(
     "Members of a group-linked conversation are managed through its groups."
 )
@@ -97,7 +99,10 @@ def _people(request, ids, field):
 @extend_schema_view(
     get=extend_schema(
         summary="List the conversations the caller is in",
-        description="Most recently active first.",
+        description=(
+            "Most recently active first. The temporary ones are left out: each "
+            "is reached by its uuid."
+        ),
     ),
     post=extend_schema(
         summary="Start a conversation",
@@ -118,7 +123,7 @@ class ConversationListView(CacheControlMixin, ListCreateAPIView):
     filterset_class = ConversationFilter
 
     def get_queryset(self):
-        return listed_conversations(self.request.user)
+        return listed_conversations(self.request.user).filter(is_temporary=False)
 
     def paginate_queryset(self, queryset):
         return with_reader_state(self.request.user, super().paginate_queryset(queryset))
@@ -127,13 +132,16 @@ class ConversationListView(CacheControlMixin, ListCreateAPIView):
         body = ConversationCreateSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         title = body.validated_data["title"].strip()
+        is_temporary = body.validated_data["is_temporary"]
         created = True
         with transaction.atomic():
             if body.validated_data.get("groups"):
+                if is_temporary:
+                    raise ValidationError({"is_temporary": [TEMPORARY_WITH_A_BOT]})
                 conversation = self._follow_groups(body.validated_data["groups"], title)
             else:
                 conversation, created = self._between(
-                    body.validated_data["members"], title
+                    body.validated_data["members"], title, is_temporary
                 )
         row = conversation_row(request.user, conversation.pk)
         return Response(
@@ -152,7 +160,7 @@ class ConversationListView(CacheControlMixin, ListCreateAPIView):
         ordered = [groups[group_id] for group_id in dict.fromkeys(ids)]
         return create_group_conversation(self.request.user, ordered, title)
 
-    def _between(self, ids, title):
+    def _between(self, ids, title, is_temporary):
         others = _people(self.request, ids, "members")
         if len(others) > 1 and not can_join_group(others):
             raise ValidationError({"members": [BOTS_ONLY_IN_DIRECT_CONVERSATIONS]})
@@ -160,15 +168,22 @@ class ConversationListView(CacheControlMixin, ListCreateAPIView):
             raise ValidationError(
                 {"members": [_("A direct message needs someone else.")]}
             )
-        return start_conversation(self.request.user, others, title)
+        if is_temporary and not (
+            len(others) == 1 and hasattr(others[0], "bot_profile")
+        ):
+            raise ValidationError({"is_temporary": [TEMPORARY_WITH_A_BOT]})
+        return start_conversation(self.request.user, others, title, is_temporary)
 
 
 @extend_schema(tags=["Chat - Conversations"])
 @extend_schema_view(
     get=extend_schema(summary="Get a conversation"),
     patch=extend_schema(
-        summary="Rename or describe a conversation",
-        description="In a group, admins only. A direct message has no title.",
+        summary="Rename, describe or keep a conversation",
+        description=(
+            "In a group, admins only. A direct message has no title. "
+            "`is_temporary: false` keeps a temporary conversation."
+        ),
         request=ConversationUpdateSerializer,
         responses=ConversationSerializer,
     ),
@@ -192,6 +207,8 @@ class ConversationDetailView(ConversationMixin, RetrieveUpdateAPIView):
         body = ConversationUpdateSerializer(data=request.data, partial=True)
         body.is_valid(raise_exception=True)
         changes = body.validated_data
+        is_kept = "is_temporary" in changes
+        changes.pop("is_temporary", None)
         # A title belongs to groups and bot conversations; a description to all.
         if "title" in changes and not is_group:
             if not is_bot_conversation(conversation.pk):
@@ -199,6 +216,8 @@ class ConversationDetailView(ConversationMixin, RetrieveUpdateAPIView):
                     {"title": [_("Only group conversations can be renamed.")]}
                 )
         update_conversation(conversation, changes, by=request.user)
+        if is_kept:
+            keep_conversation(conversation.pk, by=request.user)
         return Response(self.get_serializer(self.get_object()).data)
 
 

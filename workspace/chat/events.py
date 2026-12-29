@@ -129,6 +129,13 @@ class ConversationCreated(_AboutAConversation):
     type = "chat.conversation.created"
 
 
+class ConversationKept(_AboutAConversation):
+    """A temporary conversation became one like any other, and joins the list
+    of its person."""
+
+    type = "chat.conversation.kept"
+
+
 class ConversationDeleted(Event):
     """Gone with everything in it: with its last group, with the account of
     whoever made it, or purged once abandoned. Told to those who were in it,

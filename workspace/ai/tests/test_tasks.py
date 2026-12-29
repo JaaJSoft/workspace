@@ -105,6 +105,21 @@ class GenerateChatResponseTests(TestCase):
 
         title.assert_called_once_with(str(self.conversation.pk))
 
+    def test_a_temporary_conversation_gets_none(self):
+        from workspace.ai.tasks.chat import generate_chat_response
+
+        self.conversation.is_temporary = True
+        self.conversation.save(update_fields=["is_temporary"])
+        with (
+            scripted(reply("Hello human!")),
+            patch("workspace.ai.tasks.chat.generate_conversation_title.delay") as title,
+        ):
+            generate_chat_response(
+                queue_chat_task(self.conversation, self.message, self.bot_user)
+            )
+
+        title.assert_not_called()
+
     def test_a_titled_conversation_does_not_count_its_messages(self):
         from workspace.ai.tasks.chat import generate_chat_response
 

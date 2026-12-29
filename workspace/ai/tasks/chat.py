@@ -174,8 +174,11 @@ def generate_chat_response(self, ai_task_id: str):
             return {"status": "cancelled"}
         body, bot_message = posted
 
-        # Auto-generate title if the conversation doesn't have one yet.
-        if not conversation.title:
+        # Auto-generate title if the conversation doesn't have one yet. A
+        # temporary one gets it once kept, which may be while this ran.
+        if Conversation.objects.filter(
+            pk=conversation.pk, title="", is_temporary=False
+        ).exists():
             msg_count = Message.objects.filter(
                 conversation_id=conversation_id,
                 deleted_at__isnull=True,

@@ -1,6 +1,7 @@
 {# The palette footer's "Mine only" switch; reads and writes the commandPaletteDropdown() scope. #}
 {% load i18n %}
 <label
+  :class="inExchange && 'invisible'"
   class="flex items-center gap-1.5 self-center ml-auto whitespace-nowrap cursor-pointer select-none hover:text-base-content"
   title="{% translate "Hide what you reach through groups, shares and other people's projects" %}"
 >

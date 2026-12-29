@@ -15,6 +15,7 @@ const refused = (status, body = {}) => ({ ok: false, status, json: async () => b
 function boot({ settings = [], respond = () => null } = {}) {
   const stored = new Map();
   const requests = [];
+  const page = new EventTarget();
   let started = 0;
   const { chatAssistants } = loadScript('workspace/chat/ui/static/chat/ui/js/assistants.js', {
     localStorage: {
@@ -22,6 +23,8 @@ function boot({ settings = [], respond = () => null } = {}) {
       setItem: (key, value) => stored.set(key, value),
     },
     getCSRFToken: () => 'token',
+    AbortController,
+    addEventListener: page.addEventListener.bind(page),
     fetch: async (url, options = {}) => {
       const request = { url, body: options.body && JSON.parse(options.body) };
       requests.push(request);
@@ -34,7 +37,8 @@ function boot({ settings = [], respond = () => null } = {}) {
     },
   });
   const posted = () => requests.filter((request) => request.body);
-  return { chatAssistants, requests, posted };
+  const announce = (type, detail) => page.dispatchEvent(Object.assign(new Event(`sse:${type}`), { detail }));
+  return { chatAssistants, requests, posted, announce };
 }
 
 const ids = (assistants) => Array.from(assistants, (assistant) => assistant.id);
@@ -62,16 +66,36 @@ test('the list is asked for once, and again after a failure', async () => {
   assert.equal(requests.length, 2);
 });
 
-test('a question is posted in a new conversation, which is handed back', async () => {
+test('a question is posted in a new temporary conversation, which is handed back', async () => {
   const { chatAssistants, posted } = boot();
 
-  const conversation = await chatAssistants.ask(ADA, 'What is due?');
+  const { conversation } = await chatAssistants.ask(ADA, 'What is due?');
 
   assert.equal(conversation.uuid, 'c1');
   assert.deepEqual(posted(), [
-    { url: '/api/v1/chat/conversations', body: { members: [ADA.id] } },
+    { url: '/api/v1/chat/conversations', body: { members: [ADA.id], is_temporary: true } },
     { url: '/api/v1/chat/conversations/c1/messages', body: { body: 'What is due?' } },
   ]);
+});
+
+test('a follow-up goes in the conversation it follows', async () => {
+  const { chatAssistants, posted } = boot();
+  const { conversation } = await chatAssistants.ask(ADA, 'What is due?');
+
+  const next = await chatAssistants.ask(ADA, 'And tomorrow?', conversation);
+
+  assert.equal(next.conversation, conversation);
+  assert.deepEqual(posted().map(({ url }) => url), [
+    '/api/v1/chat/conversations',
+    '/api/v1/chat/conversations/c1/messages',
+    '/api/v1/chat/conversations/c1/messages',
+  ]);
+});
+
+test('a conversation started with nothing to ask is listed in Chat', async () => {
+  const { chatAssistants, posted } = boot();
+  await chatAssistants.start(ADA);
+  assert.deepEqual(posted(), [{ url: '/api/v1/chat/conversations', body: { members: [ADA.id] } }]);
 });
 
 test('the question carries the reasoning effort kept from the composer, but not auto', async () => {
@@ -111,8 +135,8 @@ test('asking again after a refused question goes on in the same conversation', a
   );
   refusing = false;
 
-  const conversation = await chatAssistants.ask(ADA, 'Shorter');
-  const next = await chatAssistants.ask(ADA, 'Another');
+  const { conversation } = await chatAssistants.ask(ADA, 'Shorter');
+  const { conversation: next } = await chatAssistants.ask(ADA, 'Another');
 
   assert.equal(conversation.uuid, 'c1');
   assert.equal(next.uuid, 'c2');
@@ -131,4 +155,69 @@ test('an assistant answered at a second attempt is the one talked to last', asyn
   await chatAssistants.ask(ADA, 'Shorter');
 
   assert.deepEqual(ids(await chatAssistants.list()), [ADA.id, BOB.id]);
+});
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const QUESTION = { uuid: 'q', author: { id: 9 } };
+const ANSWER = { uuid: 'a', author: { id: ADA.id }, body_html: '<p>Two things</p>' };
+
+async function following() {
+  // Newest first, as the server lists them. The answer before the question
+  // belongs to an earlier one.
+  let messages = [QUESTION, { uuid: 'old', author: { id: ADA.id } }];
+  const { chatAssistants, announce, requests } = boot({
+    respond: ({ url }) => (url.includes('/messages?') ? ok(messages) : null),
+  });
+  const heard = [];
+  const stop = chatAssistants.follow(
+    { conversation: { uuid: 'c1' }, assistant: ADA, message: QUESTION },
+    {
+      onProgress: (text) => heard.push(['progress', text]),
+      onAnswer: (message) => heard.push(['answer', message.uuid]),
+      onEnd: () => heard.push(['end']),
+    },
+  );
+  await flush();
+  const say = async (type, detail) => { announce(type, detail); await flush(); };
+  const answered = () => { messages = [ANSWER, ...messages]; };
+  return { heard, stop, say, answered, requests };
+}
+
+test('an answer is followed from its progress to its message', async () => {
+  const { heard, say, answered } = await following();
+  assert.deepEqual(heard, []);
+
+  await say('ai.generation.progressed', { conversation: 'c1', text: 'Reading the tasks' });
+  await say('ai.generation.progressed', { conversation: 'other', text: 'Elsewhere' });
+  await say('ai.generation.progressed', { conversation: 'c1', text: '', thinking: '' });
+  answered();
+  await say('chat.message.created', { conversation: 'c1', author: { id: ADA.id } });
+  // Said after the message, about a reply already shown.
+  await say('ai.generation.finished', { conversation: 'c1' });
+
+  assert.deepEqual(heard, [['progress', 'Reading the tasks'], ['answer', 'a']]);
+});
+
+test('a reply that ends without a message is said to have ended', async () => {
+  const { heard, say } = await following();
+  await say('ai.generation.finished', { conversation: 'other' });
+  await say('ai.generation.finished', { conversation: 'c1' });
+  assert.deepEqual(heard, [['end']]);
+});
+
+test('an answer missed while the stream was down is read when it is back', async () => {
+  const { heard, say, answered } = await following();
+  answered();
+  await say('reconnect');
+  assert.deepEqual(heard, [['answer', 'a']]);
+});
+
+test('nothing is heard once stopped', async () => {
+  const { heard, stop, say, answered, requests } = await following();
+  const before = requests.length;
+  stop();
+  answered();
+  await say('chat.message.created', { conversation: 'c1', author: { id: ADA.id } });
+  assert.deepEqual(heard, []);
+  assert.equal(requests.length, before);
 });

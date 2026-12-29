@@ -29,6 +29,7 @@ from workspace.chat.services.conversations import (
     get_active_membership,
     get_conversation_role,
     get_unread_counts,
+    listed_conversation_ids,
     user_conversation_ids,
 )
 from workspace.chat.services.deletion import can_delete_message
@@ -128,7 +129,7 @@ def _build_conversation_context(user, conversation_uuids=None, *, embed_members=
     direct message from its partner, so they read one row per direct message
     and nothing at all per group.
     """
-    member_convos = user_conversation_ids(user)
+    member_convos = listed_conversation_ids(user)
 
     conversations = Conversation.objects.filter(uuid__in=member_convos)
     if conversation_uuids is not None:

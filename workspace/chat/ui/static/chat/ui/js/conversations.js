@@ -445,6 +445,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
         this.restoreBotStatus?.(conv.uuid);
       }
 
+      if (conv.is_temporary) await this._keepConversation(conv);
       await this.markAsRead(conv.uuid);
       await this.loadPinnedMessages(conv.uuid);
 
@@ -465,6 +466,22 @@ window.chatConversationsMixin = function chatConversationsMixin() {
           }
         });
       });
+    },
+
+    // A question asked in passing, opened here: from now on a conversation
+    // like any other. It joins the list on the event that says so.
+    async _keepConversation(conv) {
+      try {
+        const resp = await fetch(`/api/v1/chat/conversations/${conv.uuid}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+          credentials: 'same-origin',
+          body: JSON.stringify({ is_temporary: false }),
+        });
+        if (resp.ok) conv.is_temporary = false;
+      } catch (e) {
+        // Opening it again keeps it.
+      }
     },
 
     // ── New conversation dialog + user search ────────────────

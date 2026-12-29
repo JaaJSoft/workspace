@@ -1,5 +1,5 @@
 // The assistants the user may talk to, and asking one a question from any
-// page: the command palette starts a conversation without opening Chat first.
+// page: the command palette shows the answer without opening Chat.
 
 (function () {
   const LAST_USED_KEY = 'workspace:lastAssistant';
@@ -31,7 +31,8 @@
     return response.json();
   }
 
-  // Rejects with the response as `error.response`, when there was one.
+  // Resolves to nothing for an answer without a body. Rejects with the
+  // response as `error.response`, when there was one.
   async function post(url, body) {
     const response = await fetch(url, {
       method: 'POST',
@@ -40,7 +41,11 @@
       body: JSON.stringify(body),
     });
     if (!response.ok) throw Object.assign(new Error(`${url} responded ${response.status}`), { response });
-    return response.json();
+    return response.status === 204 ? null : response.json();
+  }
+
+  function conversationUrl(conversation) {
+    return `/api/v1/chat/conversations/${conversation.uuid}`;
   }
 
   // The one talked to last comes first. Asked of the server once per page.
@@ -62,8 +67,8 @@
   }
 
   // A conversation with an assistant is always a new one.
-  async function start(assistant) {
-    const conversation = await post('/api/v1/chat/conversations', { members: [assistant.id] });
+  async function start(assistant, options = {}) {
+    const conversation = await post('/api/v1/chat/conversations', { members: [assistant.id], ...options });
     remember(assistant);
     return conversation;
   }
@@ -77,18 +82,64 @@
     return effort && effort !== 'auto' ? { reasoning_effort: effort } : {};
   }
 
-  // Resolves to the conversation the answer is being written in.
-  async function ask(assistant, body) {
-    const [conversation, reasoning] = await Promise.all([
-      unused.get(assistant.id) || start(assistant),
+  // Asks in *conversation*, or in a new one that Chat only lists once it is
+  // opened there. Resolves to the conversation and the message asked.
+  async function ask(assistant, body, conversation = null) {
+    const [asked, reasoning] = await Promise.all([
+      conversation || unused.get(assistant.id) || start(assistant, { is_temporary: true }),
       reasoningFields(),
     ]);
-    unused.set(assistant.id, conversation);
-    await post(`/api/v1/chat/conversations/${conversation.uuid}/messages`, { body, ...reasoning });
-    unused.delete(assistant.id);
+    if (!conversation) unused.set(assistant.id, asked);
+    const message = await post(`${conversationUrl(asked)}/messages`, { body, ...reasoning });
+    if (!conversation) unused.delete(assistant.id);
     remember(assistant);
-    return conversation;
+    return { conversation: asked, message };
   }
 
-  window.chatAssistants = { list, start, ask };
+  // Follows the answer to *message*, read from the server whenever the stream
+  // says there may be one. Calls `onProgress(text)` while it is written, then
+  // `onAnswer(message)`, or `onEnd()` when none came. Returns what stops it.
+  function follow({ conversation, assistant, message }, { onProgress, onAnswer, onEnd }) {
+    const listening = new AbortController();
+    const listen = (type, handler) => window.addEventListener(type, handler, { signal: listening.signal });
+    const isOurs = (event) => event.detail?.conversation === conversation.uuid;
+    const stop = () => listening.abort();
+
+    async function readAnswer({ isOver = false } = {}) {
+      // Newest first, down to the question.
+      const messages = await read(`${conversationUrl(conversation)}/messages?limit=20`).catch(() => []);
+      if (listening.signal.aborted) return;
+      const since = messages.slice(0, Math.max(0, messages.findIndex((m) => m.uuid === message.uuid)));
+      const answer = since.reverse().find((m) => m.author?.id === assistant.id && !m.deleted_at);
+      if (answer) {
+        stop();
+        onAnswer(answer);
+      } else if (isOver) {
+        stop();
+        onEnd();
+      }
+    }
+
+    listen('sse:ai.generation.progressed', (event) => {
+      const text = (event.detail?.text || event.detail?.thinking || '').trim();
+      if (isOurs(event) && text) onProgress(text);
+    });
+    listen('sse:chat.message.created', (event) => {
+      if (isOurs(event) && event.detail.author?.id === assistant.id) readAnswer();
+    });
+    listen('sse:ai.generation.finished', (event) => {
+      if (isOurs(event)) readAnswer({ isOver: true });
+    });
+    listen('sse:reconnect', () => readAnswer());
+    // It may have come before anyone listened.
+    readAnswer();
+    return stop;
+  }
+
+  // Clears the notification of the answer, for one read outside Chat.
+  function markRead(conversation) {
+    return post(`${conversationUrl(conversation)}/read`, {});
+  }
+
+  window.chatAssistants = { list, start, ask, follow, markRead };
 })();

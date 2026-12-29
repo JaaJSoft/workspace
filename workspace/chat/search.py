@@ -2,15 +2,15 @@ from django.utils.translation import gettext, pgettext
 
 from workspace.chat.models import Conversation
 from workspace.chat.services.conversations import (
+    listed_conversation_ids,
     members_named,
-    user_conversation_ids,
 )
 from workspace.core.module_registry import SearchResult, SearchTag
 
 
 def search_conversations(query, user, limit):
     # Conversations the user is an active member of
-    user_conv_uuids = user_conversation_ids(user)
+    user_conv_uuids = listed_conversation_ids(user)
 
     # Groups: match on title
     groups = Conversation.objects.filter(

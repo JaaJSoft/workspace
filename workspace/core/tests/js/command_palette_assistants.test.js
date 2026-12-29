@@ -18,15 +18,25 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
   const asked = [];
   const started = [];
   const visited = [];
+  const followed = [];
+  const read = [];
+  const attention = { isAttended: () => true };
   const service = {
     list: async () => {
       if (assistants instanceof Error) throw assistants;
       return assistants;
     },
-    ask: async (assistant, question) => {
-      asked.push([assistant.username, question]);
-      return ask ? ask() : { uuid: 'c1' };
+    ask: async (assistant, question, conversation) => {
+      asked.push([assistant.username, question, ...(conversation ? [conversation.uuid] : [])]);
+      if (ask) return ask();
+      return { conversation: conversation || { uuid: 'c1' }, message: { uuid: `q${asked.length}` } };
     },
+    follow: (asking, handlers) => {
+      const following = { ...handlers, question: asking.message.uuid, stopped: false };
+      followed.push(following);
+      return () => { following.stopped = true; };
+    },
+    markRead: async (conversation) => { read.push(conversation.uuid); },
     start: async (assistant) => {
       started.push(assistant.username);
       return { uuid: 'c2' };
@@ -39,6 +49,7 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
     'workspace/core/static/core/js/command_palette_dropdown.js',
   ], {
     chatAssistants: enabled ? service : undefined,
+    pageAttention: attention,
     document: {
       getElementById: (id) => (id === 'workspace-commands' ? { textContent: JSON.stringify(COMMANDS) } : null),
       addEventListener() {},
@@ -52,9 +63,11 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
     },
   });
   const palette = ctx.commandPaletteDropdown();
-  palette.$watch = () => {};
+  const watchers = {};
+  palette.$watch = (name, fn) => { watchers[name] = fn; };
   palette.$nextTick = (fn) => fn();
   palette.$refs = {};
+  palette.$root = { querySelectorAll: () => [] };
   palette.$dispatch = () => {};
   palette.init();
   palette.open = true;
@@ -67,7 +80,8 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
     palette.onEnter({ ctrlKey: false, metaKey: false, isComposing: false, ...init });
     await flush();
   };
-  return { palette, type, enter, searched, asked, started, visited };
+  const reopen = () => { palette.open = true; watchers.open(true); };
+  return { palette, type, enter, reopen, attention, searched, asked, started, visited, followed, read };
 }
 
 const shown = (palette) => Array.from(palette.shownAssistants(), (a) => a.username);
@@ -98,7 +112,7 @@ describe('next to a search', () => {
 
   test('Enter alone never asks; Ctrl+Enter and Cmd+Enter do', async () => {
     for (const modifier of ['ctrlKey', 'metaKey']) {
-      const { palette, type, enter, asked, visited } = boot();
+      const { palette, type, enter, asked } = boot();
       await palette.loadAssistants();
       await type(' summarize my mail ');
 
@@ -107,8 +121,8 @@ describe('next to a search', () => {
 
       await enter({ [modifier]: true });
       assert.deepEqual(asked, [['ada', 'summarize my mail']]);
-      assert.deepEqual(visited, ['/chat/c1']);
-      assert.equal(palette.open, false);
+      assert.equal(palette.open, true);
+      assert.equal(palette.inExchange, true);
       assert.equal(palette.query, '');
     }
   });
@@ -157,12 +171,13 @@ describe('ask mode', () => {
   });
 
   test('Enter asks the first assistant, or the highlighted one with Ctrl', async () => {
-    const { palette, type, enter, asked } = boot();
+    const { palette, type, enter, asked, followed } = boot();
     await palette.loadAssistants();
     await type('?hello');
     await enter();
+    followed[0].onEnd();
+    palette.leaveExchange();
     await type('?hello');
-    palette.open = true;
     palette.activeIndex = 1;
     await enter({ ctrlKey: true });
     assert.deepEqual(asked, [['ada', 'hello'], ['bob', 'hello']]);
@@ -223,6 +238,107 @@ describe('a question that does not go through', () => {
     await type('? why');
     await Promise.all([palette.askAssistant(), palette.askAssistant()]);
     assert.equal(asked.length, 1);
+  });
+});
+
+describe('the answer, in the palette', () => {
+  const ANSWER = { uuid: 'a', body_html: '<p>Two things</p>', attachments: [] };
+
+  async function asking(options) {
+    const booted = boot(options);
+    await booted.palette.loadAssistants();
+    await booted.type('? what is due');
+    await booted.enter();
+    return booted;
+  }
+
+  test('takes the place of the search, and is read once shown', async () => {
+    const { palette, followed, read, visited } = await asking();
+    const [turn] = palette.exchange.turns;
+    assert.equal(turn.question, 'what is due');
+    assert.equal(palette.isAnswering(), true);
+    assert.equal(palette.showQuickActions(), false);
+    assert.equal(palette.getItemCount(), 0);
+
+    followed[0].onProgress('Reading the tasks');
+    assert.equal(turn.progress, 'Reading the tasks');
+    assert.deepEqual(read, []);
+
+    followed[0].onAnswer(ANSWER);
+    assert.equal(turn.answer, ANSWER);
+    assert.equal(palette.isAnswering(), false);
+    assert.deepEqual(read, ['c1']);
+    assert.deepEqual(visited, []);
+  });
+
+  test('a follow-up goes on in the same conversation, once the answer is there', async () => {
+    const { palette, type, enter, asked, followed, searched } = await asking();
+    await type('? and mail');
+    await enter();
+    assert.equal(asked.length, 1);
+
+    followed[0].onAnswer(ANSWER);
+    await enter();
+    // Whatever it starts with, it is a question here.
+    assert.deepEqual(asked[1], ['ada', '? and mail', 'c1']);
+    assert.equal(palette.exchange.turns.length, 2);
+    assert.deepEqual(searched, []);
+  });
+
+  test('one that comes with the palette closed shows at the next opening', async () => {
+    const { palette, followed, read, reopen } = await asking();
+    palette.close();
+    followed[0].onAnswer(ANSWER);
+    assert.deepEqual(read, []);
+
+    reopen();
+    assert.equal(palette.inExchange, true);
+    assert.deepEqual(read, ['c1']);
+
+    palette.close();
+    reopen();
+    assert.equal(palette.inExchange, false);
+    assert.equal(palette.lastQuestion(), 'what is due');
+    palette.resumeExchange();
+    assert.equal(palette.inExchange, true);
+  });
+
+  test('one that comes with nobody in front of the page stays unread', async () => {
+    const { palette, followed, read, attention } = await asking();
+    attention.isAttended = () => false;
+    followed[0].onAnswer(ANSWER);
+    assert.deepEqual(read, []);
+    attention.isAttended = () => true;
+    palette._onAttended();
+    assert.deepEqual(read, ['c1']);
+  });
+
+  test('a new question leaves the exchange for a conversation of its own', async () => {
+    const { palette, type, enter, asked, followed } = await asking();
+    palette.enterAskMode();
+    await type('? why');
+    await enter();
+    assert.deepEqual(asked[1], ['ada', 'why']);
+    assert.equal(followed[0].stopped, true);
+    assert.equal(palette.exchange.turns.length, 1);
+  });
+
+  test('a reply that ends without an answer lets the next question through', async () => {
+    const { palette, type, enter, asked, followed } = await asking();
+    followed[0].onEnd();
+    assert.equal(palette.exchange.turns[0].isPending, false);
+    await type('again');
+    await enter();
+    assert.equal(asked.length, 2);
+  });
+
+  test('what the palette cannot draw goes on in Chat', () => {
+    const { palette } = boot();
+    const file = { is_image: false };
+    const image = { is_image: true };
+    assert.equal(palette.isContinuedInChat({ ...ANSWER, attachments: [image] }), false);
+    assert.equal(palette.isContinuedInChat({ ...ANSWER, attachments: [image, file] }), true);
+    assert.equal(palette.isContinuedInChat({ ...ANSWER, interaction: { kind: 'question' } }), true);
   });
 });
 

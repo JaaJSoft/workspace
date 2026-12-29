@@ -937,6 +937,19 @@ class ScheduleToolTests(TestCase):
         self.assertEqual(schedule.recurrence_interval, 2)
         self.assertEqual(schedule.recurrence_unit, "hours")
 
+    def test_scheduling_from_a_temporary_conversation_keeps_it(self):
+        """The message will come in it: it must be there, and listed."""
+        future = (timezone.now() + timedelta(hours=2)).isoformat()
+        for args in ({"at": future}, {"every": "days"}):
+            with self.subTest(args=args):
+                self.conversation.is_temporary = True
+                self.conversation.save(update_fields=["is_temporary"])
+                self._call(
+                    "schedule_message", ScheduleMessageParams(prompt="Hello", **args)
+                )
+                self.conversation.refresh_from_db()
+                self.assertFalse(self.conversation.is_temporary)
+
     def test_a_day_out_of_range_schedules_nothing(self):
         for every, on_day in (
             ("weeks", 7),

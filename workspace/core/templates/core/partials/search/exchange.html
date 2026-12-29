@@ -1,0 +1,94 @@
+{% comment %}
+  What was asked of an assistant from the palette, and its answers, in place of
+  the search.
+  Params:
+  - container_class: CSS classes for a container that scrolls by itself (optional)
+  - size: 'lg' for a taller list (optional)
+  Reads the commandPaletteDropdown() scope it is included in.
+{% endcomment %}
+{% load i18n %}
+{% translate "Working on it..." as working_label %}
+{% if ai_enabled %}
+  <template x-if="inExchange && exchange">
+    <div>
+      <div
+        class="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm"
+      >
+        <button
+          type="button"
+          @click="leaveExchange()"
+          class="btn btn-ghost btn-xs btn-circle shrink-0"
+          title="{% translate 'Back to the search' %}"
+          aria-label="{% translate 'Back to the search' %}"
+        >
+          <i data-lucide="arrow-left" class="w-4 h-4"></i>
+        </button>
+        <user-avatar :user-id="exchange.assistant.id" :username="userDisplayName(exchange.assistant)" size="xs" class="shrink-0"></user-avatar>
+        <span
+          class="min-w-0 flex-1 truncate font-medium"
+          x-text="userDisplayName(exchange.assistant)"
+        ></span>
+        <a
+          :href="`/chat/${exchange.conversation.uuid}`"
+          class="btn btn-ghost btn-xs shrink-0"
+        >
+          {% translate "Open in Chat" %}
+          <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
+        </a>
+      </div>
+      <div
+        class="space-y-5 p-4 {% if size == 'lg' %}max-h-112 overflow-y-auto{% elif not container_class %}max-h-96 overflow-y-auto{% endif %}"
+        role="log"
+      >
+        <template x-for="turn in exchange.turns" :key="turn.uuid">
+          <div data-palette-turn class="scroll-my-4 space-y-2">
+            <p
+              class="text-sm text-base-content/60 whitespace-pre-line wrap-break-word"
+              x-text="turn.question"
+            ></p>
+            <template x-if="turn.isPending">
+              <p class="flex items-center gap-2 text-sm text-base-content/60">
+                <span class="loading loading-dots loading-xs shrink-0 text-primary"></span>
+                <span
+                  class="min-w-0 truncate"
+                  x-text="turn.progress || '{{ working_label|escapejs }}'"
+                ></span>
+              </p>
+            </template>
+            <template x-if="turn.answer">
+              <div class="space-y-2">
+                <div
+                  class="msg-body prose prose-sm max-w-none wrap-break-word"
+                  x-html="turn.answer.body_html"
+                ></div>
+                <template
+                  x-for="image in turn.answer.attachments.filter((a) => a.is_image)"
+                  :key="image.uuid"
+                >
+                  <img
+                    :src="image.content_url"
+                    alt=""
+                    :alt="image.original_name"
+                    class="max-h-64 max-w-full rounded-lg"
+                  />
+                </template>
+                <template x-if="isContinuedInChat(turn.answer)">
+                  <a
+                    :href="`/chat/${exchange.conversation.uuid}`"
+                    class="link link-primary text-sm"
+                  >{% translate "Continue in Chat" %}</a>
+                </template>
+              </div>
+            </template>
+            <template x-if="!turn.isPending && !turn.answer">
+              <p class="text-sm text-base-content/60">{% translate "No answer came. Try again." %}</p>
+            </template>
+          </div>
+        </template>
+        <template x-if="askError">
+          <inline-alert type="error"><span x-text="askError"></span></inline-alert>
+        </template>
+      </div>
+    </div>
+  </template>
+{% endif %}

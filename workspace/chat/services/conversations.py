@@ -24,6 +24,13 @@ def user_conversation_ids(user):
     ).values_list("conversation_id", flat=True)
 
 
+def listed_conversation_ids(user):
+    """``user_conversation_ids`` without the temporary ones: what a list, a
+    search or a count shows. Never an access check: a temporary conversation
+    is its person's to read and to write in."""
+    return user_conversation_ids(user).filter(conversation__is_temporary=False)
+
+
 def held_by(users):
     """A condition on conversations: one of *users* (ids, or a queryset) is in it.
 
@@ -552,6 +559,8 @@ def get_unread_counts(user):
 
     The total leaves out the conversations set to notify of nothing: their
     own count still shows in the list, where the user goes looking for them.
+    A temporary conversation is in no list: its notification alone says it
+    was answered.
     """
     from ..models import ConversationMember
 
@@ -559,6 +568,7 @@ def get_unread_counts(user):
         user=user,
         left_at__isnull=True,
         unread_count__gt=0,
+        conversation__is_temporary=False,
     ).values_list("conversation_id", "unread_count", "notification_level")
 
     conversations = {}
@@ -572,12 +582,12 @@ def get_unread_counts(user):
 
 
 @transaction.atomic
-def start_conversation(user, others, title=""):
+def start_conversation(user, others, title="", is_temporary=False):
     """Start a conversation between *user* and *others*: ``(conversation, created)``.
 
     One other person is a direct message, found again when the two already
     have one; a bot always gets a new one. Several make a group *user* is the
-    admin of.
+    admin of. *is_temporary* is for a bot's alone (``services/temporary.py``).
     """
     from workspace.core.events import emit
 
@@ -589,7 +599,7 @@ def start_conversation(user, others, title=""):
         if not hasattr(other, "bot_profile"):
             return get_or_create_dm(user, other)
         conversation = Conversation.objects.create(
-            kind=Conversation.Kind.DM, created_by=user
+            kind=Conversation.Kind.DM, created_by=user, is_temporary=is_temporary
         )
         ConversationMember.objects.bulk_create(
             [

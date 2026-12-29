@@ -391,8 +391,9 @@ window.chatSseMixin = function chatSseMixin() {
       this._scheduleConversationReload(detail.uuid, { row: false });
     },
 
-    // A group was made with this user in it, by someone else or from
-    // another page: it joins the list before anyone writes in it.
+    // A conversation was made with this user in it, by someone else or from
+    // another page, or a temporary one was kept: it joins the list before
+    // anyone writes in it.
     handleSSEConversationCreated(detail) {
       return this._enteredConversation(detail.uuid);
     },
@@ -657,6 +658,7 @@ window.chatSseMixin = function chatSseMixin() {
         // started this read, an arrival or a message, the answer is from
         // before, and a later arrival reads it again.
         if ((this._departures[convId] || 0) !== departures) return;
+        if (conv.is_temporary) return;
         if (!this.conversations.some(c => c.uuid === conv.uuid)) this.conversations.unshift(conv);
       } catch (e) {
         // The row still shows; only its dot waits for the next page load.

@@ -15,6 +15,11 @@ editor. Everything is off until the administrator sets `AI_API_KEY`.
   may use, with their descriptions. A bot conversation is always one person
   and one bot. Bots cannot join a group, because what a bot finds with one
   member's rights would be shown to all the others.
+- **From any page**: type a question in the search bar (`Ctrl+K` / `Cmd+K`)
+  and press `Ctrl+Enter` / `Cmd+Enter`, or pick *Ask …* under the results. A
+  new conversation opens with the bot you talked to last, the answer already
+  on its way. A leading `?` skips the search and lists every bot you may use;
+  `Enter` then asks the first one.
 - **Every message gets a reply.** While the bot works, its typing bubble
   says what it is doing (searching the web, reading your calendar,
   generating an image). *Cancel* stops it. A reply that failed has a

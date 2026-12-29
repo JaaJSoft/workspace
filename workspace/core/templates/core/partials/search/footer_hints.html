@@ -1,6 +1,6 @@
 {% comment %}
-  Footer of the command palette: keyboard hints, the command-mode switch, the
-  "Mine only" toggle and a close button. Reads the commandPaletteDropdown()
+  Footer of the command palette: keyboard hints, the command and assistant mode
+  switches, the "Mine only" toggle and a close button. Reads the commandPaletteDropdown()
   scope it is included in.
   Params:
   - close_expr: Alpine expression run by the close button (default "close()")
@@ -31,6 +31,18 @@
     <kbd class="kbd kbd-xs">&gt;</kbd>
     {% translate "actions" %}
   </button>
+  {% if ai_enabled %}
+    <button
+      type="button"
+      x-show="canAsk()"
+      @click="enterAskMode()"
+      class="flex items-center gap-1 hover:text-base-content"
+      title="{% translate 'Ask an assistant' %}"
+    >
+      <kbd class="kbd kbd-xs">?</kbd>
+      {% translate "assistant" context "command palette mode" %}
+    </button>
+  {% endif %}
   {% include "core/partials/search/scope_toggle.html" %}
   <button
     type="button"

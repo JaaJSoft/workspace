@@ -21,7 +21,7 @@
 </div>
 
 <div
-  x-show="showResults()"
+  x-show="showResults() && !showEmptyState()"
   class="{{ container_class|default:'overflow-y-auto scroll-smooth' }} {% if size == 'lg' %}max-h-112{% elif not container_class %}max-h-96{% endif %}"
 >
 
@@ -184,18 +184,20 @@
     </template>
 
   </div>
+</div>
 
-  <!-- No results -->
-  <div x-show="showEmptyState()" class="empty-state py-8">
-    <i data-lucide="search-x" class="empty-state-icon"></i>
-    <p class="empty-state-title" x-text="emptyStateMessage()"></p>
-    <button
-      type="button"
-      x-show="showMineOnlyHint()"
-      @click="setMineOnly(false)"
-      class="btn btn-ghost btn-sm text-primary"
-    >
-      {% translate "Search everything" %}
-    </button>
-  </div>
+{% include "core/partials/search/assistants.html" %}
+
+{# Below the assistants, which are the next thing to try. #}
+<div x-show="showResults() && showEmptyState()" class="empty-state py-8">
+  <i data-lucide="search-x" class="empty-state-icon"></i>
+  <p class="empty-state-title" x-text="emptyStateMessage()"></p>
+  <button
+    type="button"
+    x-show="showMineOnlyHint()"
+    @click="setMineOnly(false)"
+    class="btn btn-ghost btn-sm text-primary"
+  >
+    {% translate "Search everything" %}
+  </button>
 </div>

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 12:21+0000\n"
+"POT-Creation-Date: 2026-12-29 17:26+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -437,13 +437,17 @@ msgstr "Passer la visite"
 msgid "Get started"
 msgstr "C’est parti"
 
+#: templates/core/partials/search/assistants.html
+msgid "Assistant"
+msgstr "Assistant"
+
 #: templates/core/partials/search/footer_hints.html
 msgid "navigate"
 msgstr "naviguer"
 
 #: templates/core/partials/search/footer_hints.html
 msgid "select"
-msgstr "sélectionner"
+msgstr "choisir"
 
 #: templates/core/partials/search/footer_hints.html
 msgid "Actions and apps only (Ctrl/Cmd+Shift+K)"
@@ -452,6 +456,15 @@ msgstr "Actions et applications uniquement (Ctrl/Cmd+Maj+K)"
 #: templates/core/partials/search/footer_hints.html
 msgid "actions"
 msgstr "actions"
+
+#: templates/core/partials/search/footer_hints.html
+msgid "Ask an assistant"
+msgstr "Demander à un assistant"
+
+#: templates/core/partials/search/footer_hints.html
+msgctxt "command palette mode"
+msgid "assistant"
+msgstr "assistant"
 
 #: templates/core/partials/search/footer_hints.html
 msgid "Close search results"
@@ -469,7 +482,7 @@ msgstr ""
 
 #: templates/core/partials/search/scope_toggle.html
 msgid "Mine only"
-msgstr "À moi uniquement"
+msgstr "Les miens"
 
 #: templates/core/partials/search/search_results.html
 msgctxt "search match"

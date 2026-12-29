@@ -1,0 +1,64 @@
+{% comment %}
+  The assistants to ask what is typed: the last used one under the results of
+  a search, all of them after a leading "?". Outside the scrolling list, so
+  that it stays in sight under a long one.
+  Params:
+  - size: 'lg' for larger items (optional)
+  Reads the commandPaletteDropdown() scope it is included in.
+{% endcomment %}
+{% load i18n %}
+{% if ai_enabled %}
+  <div
+    x-show="shownAssistants().length > 0"
+    x-cloak
+    :class="showResults() && !showEmptyState() && 'border-t'"
+    class="sticky bottom-0 max-h-96 overflow-y-auto border-base-300 bg-base-100 p-2"
+  >
+    <div
+      class="{% if size == 'lg' %}px-3{% else %}px-2{% endif %} py-2 text-xs font-semibold text-base-content/60 uppercase tracking-wider"
+    >
+      {% translate "Assistant" %}
+    </div>
+    <template x-if="askError">
+      <inline-alert type="error" class="mb-2"><span x-text="askError"></span></inline-alert>
+    </template>
+    <template x-for="(assistant, index) in shownAssistants()" :key="assistant.id">
+      <button
+        type="button"
+        data-palette-item
+        :disabled="asking"
+        @click="askAssistant(assistant)"
+        @mouseenter="activeIndex = assistantsOffset() + index"
+        :class="isAssistantActive(index) ? 'bg-base-300' : 'bg-transparent'"
+        class="flex w-full items-center gap-3 {% if size == 'lg' %}p-3{% else %}p-2{% endif %} hover:bg-base-200 rounded-lg cursor-pointer text-left transition-colors"
+      >
+        <user-avatar :user-id="assistant.id" :username="userDisplayName(assistant)" size="{% if size == 'lg' %}md{% else %}sm{% endif %}" class="shrink-0"></user-avatar>
+        <span class="flex-1 min-w-0">
+          <span
+            class="block {% if size == 'lg' %}text-base{% else %}text-sm{% endif %} font-medium truncate"
+            x-text="askLabel(assistant)"
+          ></span>
+          <span
+            class="block text-xs text-base-content/60 truncate"
+            x-text="question() || assistant.description"
+          ></span>
+        </span>
+        <span
+          x-show="asking && index === 0"
+          class="loading loading-spinner loading-xs shrink-0 text-primary"
+        ></span>
+        <span
+          x-show="!asking && index === 0 && question()"
+          class="hidden sm:flex shrink-0 items-center gap-1"
+          aria-hidden="true"
+        >
+          <kbd
+            x-show="!isAskMode()"
+            class="kbd kbd-xs"
+          >{% if workspace_apple_keyboard %}⌘{% else %}Ctrl{% endif %}</kbd>
+          <kbd class="kbd kbd-xs">⏎</kbd>
+        </span>
+      </button>
+    </template>
+  </div>
+{% endif %}

@@ -231,12 +231,12 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
         self.palette.get_by_title("Back to the answer").click()
         expect(self.turns).to_contain_text("Two things")
 
-        # The arrows reach it too, before the quick actions.
-        self.palette.get_by_role("button", name="Back to the search").click()
-        expect(self.input).to_be_focused()
-        # A row under the pointer is already the selected one.
+        # The arrows reach it too, before the quick actions. Without the pointer,
+        # which selects the row that comes under it.
         self.page.mouse.move(0, 0)
+        self.palette.get_by_role("button", name="Back to the search").press("Enter")
         expect(self.palette.get_by_title("Back to the answer")).to_be_visible()
+        expect(self.input).to_be_focused()
         self.page.keyboard.press("ArrowDown")
         self.page.keyboard.press("Enter")
         expect(self.turns).to_contain_text("Two things")

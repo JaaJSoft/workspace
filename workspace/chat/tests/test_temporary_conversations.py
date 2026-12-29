@@ -15,13 +15,19 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from workspace.ai.models import AgentGoal, BotProfile
-from workspace.chat.models import Conversation, Message, MessageAttachment
+from workspace.chat.models import (
+    Conversation,
+    Message,
+    MessageAttachment,
+    PinnedConversation,
+)
 from workspace.chat.search import search_chat_messages, search_conversations
 from workspace.chat.services.conversations import (
     get_unread_counts,
     start_conversation,
 )
 from workspace.chat.services.message_search import search_messages_qs
+from workspace.chat.services.pins import pin_conversation
 from workspace.chat.services.posting import post_message
 from workspace.chat.services.temporary import RETENTION, keep_conversation
 from workspace.common.tests.media import IsolatedMediaRootMixin
@@ -128,6 +134,18 @@ class TemporaryConversationApiTests(TemporaryConversationMixin, APITestCase):
         self.assertEqual(resp.status_code, 204)
         conversation.refresh_from_db()
         self.assertFalse(conversation.is_temporary)
+
+    def test_one_that_cannot_be_kept_is_not_pinned(self):
+        conversation = self._asked()
+        with (
+            patch(
+                "workspace.chat.services.pins.keep_conversation",
+                side_effect=RuntimeError,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            pin_conversation(self.user, conversation.pk)
+        self.assertFalse(PinnedConversation.objects.exists())
 
 
 class TemporaryConversationIsHiddenTests(TemporaryConversationMixin, TestCase):

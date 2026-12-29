@@ -18,6 +18,8 @@ def pin_conversation(user, conversation_id):
 
     A temporary one is kept: it is pinned to come back to.
     """
+    # First: were it to fail, no pin must be left on one that will be purged.
+    keep_conversation(conversation_id, by=user)
     last = PinnedConversation.objects.filter(owner=user).aggregate(
         last=Max("position")
     )["last"]
@@ -28,7 +30,6 @@ def pin_conversation(user, conversation_id):
         conversation_id=conversation_id,
         defaults={"position": (last or 0) + 1},
     )
-    keep_conversation(conversation_id, by=user)
 
 
 def unpin_conversation(user, conversation_id):

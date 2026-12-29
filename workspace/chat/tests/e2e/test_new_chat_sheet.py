@@ -10,6 +10,8 @@ Skipped unless ``E2E=1`` is set.
 
 from __future__ import annotations
 
+import time
+
 from django.core.cache import cache
 from django.test import override_settings
 from playwright.sync_api import expect
@@ -56,6 +58,34 @@ class NewChatSheetTests(PlaywrightTestCase):
             self.page.wait_for_timeout(hold_ms)
         self.page.mouse.up()
 
+    def _flick_down(self, distance, *, moves=3, frame_ms=16):
+        """Press, move down `distance` px in `moves` moves and release, as if
+        `frame_ms` apart: the browser stamps the events with the times given
+        here, so the speed of the flick is not the machine's."""
+        box = self.box.bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + 10
+        devtools = self.context.new_cdp_session(self.page)
+        pressed_at = time.time()
+
+        def send(event, step, buttons):
+            devtools.send(
+                "Input.dispatchMouseEvent",
+                {
+                    "type": event,
+                    "x": x,
+                    "y": y + distance * min(step, moves) / moves,
+                    "button": "left",
+                    "buttons": buttons,
+                    "clickCount": 1,
+                    "timestamp": pressed_at + step * frame_ms / 1000,
+                },
+            )
+
+        send("mousePressed", 0, 1)
+        for step in range(1, moves + 1):
+            send("mouseMoved", step, 1)
+        send("mouseReleased", moves + 1, 0)
+
     def _box_offset(self):
         return self.page.evaluate(
             "() => new DOMMatrix(getComputedStyle("
@@ -68,7 +98,7 @@ class NewChatSheetTests(PlaywrightTestCase):
         expect(self.sheet).not_to_have_attribute("open", "")
 
     def test_a_short_fast_flick_closes_the_sheet(self):
-        self._drag_down(60, steps=3, frame_ms=0)
+        self._flick_down(60)
 
         expect(self.sheet).not_to_have_attribute("open", "")
 

@@ -1077,10 +1077,12 @@ window.calendarEventsMixin = function calendarEventsMixin() {
             // The answer is the series, which starts at its first occurrence:
             // the panel stays on the one that was open.
             // A rule that names its days or hours may have none there.
-            if (slot) await this.openEventById(saved.uuid, true, slot, true);
+            let superseded = false;
+            if (slot) superseded = await this.openEventById(saved.uuid, true, slot, true) === undefined;
             else this._showInPanel(saved);
-            // The edit may have moved the occurrence, or split the series.
-            this._syncUrl();
+            // The edit may have moved the occurrence, or split the series. The
+            // address is no longer the save's once the panel went on elsewhere.
+            if (!superseded) this._syncUrl();
           }
         } else {
           window.AppAlert?.error(await window.apiErrorFrom(resp, gettext('Could not save.')));

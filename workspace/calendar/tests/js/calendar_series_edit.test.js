@@ -238,3 +238,26 @@ test('an event saved while a back loads another one is not reported as lost', as
   assert.equal(app.showModal, false);
   assert.equal(app.form.title, 'Retro');
 });
+
+test('a save leaves the address alone when a back opens another event before its occurrence is read', async () => {
+  const other = occurrence({ uuid: '0190a2b4-0000-7000-8000-00000000000b', title: 'Retro' });
+  const reads = { [SERIES]: Promise.withResolvers(), [other.uuid]: Promise.withResolvers() };
+  const { app, requests, addresses } = makeApp({
+    opened: occurrence(),
+    part: 'all',
+    answers: { GET: (url) => reads[url.pathname.split('/').at(-1)].promise },
+  });
+  app.openEventById = app.loadEventById;
+
+  const saving = app.saveEvent();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.at(-1).method, 'GET');
+  const restoring = app.openEventById(other.uuid, true, SLOT, true);
+  reads[SERIES].resolve({ ok: true, status: 200, json: async () => occurrence() });
+  await saving;
+  reads[other.uuid].resolve({ ok: true, status: 200, json: async () => other });
+  await restoring;
+
+  assert.equal(app._panelRaw.uuid, other.uuid);
+  assert.deepEqual(addresses, []);
+});

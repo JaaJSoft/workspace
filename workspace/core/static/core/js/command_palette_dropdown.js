@@ -354,11 +354,13 @@ window.commandPaletteDropdown = function () {
     },
 
     // The server stops every reply under way in the conversation, so the next
-    // question waits for it: sent before, its reply could be stopped too.
+    // question waits for it, even past the end of this one: sent before, its
+    // reply could be stopped too.
     async cancelBotResponse() {
       const turn = this._lastTurn();
       if (!turn?.isPending || turn.isCancelled) return;
       turn.isCancelled = true;
+      this.asking = true;
       try {
         await window.chatAssistants.cancel(this.exchange.conversation);
       } catch (error) {
@@ -367,6 +369,8 @@ window.commandPaletteDropdown = function () {
         if (error.response?.status === 409) return;
         this.askError = await window.apiErrorFrom(error.response, gettext('The reply could not be stopped. Try again.'));
         return;
+      } finally {
+        this.asking = false;
       }
       if (!turn.isPending || turn !== this._lastTurn()) return;
       this._stopFollowing?.();

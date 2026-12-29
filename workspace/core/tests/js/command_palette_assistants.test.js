@@ -378,6 +378,24 @@ describe('the answer, in the palette', () => {
     assert.equal(asked.length, 2);
   });
 
+  test('an answer that comes while it is being stopped does not let the next question go early', async () => {
+    let stopped;
+    const { palette, type, enter, asked, followed } = await asking({
+      cancel: () => new Promise((resolve) => { stopped = resolve; }),
+    });
+    const cancelling = palette.cancelBotResponse();
+    followed[0].onAnswer(ANSWER);
+    await type('again');
+    await enter();
+    assert.equal(asked.length, 1);
+
+    stopped();
+    await cancelling;
+    await enter();
+    assert.equal(asked.length, 2);
+    assert.equal(palette.exchange.turns[0].answer, ANSWER);
+  });
+
   test('a reply that could not be stopped is still followed', async () => {
     for (const [status, reason] of [[500, 'The reply could not be stopped. Try again.'], [409, '']]) {
       const { palette, followed } = await asking({

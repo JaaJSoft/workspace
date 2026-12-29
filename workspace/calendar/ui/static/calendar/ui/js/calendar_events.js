@@ -281,9 +281,10 @@ window.calendarEventsMixin = function calendarEventsMixin() {
     },
 
     // Whether the panel still shows *event*: while a request about it was on
-    // its way, the user may have opened another one.
+    // its way, the user may have opened another one. Neither is there while
+    // an event loads.
     _panelShows(event) {
-      return !!this._panelRaw && this._occurrenceKey(this._panelRaw) === this._occurrenceKey(event);
+      return !!event && !!this._panelRaw && this._occurrenceKey(this._panelRaw) === this._occurrenceKey(event);
     },
 
     // Accounts and guests come as two lists; the panel shows them as one.

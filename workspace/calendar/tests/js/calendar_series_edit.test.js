@@ -221,3 +221,20 @@ test('cancelling an edit gives the panel its stored event back', () => {
   assert.equal(app.form.start, '2026-07-15T09:00');
   assert.equal(app.form.all_day, false);
 });
+
+test('an event saved while a back loads another one is not reported as lost', async () => {
+  const other = occurrence({ uuid: '0190a2b4-0000-7000-8000-00000000000b', title: 'Retro', is_recurring: false });
+  const answer = Promise.withResolvers();
+  const { app } = makeApp({ opened: occurrence({ is_recurring: false }), answers: { PATCH: () => answer.promise } });
+  // What openEventById() leaves on the panel until its answer comes.
+  app._panelRaw = null;
+
+  // AppAlert.error throws here, so a save reported as failed rejects.
+  const saving = app.saveEvent();
+  app.openViewPanel(other, true);
+  answer.resolve({ ok: true, status: 200, json: async () => occurrence() });
+  await saving;
+
+  assert.equal(app.showModal, false);
+  assert.equal(app.form.title, 'Retro');
+});

@@ -1,0 +1,311 @@
+'use strict';
+
+// Whatever becomes of a save or a send, the text of a message is on the
+// server or in the browser, and the user is told when it is not where they
+// expect it: a composer closed while its save or its send is out, a save the
+// server refuses, a local copy another message would otherwise overwrite.
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { loadScripts } = require('../../../common/tests/js/loader');
+
+const DRAFTS = '/api/v1/mail/drafts';
+const SEND = '/api/v1/mail/messages/send';
+
+class FormDataStub {
+  append() {}
+}
+
+// A server whose requests wait for `answer(url, body, status)`, oldest first,
+// unless `auto` answers them: true for success, or a (url) => status.
+function setup({ auto = null, signature = '', restore = false, fullStorage = false } = {}) {
+  const store = {};
+  const alerts = [];
+  const confirms = [];
+  const requests = [];
+  const waiting = [];
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  let started = 0;
+
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/uuid.js',
+    'workspace/common/static/ui/js/api_errors.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_signature.js',
+    'workspace/mail/ui/static/mail/ui/js/mail.js',
+    'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
+  ], {
+    crypto: globalThis.crypto,
+    FormData: FormDataStub,
+    localStorage: {
+      setItem(key, value) {
+        if (fullStorage) throw new Error('QuotaExceededError');
+        store[key] = String(value);
+      },
+      getItem: (key) => (key in store ? store[key] : null),
+      removeItem(key) { delete store[key]; },
+    },
+    AppDialog: { confirm: (options) => { confirms.push(options); return Promise.resolve(restore); } },
+    AppAlert: { error: (message, options) => alerts.push({ message, title: options.title }) },
+    document: { getElementById: () => dialog },
+  });
+
+  const response = (url, method, status, body) => {
+    if (status === 0) return Promise.reject(new TypeError('Failed to fetch'));
+    const answered = status === 202 ? { uuid: `md-${started += 1}`, copy: null } : body;
+    return Promise.resolve({
+      ok: status < 400,
+      status,
+      json: () => (status === 204 ? Promise.reject(new SyntaxError('empty')) : Promise.resolve(answered)),
+    });
+  };
+
+  const app = {
+    compose: ctx._defaultCompose(),
+    accounts: [{ uuid: 'acct-1', email: 'me@example.com', signature }],
+    showCcBcc: false,
+    _autocomplete: {},
+    messages: [],
+    messageDetail: null,
+    folders: {},
+    _fetch(url, { method = 'GET', body } = {}) {
+      requests.push({ url, method, body });
+      const success = url.startsWith(DRAFTS) && method !== 'DELETE' ? 202 : 204;
+      if (auto || method === 'DELETE') {
+        const status = typeof auto === 'function' ? auto(url) || success : success;
+        return response(url, method, status, {});
+      }
+      return new Promise((resolve) => {
+        waiting.push({ url, settle: (status, data) => resolve(response(url, method, status ?? success, data)) });
+      });
+    },
+    appendAttachmentsTo() {},
+    clearAttachments() {},
+    ...ctx.mailComposeMixin(),
+  };
+  for (const key of Object.keys(app)) {
+    if (typeof app[key] === 'function') app[key] = app[key].bind(app);
+  }
+
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  return {
+    app, alerts, confirms, requests, store, dialog, settled,
+    async answer(url, status, data = {}) {
+      await settled();
+      const index = waiting.findIndex((request) => request.url.startsWith(url));
+      assert.notEqual(index, -1, `no request waiting on ${url}`);
+      waiting.splice(index, 1)[0].settle(status, data);
+      await settled();
+    },
+    saves: () => requests.filter((r) => r.url.startsWith(DRAFTS) && ['POST', 'PUT'].includes(r.method)),
+  };
+}
+
+async function write(app, subject, to = ['bob@example.com']) {
+  await app.showCompose({ to, subject, body: `${subject} body` });
+  return app.compose;
+}
+
+test('closing an untouched signed message saves nothing and offers nothing', async () => {
+  const { app, confirms, saves, store } = setup({ auto: true, signature: 'Me' });
+
+  await app.showCompose();
+  assert.equal(app.compose.body, '\n-- \nMe\n');
+  await app.closeCompose();
+  await app.showCompose();
+
+  assert.deepEqual(saves(), []);
+  assert.deepEqual(store, {});
+  assert.equal(confirms.length, 0);
+});
+
+test('a line written above the signature is saved', async () => {
+  const { app, saves } = setup({ auto: true, signature: 'Me' });
+  await app.showCompose();
+  app.compose.body = `Hello${app.compose.body}`;
+
+  await app.closeCompose();
+
+  assert.equal(saves().length, 1);
+});
+
+test('closing while a save is out stores the final text', async () => {
+  const { app, answer, saves } = setup();
+  await write(app, 'Numbers');
+  app._saveDraft();
+  app.compose.body = 'The last words';
+
+  const closing = app.closeCompose();
+  await answer(DRAFTS);
+  await answer(DRAFTS);
+  await closing;
+
+  assert.deepEqual(saves().map((r) => [r.method, r.body.body_text]), [
+    ['POST', 'Numbers body'],
+    ['PUT', 'The last words'],
+  ]);
+});
+
+test('discarding during that close stores nothing more', async () => {
+  const { app, answer, saves, requests, store } = setup();
+  await write(app, 'Numbers');
+  app._saveDraft();
+  app.compose.body = 'The last words';
+
+  const closing = app.closeCompose();
+  const discarding = app.discardCompose();
+  await answer(DRAFTS);
+  await Promise.all([closing, discarding]);
+
+  assert.equal(saves().length, 1);
+  assert.deepEqual(requests.filter((r) => r.method === 'DELETE').map((r) => r.url), [`${DRAFTS}/md-1`]);
+  assert.deepEqual(store, {});
+});
+
+for (const [name, status, body, problem] of [
+  ['refuses', 409, { detail: 'The account has no Drafts folder.' }, 'The account has no Drafts folder.'],
+  ['does not answer', 0, {}, 'Draft not saved'],
+]) {
+  test(`a draft the server ${name} is reported once on close and kept`, async () => {
+    const { app, answer, alerts, dialog } = setup();
+    await write(app, 'Numbers');
+
+    const closing = app.closeCompose();
+    app.closeCompose();
+    await answer(DRAFTS, status, body);
+    await closing;
+
+    assert.equal(dialog.open, false);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].title, problem);
+    assert.match(alerts[0].message, /kept in this browser/);
+    assert.equal(app._getLocalStorageDraft().subject, 'Numbers');
+  });
+}
+
+test('a draft neither the server nor the browser takes stays on screen', async () => {
+  const { app, dialog } = setup({ auto: () => 409, fullStorage: true });
+  const written = await write(app, 'Numbers');
+
+  await app.closeCompose();
+
+  assert.equal(dialog.open, true);
+  assert.equal(app.compose, written);
+  assert.equal(written.error, 'Draft not saved');
+});
+
+test('an unsaved draft outlives the messages sent, closed and discarded after it', async () => {
+  let refuse = true;
+  const { app, confirms } = setup({ auto: (url) => (refuse && url === DRAFTS ? 409 : null), restore: true });
+  await write(app, 'Lost?');
+  await app.closeCompose();
+  refuse = false;
+
+  await write(app, 'Sent');
+  await app.sendEmail();
+  await write(app, 'Closed');
+  await app.closeCompose();
+  await write(app, 'Discarded');
+  await app.discardCompose();
+  await app.showCompose();
+
+  assert.equal(confirms.length, 1);
+  assert.equal(app.compose.subject, 'Lost?');
+
+  await app.sendEmail();
+  assert.equal(app._getLocalStorageDraft(), null, 'sent, there is nothing left to restore');
+});
+
+test('an unsaved draft does not expire, a copy of a stored one does', async () => {
+  for (const [status, expected] of [[409, 'Numbers'], [null, undefined]]) {
+    const { app, store } = setup({ auto: () => status });
+    await write(app, 'Numbers');
+    await app.closeCompose();
+    const [copy] = JSON.parse(store.mail_compose_draft);
+    copy.saved_at -= 2 * 86400000;
+    store.mail_compose_draft = JSON.stringify([copy]);
+
+    assert.equal(app._getLocalStorageDraft()?.subject, expected);
+  }
+});
+
+test('refusing to restore a draft drops that one', async () => {
+  const { app, store } = setup({ auto: () => 409 });
+  await write(app, 'Numbers');
+  await app.closeCompose();
+
+  await app.showCompose();
+
+  assert.equal(app.compose.subject, '');
+  assert.deepEqual(store, {});
+});
+
+test('a draft written from the account of somebody else is not offered', async () => {
+  const { app } = setup({ auto: () => 409 });
+  await write(app, 'Numbers');
+  await app.closeCompose();
+
+  app.accounts = [{ uuid: 'acct-2', email: 'other@example.com', signature: '' }];
+
+  assert.equal(app._getLocalStorageDraft(), null);
+});
+
+test('a send that fails after its composer closed saves the message and says so', async () => {
+  const { app, answer, alerts, dialog, saves } = setup();
+  await write(app, 'Numbers');
+
+  const sending = app.sendEmail();
+  await app.closeCompose();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(saves(), []);
+  await answer(SEND, 502, { detail: 'Failed to send email' });
+  await answer(DRAFTS);
+  await sending;
+
+  assert.deepEqual(saves().map((r) => r.body.subject), ['Numbers']);
+  assert.deepEqual(alerts, [{ message: 'Your message is in your drafts.', title: 'Failed to send email' }]);
+});
+
+test('with the network gone the message closed while sending stays in the browser', async () => {
+  const { app, alerts, answer } = setup();
+  await write(app, 'Numbers');
+
+  const sending = app.sendEmail();
+  await app.closeCompose();
+  await answer(SEND, 0);
+  await answer(DRAFTS, 0);
+  await sending;
+
+  assert.equal(alerts[0].title, 'Failed to send email');
+  assert.match(alerts[0].message, /kept in this browser/);
+  assert.equal(app._getLocalStorageDraft().subject, 'Numbers');
+});
+
+test('a message closed while sending is not offered before its outcome, nor once sent', async () => {
+  const { app, answer, alerts, confirms, store } = setup();
+  await write(app, 'Numbers');
+
+  const sending = app.sendEmail();
+  await app.closeCompose();
+  assert.equal(JSON.parse(store.mail_compose_draft).length, 1, 'kept in case the page goes');
+  await app.showCompose();
+  assert.equal(confirms.length, 0);
+  await answer(SEND);
+  await sending;
+
+  assert.deepEqual(store, {});
+  assert.deepEqual(alerts, []);
+});
+
+test('a message discarded while sending is not brought back by a failed send', async () => {
+  const { app, answer, alerts, saves, store } = setup();
+  await write(app, 'Numbers');
+
+  const sending = app.sendEmail();
+  await app.discardCompose();
+  await answer(SEND, 502);
+  await sending;
+
+  assert.deepEqual(saves(), []);
+  assert.deepEqual(alerts, []);
+  assert.deepEqual(store, {});
+});

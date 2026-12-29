@@ -54,6 +54,7 @@ const ctx = loadScripts([
   'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
 ], {
   localStorage: localStorageStub,
+  crypto: globalThis.crypto,
   _defaultCompose,
   _parseEmails,
   FormData: FormDataStub,
@@ -208,6 +209,7 @@ test('a send that fails reports on its own composer, not the one opened meanwhil
   const sentComposer = app.compose;
 
   const sending = app.sendEmail();
+  app.discardCompose();
   const next = replaceComposer(app);
   answer({ detail: 'Account not found' }, false);
   await sending;

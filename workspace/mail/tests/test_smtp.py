@@ -9,6 +9,7 @@ from django.test import TestCase
 
 from workspace.mail.services.smtp import (
     SMTP_TIMEOUT,
+    DeliveryUnknown,
     _transmit,
     build_draft_message,
     connect_smtp,
@@ -328,6 +329,11 @@ class TestSmtpConnectionTests(TestCase):
         mock_server.quit.assert_called_once()
 
     @patch("workspace.mail.services.smtp.connect_smtp")
+    def test_a_quit_without_an_answer_is_a_success(self, mock_connect):
+        mock_connect.return_value.quit.side_effect = smtplib.SMTPServerDisconnected()
+        self.assertEqual(test_smtp_connection(MagicMock()), (True, None))
+
+    @patch("workspace.mail.services.smtp.connect_smtp")
     def test_failure(self, mock_connect):
         mock_connect.side_effect = Exception("Connection refused")
         success, err = test_smtp_connection(MagicMock())
@@ -417,6 +423,48 @@ class SendEmailTests(TestCase):
 
         self.assertTrue(file.closed)
         self.assertTrue(server.quit_called)
+
+    @patch("workspace.mail.services.smtp.connect_smtp")
+    def test_a_quit_without_an_answer_does_not_undo_the_send(self, mock_connect):
+        for error in (
+            smtplib.SMTPServerDisconnected("Connection unexpectedly closed"),
+            TimeoutError("timed out"),
+        ):
+            with self.subTest(error=error):
+                server = RecordingSMTP()
+                server.quit = MagicMock(side_effect=error)
+                server.close = MagicMock()
+                mock_connect.return_value = server
+
+                with send_email(
+                    self._make_account(), to=["bob@example.com"], subject="Hi"
+                ) as message:
+                    self.assertIn(b"Subject: Hi", message.outgoing().read())
+
+                self.assertEqual(server.transactions, 1)
+                server.close.assert_called_once()
+
+    @patch("workspace.mail.services.smtp.connect_smtp")
+    def test_a_quit_without_an_answer_does_not_hide_the_refusal(self, mock_connect):
+        server = RecordingSMTP()
+        server.mail = MagicMock(return_value=(550, b"Sender rejected"))
+        server.quit = MagicMock(side_effect=smtplib.SMTPServerDisconnected("gone"))
+        server.close = MagicMock()
+        mock_connect.return_value = server
+
+        with self.assertRaises(smtplib.SMTPSenderRefused):
+            send_email(self._make_account(), to=["bob@example.com"], subject="Hi")
+
+    @patch("workspace.mail.services.smtp.connect_smtp")
+    def test_a_lost_reply_to_the_data_leaves_the_outcome_unknown(self, mock_connect):
+        server = RecordingSMTP()
+        server.getreply = MagicMock(side_effect=smtplib.SMTPServerDisconnected("gone"))
+        server.quit = MagicMock(side_effect=smtplib.SMTPServerDisconnected("gone"))
+        server.close = MagicMock()
+        mock_connect.return_value = server
+
+        with self.assertRaises(DeliveryUnknown):
+            send_email(self._make_account(), to=["bob@example.com"], subject="Hi")
 
 
 class TransmitTests(TestCase):

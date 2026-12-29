@@ -110,7 +110,9 @@ class MailSendView(_ComposeView):
         description=(
             "Answers 204 once the server of the account took it. The copy "
             "kept in the Sent folder arrives with the next sync; one that "
-            "did not land there is not a failed send."
+            "did not land there is not a failed send. The 502 of a server that "
+            "took the message and dropped the connection before confirming it "
+            "says so: that message may have been sent."
         ),
         responses={204: None},
     )
@@ -121,6 +123,7 @@ class MailSendView(_ComposeView):
         account = data["account"]
 
         from ..services.sending import deliver_email
+        from ..services.smtp import DeliveryUnknown
 
         attachments, handles = _outgoing_attachments(
             request.user,
@@ -141,6 +144,18 @@ class MailSendView(_ComposeView):
                 attachments=attachments,
                 reply_message_id=data["in_reply_to"],
             )
+        except DeliveryUnknown as error:
+            logger.error(
+                "Unconfirmed email from %s: %s",
+                scrub(account.email),
+                scrub(str(error)),
+            )
+            raise BadGateway(
+                _(
+                    "The mail server did not confirm the message: it may have "
+                    "been sent. Check before sending it again."
+                )
+            ) from None
         except Exception as error:
             # logger.error and scrub() rather than logger.exception: the
             # traceback would carry what the server answered, raw.

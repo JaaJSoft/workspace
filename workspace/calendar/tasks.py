@@ -33,7 +33,7 @@ def send_ics_reply(event_id, user_id, response_status, answered_at):
     from workspace.calendar.models import Event, EventMember
     from workspace.calendar.services.ics_builder import build_reply
     from workspace.calendar.services.invitations import mark_reply_sent, owed_reply
-    from workspace.mail.services.smtp import connect_smtp
+    from workspace.mail.services.smtp import connect_smtp, hang_up
     from workspace.users.services.settings import get_user_language
 
     User = get_user_model()
@@ -93,7 +93,7 @@ def send_ics_reply(event_id, user_id, response_status, answered_at):
     try:
         server.sendmail(account.email, [event.external_organizer], msg.as_bytes())
     finally:
-        server.quit()
+        hang_up(server)
     mark_reply_sent(event_id, user_id, answered_at)
 
 

@@ -27,7 +27,7 @@ from workspace.mail.ai_tools import (
     SendEmailParams,
 )
 from workspace.mail.models import MailAccount, MailDraft, MailFolder, MailMessage
-from workspace.mail.services.smtp import SentMessage
+from workspace.mail.services.smtp import DeliveryUnknown, SentMessage
 from workspace.mail.tests.imap_fake import FakeImapClient, fake_imap
 
 User = get_user_model()
@@ -529,6 +529,17 @@ class SendEmailTests(MailComposeToolsTestCase):
         ):
             result = self._send(SendEmailParams(confirmation_token=token), bot, {})
         self.assertIn("did not complete the send", result)
+
+    def test_an_unconfirmed_send_is_not_reported_as_unsent(self):
+        bot = self._bot(can_send_email=True)
+        token = self._asked(bot)
+        with patch(
+            "workspace.mail.services.smtp.send_email",
+            side_effect=DeliveryUnknown("no reply"),
+        ):
+            result = self._send(SendEmailParams(confirmation_token=token), bot, {})
+        self.assertIn("may or may not have been sent", result)
+        self.assertNotIn("Nothing was changed", result)
 
     def test_a_pending_question_defers_the_confirmation(self):
         # The round halts on the question the user can actually see, and

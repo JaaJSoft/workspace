@@ -48,6 +48,7 @@ const ctx = loadScripts([
   'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
 ], {
   localStorage: localStorageStub,
+  crypto: globalThis.crypto,
   _defaultCompose,
   _parseEmails: (v) => (Array.isArray(v) ? v.filter(Boolean) : []),
   FormData: FormDataStub,

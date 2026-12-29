@@ -53,6 +53,7 @@ const ctx = loadScripts([
   'workspace/mail/ui/static/mail/ui/js/mail_compose.js',
 ], {
   localStorage: localStorageStub,
+  crypto: globalThis.crypto,
   _defaultCompose,
   _parseEmails,
   // AppDialog and document are only touched inside showCompose / closeCompose,

@@ -6,7 +6,8 @@ the send as a whole.
 """
 
 import uuid
-from unittest.mock import patch
+from smtplib import SMTPServerDisconnected
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -15,7 +16,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.files.services import tree
-from workspace.mail.models import MailAccount
+from workspace.mail.models import MailAccount, MailFolder
 from workspace.mail.tests.smtp_recorder import RecordingSMTP
 
 User = get_user_model()
@@ -183,6 +184,35 @@ class SendPickedFilesTests(APITestCase):
 
         self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
         self.assertEqual(resp.data, {"detail": "Failed to send email"})
+
+    def test_a_server_that_never_confirms_says_the_outcome_is_unknown(
+        self, mock_connect, append, _sync
+    ):
+        server = RecordingSMTP()
+        server.getreply = MagicMock(side_effect=SMTPServerDisconnected("gone"))
+        mock_connect.return_value = server
+
+        resp = self._send([])
+
+        self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertIn("may have been sent", resp.data["detail"])
+        append.assert_not_called()
+
+    def test_a_server_gone_before_the_quit_reply_answers_sent(
+        self, mock_connect, append, _sync
+    ):
+        MailFolder.objects.create(
+            account=self.account, name="Sent", display_name="Sent", folder_type="sent"
+        )
+        server = RecordingSMTP()
+        server.quit = MagicMock(side_effect=SMTPServerDisconnected("gone"))
+        server.close = MagicMock()
+        mock_connect.return_value = server
+
+        resp = self._send([])
+
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+        append.assert_called_once()
 
     @override_settings(MAIL_MAX_ATTACHMENTS_SIZE=20 * 1024 * 1024)
     def test_attachments_over_the_limit_are_refused_up_front(

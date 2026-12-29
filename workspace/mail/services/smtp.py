@@ -27,6 +27,11 @@ logger = logging.getLogger(__name__)
 SMTP_TIMEOUT = 30
 
 
+class DeliveryUnknown(Exception):
+    """The server was handed the whole message and never said whether it took
+    it: it may be on its way, and sending it again may send it twice."""
+
+
 class GuardedSMTP(smtplib.SMTP):
     """smtplib on a socket that only dials an address mail may connect to.
 
@@ -78,6 +83,18 @@ def connect_smtp(account):
     return server
 
 
+def hang_up(server):
+    """End the session of `connect_smtp`, whatever the server makes of it.
+
+    The outcome of a send is settled by the reply to its DATA: a QUIT that
+    gets no answer takes nothing back, and must not hide why a send failed.
+    """
+    try:
+        server.quit()
+    except smtplib.SMTPException, OSError:
+        server.close()
+
+
 def _authenticate_xoauth2(server, account):
     from workspace.mail.services.oauth2 import get_valid_access_token
 
@@ -100,8 +117,7 @@ def test_smtp_connection(account):
     """Test SMTP connectivity. Returns (success, error_message); a server
     mail may not connect to raises ``UnsafeUrl`` instead."""
     try:
-        server = connect_smtp(account)
-        server.quit()
+        hang_up(connect_smtp(account))
         return True, None
     except UnsafeUrl:
         raise
@@ -387,6 +403,7 @@ def send_email(
     """Send an email through the account's SMTP server.
 
     Returns the open `SentMessage` for the caller to archive, then close.
+    Raises `DeliveryUnknown` when the server took the bytes and never answered.
     The message goes through a temporary file rather than memory: its
     attachments can weigh hundreds of MB, and the web worker is shared.
     """
@@ -419,7 +436,7 @@ def send_email(
         try:
             _transmit(server, account.email, to + cc + bcc, message.outgoing())
         finally:
-            server.quit()
+            hang_up(server)
     except BaseException:
         file.close()
         raise
@@ -475,7 +492,10 @@ def _transmit(server, sender, recipients, stream):
         buffer += _CRLF
     buffer += b"." + _CRLF
     server.send(bytes(buffer))
-    code, resp = server.getreply()
+    try:
+        code, resp = server.getreply()
+    except (smtplib.SMTPException, OSError) as error:
+        raise DeliveryUnknown("No reply to the end of the message") from error
     if code != 250:
         raise smtplib.SMTPDataError(code, resp)
     return refused

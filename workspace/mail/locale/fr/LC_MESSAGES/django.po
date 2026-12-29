@@ -505,6 +505,10 @@ msgstr "Rédiger avec l’IA"
 msgid "Draft saved"
 msgstr "Brouillon enregistré"
 
+#: ui/templates/mail/ui/partials/compose_dialog.html
+msgid "Draft not saved"
+msgstr "Brouillon non enregistré"
+
 #: ui/templates/mail/ui/partials/contact_card.html
 #, python-format
 msgid "Workspace account &middot; @%(username)s"
@@ -1219,6 +1223,14 @@ msgstr "Le contenu du fichier « %(name)s » n’est pas disponible."
 #: views/compose.py
 msgid "Failed to send email"
 msgstr "Échec de l’envoi de l’e-mail"
+
+#: views/compose.py
+msgid ""
+"The mail server did not confirm the message: it may have been sent. Check "
+"before sending it again."
+msgstr ""
+"Le serveur de messagerie n’a pas confirmé le message : il a peut-être été "
+"envoyé. Vérifiez avant de le renvoyer."
 
 #: views/compose.py
 msgid "Nothing was saved into this draft yet."

@@ -7,6 +7,8 @@ window.mailComposeMixin = function mailComposeMixin() {
     // Bumped by every compose that starts: a reply still loading opens only
     // if nothing else was started while it loaded.
     _composeSession: 0,
+    // Browser copies of the messages being sent: not offered to restore.
+    _sendingCopies: [],
 
     async showCompose(defaults = {}) {
       this._composeSession++;
@@ -25,7 +27,7 @@ window.mailComposeMixin = function mailComposeMixin() {
       // If no defaults (fresh compose), check localStorage for a saved draft
       if (!defaults.replaces && (!defaults.to || (Array.isArray(defaults.to) && !defaults.to.length)) && !defaults.subject && !defaults.body) {
         const saved = this._getLocalStorageDraft();
-        if (saved && ((saved.to && saved.to.length) || saved.subject || saved.body)) {
+        if (saved && this._hasComposeContent(saved)) {
           const restore = await AppDialog.confirm({
             title: gettext('Restore draft'),
             message: gettext('You have an unsaved draft. Would you like to restore it?'),
@@ -46,12 +48,13 @@ window.mailComposeMixin = function mailComposeMixin() {
             this.compose.is_reply = saved.is_reply || false;
             this.compose.in_reply_to = saved.in_reply_to || null;
             this.compose._sigBlock = saved._sigBlock || '';
+            this.compose._copyId = saved._copyId;
             this.compose.mail_attachments = saved.mail_attachments || [];
             if (saved.account) this.compose.account = saved.account;
             if (saved.cc?.length || saved.bcc?.length) this.showCcBcc = true;
             restored = true;
           } else {
-            this._clearLocalStorageDraft();
+            this._clearLocalStorageDraft(saved);
           }
         }
       }
@@ -74,11 +77,28 @@ window.mailComposeMixin = function mailComposeMixin() {
       // typed there.
       this._commitPendingRecipients();
       const closing = this.compose;
+      if (closing.closing) return;
+      closing.closing = true;
       if (closing._saveTimer) clearTimeout(closing._saveTimer);
-      if (this._hasComposeContent()) {
-        await this._saveDraft();
-      } else {
-        this._clearLocalStorageDraft();
+      let stored = true;
+      if (!this._hasComposeContent(closing)) {
+        this._clearLocalStorageDraft(closing);
+      } else if (!closing.sending) {
+        stored = await this._saveLatest(closing);
+      }
+      if (closing._discarded) return;
+      if (closing.sending) {
+        // sendEmail takes over: it saves the draft if the send fails. The
+        // copy is for a page that does not live until then.
+        this._saveComposeToLocalStorage(closing);
+      } else if (!stored) {
+        const kept = this._saveComposeToLocalStorage(closing);
+        if (!kept && this.compose === closing) {
+          closing.error = closing.save_error;
+          closing.closing = false;
+          return;
+        }
+        this._reportKept(closing.save_error, { stored, kept });
       }
       // The browser closes the dialog by itself on a second Escape: another
       // message may have been started while the save was out.
@@ -92,13 +112,14 @@ window.mailComposeMixin = function mailComposeMixin() {
     // autosave already stored on the server is deleted.
     async discardCompose() {
       const discarded = this.compose;
+      discarded._discarded = true;
       if (discarded._saveTimer) clearTimeout(discarded._saveTimer);
       document.getElementById('mail-compose-dialog').close();
       this.compose = _defaultCompose();
       this.clearAttachments();
       // An autosave still in flight would store the draft after this point.
       if (discarded._savePromise) await discarded._savePromise;
-      this._clearLocalStorageDraft();
+      this._clearLocalStorageDraft(discarded);
       await this._deleteDraft(discarded);
     },
 
@@ -355,6 +376,8 @@ window.mailComposeMixin = function mailComposeMixin() {
       const sent = this.compose;
       sent.sending = true;
       sent.error = '';
+      const copyId = this._localCopyId(sent);
+      this._sendingCopies.push(copyId);
 
       const formData = new FormData();
       formData.append('account', sent.account);
@@ -388,8 +411,8 @@ window.mailComposeMixin = function mailComposeMixin() {
           const listMsg = this.messages.find(answered);
           if (listMsg) listMsg.is_answered = true;
           if (answered(this.messageDetail)) this.messageDetail.is_answered = true;
+          this._clearLocalStorageDraft(sent);
           if (this.compose === sent) {
-            this._clearLocalStorageDraft();
             document.getElementById('mail-compose-dialog').close();
             this.compose = _defaultCompose();
             this.clearAttachments();
@@ -406,28 +429,60 @@ window.mailComposeMixin = function mailComposeMixin() {
       } finally {
         sent.sending = false;
       }
+      if (sent.error && this.compose !== sent && !sent._discarded) {
+        await this._keepUnsent(sent);
+      }
+      this._sendingCopies = this._sendingCopies.filter(id => id !== copyId);
+    },
+
+    // The send of a composer closed since failed: its dialog is not there to
+    // say so, nor to hold the message.
+    async _keepUnsent(sent) {
+      const stored = await this._saveDraft(sent);
+      const kept = stored || this._saveComposeToLocalStorage(sent);
+      this._reportKept(sent.error, { stored, kept });
+    },
+
+    // What went wrong with a message no longer on screen, and where to find
+    // it. Stays until dismissed: it may appear behind another composer.
+    _reportKept(problem, { stored, kept }) {
+      let where = '';
+      if (stored) where = gettext('Your message is in your drafts.');
+      else if (kept) where = gettext('Your message is kept in this browser. Start a new one to restore it.');
+      if (where) AppAlert.error(where, { title: problem, duration: 0 });
+      else AppAlert.error(problem, { duration: 0 });
     },
 
     // ----- Drafts -----
-    _hasComposeContent() {
-      const c = this.compose;
-      return !!(c.to.length || c.cc.length || c.bcc.length || c.subject || c.body
-        || c.mail_attachments.length);
+    // The signature a new message opens with is not something written.
+    _hasComposeContent(c = this.compose) {
+      return !!(c.to.length || c.cc.length || c.bcc.length || c.subject
+        || (c.body && c.body !== c._sigBlock) || c.mail_attachments.length);
     },
 
     _scheduleDraftSave() {
-      if (this.compose._saveTimer) clearTimeout(this.compose._saveTimer);
-      if (!this._hasComposeContent()) return;
-      this.compose._saveTimer = setTimeout(() => this._saveDraft(), 30000);
+      const draft = this.compose;
+      if (draft._saveTimer) clearTimeout(draft._saveTimer);
+      if (!this._hasComposeContent(draft)) return;
+      draft._saveTimer = setTimeout(() => this._saveDraft(draft), 30000);
+    },
+
+    // A save already out stores what the composer held when it started.
+    async _saveLatest(draft) {
+      if (draft.saving) await draft._savePromise;
+      return this._saveDraft(draft);
     },
 
     // Bound to the compose it started from: the dialog may be closed or
     // discarded, and this.compose replaced, before the server answers.
-    _saveDraft() {
-      const draft = this.compose;
-      if (draft.saving || draft.sending) return draft._savePromise;
-      if (!this._hasComposeContent()) return Promise.resolve();
-      if (draft._savedFingerprint === this._composeFingerprint(draft)) return Promise.resolve();
+    // Resolves to false when the server does not hold the draft.
+    _saveDraft(draft = this.compose) {
+      if (draft.saving || draft.sending) return draft._savePromise || Promise.resolve(false);
+      if (draft._discarded || !this._hasComposeContent(draft)) return Promise.resolve(true);
+      if (this._isOnServer(draft)) {
+        draft.save_error = '';
+        return Promise.resolve(true);
+      }
 
       draft.saving = true;
       draft._savePromise = this._writeDraft(draft).finally(() => {
@@ -445,10 +500,14 @@ window.mailComposeMixin = function mailComposeMixin() {
       ]);
     },
 
+    _isOnServer(draft) {
+      return draft._savedFingerprint === this._composeFingerprint(draft);
+    },
+
     async _writeDraft(draft) {
       // What this save stores, as it was when it started: the composer stays
       // editable while the request is out.
-      const stored = {
+      const content = {
         account: draft.account,
         to: [...draft.to],
         cc: [...draft.cc],
@@ -459,22 +518,23 @@ window.mailComposeMixin = function mailComposeMixin() {
       };
       const sentAttachments = draft.mail_attachments.map(a => a.uuid);
       const payload = {
-        account: stored.account,
-        to: stored.to,
-        cc: stored.cc,
-        bcc: stored.bcc,
-        subject: stored.subject,
-        body_text: stored.body,
+        account: content.account,
+        to: content.to,
+        cc: content.cc,
+        bcc: content.bcc,
+        subject: content.subject,
+        body_text: content.body,
         attachments: sentAttachments,
       };
-      if (stored.in_reply_to) payload.in_reply_to = stored.in_reply_to;
+      if (content.in_reply_to) payload.in_reply_to = content.in_reply_to;
       // A draft stays on the account it was started on: one moved to another
       // account starts another draft there, and the server deletes the first
       // once the new one is in its Drafts folder.
-      const moved = draft.draft && draft.draft_account !== stored.account
+      const moved = draft.draft && draft.draft_account !== content.account
         ? draft.draft
         : null;
 
+      let stored = false;
       try {
         let res = null;
         if (draft.draft && !moved) {
@@ -500,17 +560,22 @@ window.mailComposeMixin = function mailComposeMixin() {
           const data = await res.json();
           if (data.copy) this._closeDraftReader(data.copy.uuid);
           draft.draft = data.uuid;
-          draft.draft_account = stored.account;
+          draft.draft_account = content.account;
           draft.replaces = null;
           draft.last_saved = Date.now();
-          draft._savedFingerprint = this._composeFingerprint(stored, sentAttachments);
+          draft._savedFingerprint = this._composeFingerprint(content, sentAttachments);
+          draft.save_error = '';
+          stored = true;
+        } else {
+          draft.save_error = await window.apiErrorFrom(res, gettext('Draft not saved'));
         }
       } catch (e) {
-        // Silent fail - save to localStorage as fallback
+        draft.save_error = gettext('Draft not saved');
       }
 
-      // Always save to localStorage as fallback
+      // Kept in the browser too: the server only queued it for the mailbox.
       this._saveComposeToLocalStorage(draft);
+      return stored;
     },
 
     // The reader still shows a draft that a save or a send has deleted.
@@ -520,44 +585,69 @@ window.mailComposeMixin = function mailComposeMixin() {
       }
     },
 
-    _saveComposeToLocalStorage(draft = this.compose) {
+    // ----- Copies kept in the browser -----
+    // A copy the server does not hold is the only one there is: it stays
+    // until its composer is sent, saved or discarded, or its restore
+    // refused. One the server holds makes way for the next composer's.
+    _localCopyId(draft) {
+      if (!draft._copyId) draft._copyId = newUuid();
+      return draft._copyId;
+    },
+
+    _localCopies() {
       try {
-        const data = {
-          account: draft.account,
-          to: draft.to,
-          cc: draft.cc,
-          bcc: draft.bcc,
-          subject: draft.subject,
-          body: draft.body,
-          replaces: draft.replaces,
-          draft: draft.draft,
-          draft_account: draft.draft_account,
-          is_reply: draft.is_reply,
-          in_reply_to: draft.in_reply_to,
-          _sigBlock: draft._sigBlock,
-          mail_attachments: draft.mail_attachments,
-          saved_at: Date.now(),
-        };
-        localStorage.setItem('mail_compose_draft', JSON.stringify(data));
+        const copies = JSON.parse(localStorage.getItem('mail_compose_draft'));
+        if (!Array.isArray(copies)) return [];
+        // Expire after 24h
+        return copies.filter(c => !c.on_server || Date.now() - c.saved_at <= 86400000);
+      } catch (e) { return []; }
+    },
+
+    _otherUnsavedCopies(draft) {
+      const id = this._localCopyId(draft);
+      return this._localCopies().filter(c => !c.on_server && c._copyId !== id);
+    },
+
+    // False when the browser refuses it (storage full or blocked).
+    _saveComposeToLocalStorage(draft = this.compose) {
+      const copy = {
+        _copyId: this._localCopyId(draft),
+        on_server: this._isOnServer(draft),
+        account: draft.account,
+        to: draft.to,
+        cc: draft.cc,
+        bcc: draft.bcc,
+        subject: draft.subject,
+        body: draft.body,
+        replaces: draft.replaces,
+        draft: draft.draft,
+        draft_account: draft.draft_account,
+        is_reply: draft.is_reply,
+        in_reply_to: draft.in_reply_to,
+        _sigBlock: draft._sigBlock,
+        mail_attachments: draft.mail_attachments,
+        saved_at: Date.now(),
+      };
+      try {
+        localStorage.setItem('mail_compose_draft',
+          JSON.stringify([...this._otherUnsavedCopies(draft), copy]));
+        return true;
+      } catch (e) { return false; }
+    },
+
+    _clearLocalStorageDraft(draft) {
+      const copies = this._otherUnsavedCopies(draft);
+      try {
+        if (copies.length) localStorage.setItem('mail_compose_draft', JSON.stringify(copies));
+        else localStorage.removeItem('mail_compose_draft');
       } catch (e) {}
     },
 
-    _clearLocalStorageDraft() {
-      try { localStorage.removeItem('mail_compose_draft'); } catch (e) {}
-    },
-
+    // The last copy to offer. The browser may be shared: one written from an
+    // account that is not this user's is left for its owner.
     _getLocalStorageDraft() {
-      try {
-        const raw = localStorage.getItem('mail_compose_draft');
-        if (!raw) return null;
-        const data = JSON.parse(raw);
-        // Expire after 24h
-        if (Date.now() - data.saved_at > 86400000) {
-          this._clearLocalStorageDraft();
-          return null;
-        }
-        return data;
-      } catch (e) { return null; }
+      return this._localCopies().filter(c => !this._sendingCopies.includes(c._copyId)
+        && (!c.account || this.accounts.some(a => a.uuid === c.account))).pop() || null;
     },
 
     async _refreshDraftsFolderCounts(composeUuid = this.compose?.account) {

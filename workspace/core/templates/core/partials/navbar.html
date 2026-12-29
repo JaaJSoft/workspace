@@ -107,7 +107,7 @@
           <!-- Mobile search content -->
           <div class="flex-1 overflow-y-auto overscroll-contain">
             {% include "core/partials/search/quick_actions.html" with on_click="mobileSearchOpen = false" %}
-            {% include "core/partials/search/search_results.html" with on_click="mobileSearchOpen = false" container_class="p-2" %}
+            {% include "core/partials/search/search_results.html" with on_click="mobileSearchOpen = false" container_class="scroll-smooth" %}
           </div>
 
           {% include "core/partials/search/footer_hints.html" with close_expr="mobileSearchOpen = false" always_visible=True %}

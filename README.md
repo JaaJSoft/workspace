@@ -127,7 +127,7 @@ An end-to-end encrypted password manager: logins, passwords, authenticator codes
 - **[Dashboard](docs/dashboard/)** - Today's events, your most urgent tasks, app tiles with unread badges and recent activity from the people you work with
 - **[Notifications](docs/notifications/)** - Live notification center with filters and search, per-module notification levels, Web Push (VAPID)
 - **[Imports](docs/imports/)** (preview) - Bring files and contacts over from Nextcloud or any WebDAV server
-- **Unified search** - A command palette (`Ctrl+K` / `Cmd+K`) searching files (content included), notes, mail, chat, calendar, projects, people and photos, with quick actions; `Alt+K` switches between apps
+- **Unified search** - A command palette (`Ctrl+K` / `Cmd+K`) searching files (content included), notes, mail, chat, calendar, projects, people and photos, with quick actions and a question to hand to an AI assistant; `Alt+K` switches between apps
 - **Profiles & presence** - Profile page with avatar, bio, activity heatmap and feed; online, away, busy and invisible statuses
 - **Settings** - 13 light and 13 dark themes, English and French interface, per-user time zone, per-app preferences
 - **API tokens** - Personal tokens with optional expiry to script against the REST API, documented in the Swagger UI

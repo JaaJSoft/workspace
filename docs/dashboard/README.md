@@ -13,7 +13,8 @@ there, and the day ahead.
   browser asks [Open-Meteo](https://open-meteo.com/) directly, nothing goes
   through the server.
 - **Search**: the same search as the top bar's command palette (`Ctrl+K` /
-  `Cmd+K`), with its quick actions.
+  `Cmd+K`), with its quick actions and, when the server has
+  [AI assistants](../ai/README.md), the one to hand the question to.
 - **App tiles**: one per app the user can open, with the number of unread
   notifications from it. The count goes down as items are dealt with and
   updates live. A tile with a single pending item opens it directly - the

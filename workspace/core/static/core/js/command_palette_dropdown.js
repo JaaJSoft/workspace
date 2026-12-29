@@ -8,6 +8,8 @@ window.commandPaletteDropdown = function () {
   // VS Code's idiom: a leading `>` narrows the palette to actions and apps,
   // whatever comes after it is matched against the command list alone.
   const COMMAND_PREFIX = '>';
+  // A leading `?` leaves the search out: what follows is for an assistant.
+  const ASK_PREFIX = '?';
   const MIN_SEARCH_LENGTH = 2;
   const SCOPE_MINE = 'mine';
   const SCOPE_ALL = 'all';
@@ -91,6 +93,10 @@ window.commandPaletteDropdown = function () {
     _searchRequestId: 0,
     activeIndex: -1,
     quickActions: [],
+    // The assistants that can be asked, the last used first; null until known.
+    assistants: window.chatAssistants ? null : [],
+    asking: false,
+    askError: '',
     _cachedItems: null,
     _cacheKey: '',
 
@@ -131,6 +137,7 @@ window.commandPaletteDropdown = function () {
         if (value) {
           this.activeIndex = -1;
           this.quickActions = computeQuickActions();
+          this.loadAssistants();
         }
       });
 
@@ -138,6 +145,7 @@ window.commandPaletteDropdown = function () {
         this._cachedItems = null;
         this._cacheKey = '';
         this.activeIndex = -1;
+        this.askError = '';
       });
 
       this.$watch('commands', () => {
@@ -190,6 +198,90 @@ window.commandPaletteDropdown = function () {
       return this.query.slice(COMMAND_PREFIX.length).trim();
     },
 
+    async loadAssistants() {
+      if (!window.chatAssistants) return;
+      try {
+        this.assistants = await window.chatAssistants.list();
+      } catch {
+        this.assistants = [];
+      }
+      // A `?` typed meanwhile is plain text when there is nobody to ask.
+      if (this.assistants.length === 0 && this.query.startsWith(ASK_PREFIX)) this.search();
+    },
+
+    canAsk() {
+      return this.assistants === null || this.assistants.length > 0;
+    },
+
+    isAskMode() {
+      return this.query.startsWith(ASK_PREFIX) && this.canAsk();
+    },
+
+    // What an assistant would be asked for what is typed.
+    question() {
+      if (this.isCommandMode()) return '';
+      return this.isAskMode() ? this.query.slice(ASK_PREFIX.length).trim() : this.searchTerm();
+    },
+
+    // The assistants on offer: all of them in ask mode, the last used one
+    // next to the results of a search.
+    shownAssistants() {
+      const assistants = this.assistants || [];
+      if (this.isAskMode()) return assistants;
+      return this.showResults() && !this.isCommandMode() ? assistants.slice(0, 1) : [];
+    },
+
+    askLabel(assistant) {
+      return interpolate(gettext('Ask %(name)s'), { name: window.userDisplayName(assistant) }, true);
+    },
+
+    // Opens the conversation the answer is being written in, or an empty one
+    // when an assistant is picked before anything is typed.
+    async askAssistant(assistant = null) {
+      const question = this.question();
+      if (this.asking || (!question && !assistant)) return;
+      const typed = this.query;
+      this.asking = true;
+      this.askError = '';
+      try {
+        if (this.assistants === null) await this.loadAssistants();
+        const asked = assistant || this.assistants[0];
+        if (!asked) return;
+        const conversation = question
+          ? await window.chatAssistants.ask(asked, question)
+          : await window.chatAssistants.start(asked);
+        this.close();
+        window.location.assign(`/chat/${conversation.uuid}`);
+      } catch (error) {
+        const reason = await window.apiErrorFrom(
+          error.response,
+          gettext('The assistant could not be reached. Try again.'),
+        );
+        // A click outside may have closed the palette meanwhile.
+        if (this.query !== typed) {
+          this.query = typed;
+          this.search();
+        }
+        this.open = true;
+        // After the query's watcher, which clears it.
+        this.$nextTick(() => { this.askError = reason; });
+      } finally {
+        this.asking = false;
+      }
+    },
+
+    enterAskMode() {
+      this.query = `${ASK_PREFIX} ${this.question()}`;
+      this.open = true;
+      this.search();
+      this.$nextTick(() => {
+        const input = this.$refs.input;
+        if (!input) return;
+        input.focus();
+        input.setSelectionRange?.(this.query.length, this.query.length);
+      });
+    },
+
     showQuickActions() {
       return this.query.length === 0;
     },
@@ -200,6 +292,7 @@ window.commandPaletteDropdown = function () {
     },
 
     showResults() {
+      if (this.isAskMode()) return false;
       return this.isCommandMode() || this.searchTerm().length >= MIN_SEARCH_LENGTH;
     },
 
@@ -233,7 +326,7 @@ window.commandPaletteDropdown = function () {
     },
 
     showMinLengthHint() {
-      return !this.isCommandMode()
+      return !this.isCommandMode() && !this.isAskMode()
         && this.query.length > 0 && this.searchTerm().length < MIN_SEARCH_LENGTH;
     },
 
@@ -260,7 +353,7 @@ window.commandPaletteDropdown = function () {
         this.loading = false;
         return;
       }
-      this.searchQuery = this.searchTerm();
+      this.searchQuery = this.isAskMode() ? '' : this.searchTerm();
       if (this.searchQuery.length < MIN_SEARCH_LENGTH) {
         this.commands = [];
         this.results = [];
@@ -299,6 +392,7 @@ window.commandPaletteDropdown = function () {
       this.commands = [];
       this.results = [];
       this.error = false;
+      this.askError = '';
       this.loading = false;
       this.activeIndex = -1;
       this._cachedItems = null;
@@ -329,26 +423,30 @@ window.commandPaletteDropdown = function () {
 
     select() {
       if (this.activeIndex < 0) return;
+      this.getAllItems()[this.activeIndex]?.click();
+    },
 
-      const allItems = this.getAllItems();
-      const activeEl = allItems[this.activeIndex];
-
-      if (activeEl?.href) {
-        activeEl.click();
-      }
+    // Enter runs the highlighted row and nothing without one, so that a search
+    // never reaches a model by accident; `?` and Ctrl/Cmd+Enter say it is meant.
+    onEnter(event) {
+      if (event.isComposing) return;
+      const picked = this.shownAssistants().find((_, index) => this.isAssistantActive(index));
+      if (event.ctrlKey || event.metaKey) this.askAssistant(picked);
+      else if (this.isAskMode() && !picked) this.askAssistant();
+      else this.select();
     },
 
     getAllItems() {
       if (!this.open) return [];
 
-      const cacheKey = `${this.query.length}-${this.commands.length}-${this.results.length}`;
+      const cacheKey = `${this.query.length}-${this.commands.length}-${this.results.length}-${this.shownAssistants().length}`;
       if (this._cachedItems && this._cacheKey === cacheKey) {
         return this._cachedItems;
       }
 
       const root = this.$root;
-      const allLinks = Array.from(root.querySelectorAll('a[href]'));
-      const visibleLinks = allLinks.filter(el => {
+      const allItems = Array.from(root.querySelectorAll('a[href], button[data-palette-item]'));
+      const visibleItems = allItems.filter(el => {
         let current = el;
         while (current && current !== root) {
           const style = window.getComputedStyle(current);
@@ -360,14 +458,17 @@ window.commandPaletteDropdown = function () {
         return true;
       });
 
-      this._cachedItems = visibleLinks;
+      this._cachedItems = visibleItems;
       this._cacheKey = cacheKey;
-      return visibleLinks;
+      return visibleItems;
     },
 
     getItemCount() {
       if (this.showResults()) {
-        return this.commands.length + this.results.length;
+        return this.commands.length + this.results.length + this.shownAssistants().length;
+      }
+      if (this.isAskMode()) {
+        return this.shownAssistants().length;
       }
       if (this.showQuickActions()) {
         return this.quickActions.length;
@@ -385,6 +486,16 @@ window.commandPaletteDropdown = function () {
       if (!this.open) return false;
       if (this.activeIndex < 0) return false;
       return this.showResults() && this.activeIndex === this.commands.length + index;
+    },
+
+    // Where the first assistant stands among the rows, after every result.
+    assistantsOffset() {
+      return this.isAskMode() ? 0 : this.commands.length + this.results.length;
+    },
+
+    isAssistantActive(index) {
+      if (!this.open || this.activeIndex < 0) return false;
+      return this.activeIndex === this.assistantsOffset() + index;
     },
 
     isQuickActionActive(index) {

@@ -77,19 +77,7 @@ window.chatBotMixin = function chatBotMixin() {
     async startBotConversation(bot) {
       this.showBotPicker = false;
       try {
-        const resp = await fetch('/api/v1/chat/conversations', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': getCSRFToken(),
-          },
-          credentials: 'same-origin',
-          body: JSON.stringify({
-            members: [bot.id],
-          }),
-        });
-        if (!resp.ok) throw new Error('Failed to create conversation');
-        const conv = await resp.json();
+        const conv = await window.chatAssistants.start(bot);
         if (!this.conversations.find(c => c.uuid === conv.uuid)) {
           this.conversations.unshift(conv);
           this.refreshConversationList();

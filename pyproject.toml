@@ -112,7 +112,7 @@ dependencies = [
     "lxml>=6.2.1",
     # the charset names of the web and what browsers decode them as; also a
     # tinycss2 dependency, declared because the page decoder imports it directly
-    "webencodings>=0.5.1",
+    "webencodings>=0.6.1",
     # streaming ZIP generation for bulk downloads (constant RAM)
     "zipstream-ng>=1.9.3",
     # OpenID Connect (SSO) login

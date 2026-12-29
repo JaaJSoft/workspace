@@ -576,6 +576,24 @@ class MessageBatchEditSerializer(serializers.Serializer):
         return attrs
 
 
+class MessageDeleteSerializer(serializers.Serializer):
+    trash_only = serializers.BooleanField(
+        default=False,
+        help_text=(
+            "Never delete for good: a message already in the Trash stays there, "
+            "and one of an account without a Trash folder is not deleted."
+        ),
+    )
+
+
+class MessageBatchDeleteSerializer(MessageDeleteSerializer):
+    """The `data` of a batch delete, which may go without."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("required", False)
+        super().__init__(*args, **kwargs)
+
+
 class MessageBatchLabelSerializer(serializers.Serializer):
     label = SummaryField(
         MailLabelSummarySerializer, queryset=MailLabel.objects.all(), narrow=_own_labels

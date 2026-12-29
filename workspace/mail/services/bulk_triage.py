@@ -36,10 +36,9 @@ from .triage import (
 
 logger = logging.getLogger(__name__)
 
-# Each resolves its own folder per message: every account has its Archive,
-# its Spam and its Trash.
+# Each resolves its own folder per message: every account has its Archive and
+# its Spam.
 FILINGS = {
-    "delete": trash_message,
     "archive": archive_message,
     "spam": report_spam,
     "not_spam": mark_not_spam,
@@ -179,20 +178,43 @@ def move_messages(messages, target):
 
 
 def file_messages(messages, filing):
-    """File *messages* the way *filing* says: ``delete`` (to the Trash, or for
-    good from it), ``archive``, ``spam`` or ``not_spam``."""
+    """File *messages* the way *filing* says: ``archive``, ``spam`` or
+    ``not_spam``."""
     folders = SpecialFolders()
 
     def settle(changed, touched):
         refresh_folders_counts_bulk(touched)
-        # The user is done with a deleted message, wherever it went; a filed
-        # one only when its move retired the row.
-        _settle(changed if filing == "delete" else _retired(changed))
+        _settle(_retired(changed))
 
     return _each(
         messages,
         lambda message: FILINGS[filing](message, refresh=False, folders=folders),
         filing,
+        settle,
+    )
+
+
+def delete_messages(messages, expunge=True):
+    """Move *messages* to the Trash, or delete for good those `trash_message`
+    does.
+
+    Without *expunge*, a message already in Trash stays there and is answered
+    with the changed ones, since it is where it was asked to be. One of an
+    account that has no Trash is left out.
+    """
+    folders = SpecialFolders()
+
+    def settle(changed, touched):
+        refresh_folders_counts_bulk(touched)
+        # The user is done with a deleted message, wherever it went.
+        _settle(changed)
+
+    return _each(
+        messages,
+        lambda message: trash_message(
+            message, refresh=False, expunge=expunge, folders=folders
+        ),
+        "delete",
         settle,
     )
 

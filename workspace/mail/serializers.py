@@ -764,6 +764,13 @@ class MailDraftSerializer(ApiModelSerializer):
     error = serializers.SerializerMethodField(
         help_text="Why the last save did not reach the server, null when it did."
     )
+    failure = serializers.SerializerMethodField(
+        help_text=(
+            "The same reason as a code. `unreachable` is tried again by itself, "
+            "`incomplete` left the newest version on the server next to older "
+            "copies, the others wait for another save."
+        )
+    )
     copy = MailMessageSummarySerializer(
         read_only=True,
         allow_null=True,
@@ -781,6 +788,7 @@ class MailDraftSerializer(ApiModelSerializer):
             "status",
             "progress",
             "error",
+            "failure",
             "copy",
             "created_at",
             "updated_at",
@@ -794,6 +802,12 @@ class MailDraftSerializer(ApiModelSerializer):
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_error(self, draft):
         return draft.get_failure_display() if draft.failure else None
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=MailDraft.Failure.choices, allow_null=True)
+    )
+    def get_failure(self, draft):
+        return draft.failure or None
 
 
 class SaveAttachmentToFilesSerializer(serializers.Serializer):

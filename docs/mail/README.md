@@ -101,7 +101,9 @@ labels show in the list and whether deleting asks first.
   (spam and drafts do not count, and a new address can take a minute to
   appear). The person icon beside one adds it to the address book.
 - **Drafts** are saved automatically to the account's Drafts folder and
-  restored when the message is reopened.
+  restored when the message is reopened. When the mail server refuses one, or
+  cannot be reached, the composer says so, or an alert once it is closed, and
+  the browser keeps the text to restore it from a new message.
 - **Attachments** are uploaded from the device or picked *From Workspace*
   (copied, so deleting the original later does not break the message).
 - Each account has its own **signature**, added to new messages, replies and

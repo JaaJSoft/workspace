@@ -13,6 +13,7 @@ from django.core.files.base import ContentFile
 from django.test import TestCase
 from django.utils import timezone
 
+from workspace.core.sse_registry import read_user_events
 from workspace.mail import tasks as mail_tasks
 from workspace.mail.models import (
     MailAccount,
@@ -567,6 +568,96 @@ class RetryDraftsTests(DraftTestCase):
         self._age(draft)
 
         self.assertEqual(self._retry(), 0)
+
+
+class AnnounceSavesTests(DraftTestCase):
+    """The save was answered before: only an event says how it ended."""
+
+    def _told(self, user=None):
+        events, _position = read_user_events("mail", (user or self.user).pk)
+        return [(event["type"], event["data"]) for _at, event in events]
+
+    def _news(self, verb, draft):
+        return (
+            f"mail.draft.{verb}",
+            {"uuid": str(draft.pk), "account": str(self.account.pk)},
+        )
+
+    def _retry(self, draft):
+        MailDraft.objects.filter(pk=draft.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=6)
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            mail_tasks.retry_drafts()
+
+    def test_a_save_that_landed_is_announced_to_the_owner_alone(self):
+        stranger = User.objects.create_user(username="stranger", password="pw")
+
+        draft = self._save()
+
+        self.assertEqual(self._told(), [self._news("saved", draft)])
+        self.assertEqual(self._told(stranger), [])
+
+    def test_each_refused_save_is_announced(self):
+        self.server.fail("append", times=2)
+
+        draft = self._save(subject="One")
+        draft = self._save(draft, subject="Two")
+
+        self.assertEqual(self._told(), [self._news("save_failed", draft)] * 2)
+
+    def test_a_drafts_folder_gone_since_is_announced(self):
+        draft = drafts.start_draft(self.account)
+        self.drafts.delete()
+
+        self._save(draft)
+
+        self.assertEqual(self._told(), [self._news("save_failed", draft)])
+
+    def test_a_server_out_of_reach_is_announced_once_then_the_save_it_takes(self):
+        self.server.fail("append", OSError("connection reset"), times=2)
+
+        draft = self._save()
+        self._retry(draft)
+        self.assertEqual(self._told(), [self._news("save_failed", draft)])
+
+        self._retry(draft)
+
+        self.assertEqual(
+            self._told(),
+            [self._news("save_failed", draft), self._news("saved", draft)],
+        )
+
+    def test_a_save_overtaken_by_a_newer_one_is_no_news(self):
+        draft = drafts.start_draft(self.account)
+
+        def refuse_after_a_newer_save(*args, **kwargs):
+            MailDraft.objects.filter(pk=draft.pk).update(revision=5)
+            raise OSError("connection reset")
+
+        with patch.object(FakeImapClient, "append", refuse_after_a_newer_save):
+            drafts.save_draft(draft, {"subject": "Old"}, queue=False)
+            with self.captureOnCommitCallbacks(execute=True):
+                drafts.flush_draft(str(draft.pk))
+
+        self.assertEqual(self._told(), [])
+
+    def test_older_copies_left_on_the_server_are_not_a_failed_save(self):
+        draft = self._save(subject="One")
+        self.server.fail("uid_expunge", times=1)
+
+        draft = self._save(draft, subject="Two")
+
+        self.assertEqual(draft.failure, MailDraft.Failure.INCOMPLETE)
+        self.assertEqual(self._told(), [self._news("saved", draft)])
+
+    def test_a_removal_the_server_refused_is_not_a_failed_save(self):
+        draft = self._save()
+        self.server.fail("uid_expunge", times=1)
+
+        self._discard(draft)
+
+        self.assertEqual(self._told(), [self._news("saved", draft)])
 
 
 class PruneDraftsTests(DraftTestCase):

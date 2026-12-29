@@ -1,4 +1,5 @@
-"""E2E: however the composer is closed, what was written is kept as a draft.
+"""E2E: however the composer is closed, what was written is kept as a draft,
+and a draft the mail server refuses afterwards is reported.
 
 Escape and a click outside close a dialog without any script: the browser
 does it by itself unless the page takes over.
@@ -14,6 +15,7 @@ from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.mail.models import MailAccount
 
 SUBJECT = "Quarterly report"
+DRAFT = "01900000-0000-7000-8000-000000000001"
 
 
 class ComposeCloseTests(PlaywrightTestCase):
@@ -43,9 +45,7 @@ class ComposeCloseTests(PlaywrightTestCase):
         route.fulfill(
             status=202,
             content_type="application/json",
-            body=json.dumps(
-                {"uuid": "01900000-0000-7000-8000-000000000001", "copy": None}
-            ),
+            body=json.dumps({"uuid": DRAFT, "copy": None}),
         )
 
     def _write_subject(self):
@@ -90,3 +90,32 @@ class ComposeCloseTests(PlaywrightTestCase):
 
         expect(self.dialog).to_be_visible()
         self.assertEqual(self.saved, [])
+
+    def test_a_draft_refused_after_closing_is_reported_and_offered_again(self):
+        self.context.route(
+            f"**/api/v1/mail/drafts/{DRAFT}",
+            lambda route: route.fulfill(
+                json={
+                    "uuid": DRAFT,
+                    "status": "failed",
+                    "failure": "refused",
+                    "error": "The mail server refused the draft.",
+                }
+            ),
+        )
+        self._write_subject()
+        self.page.keyboard.press("Escape")
+        self._assert_saved_and_closed()
+
+        self.page.evaluate(
+            "uuid => window.dispatchEvent(new CustomEvent("
+            "'sse:mail.draft.save_failed', { detail: { uuid } }))",
+            DRAFT,
+        )
+
+        expect(
+            self.page.get_by_text("The mail server refused the draft.")
+        ).to_be_visible()
+        self.page.locator("body").press("c")
+        self.page.get_by_role("button", name="Restore").click()
+        expect(self.dialog.get_by_placeholder("Subject")).to_have_value(SUBJECT)

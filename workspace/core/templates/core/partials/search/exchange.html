@@ -48,12 +48,12 @@
         <template x-for="turn in exchange.turns" :key="turn.uuid">
           <div data-palette-turn class="scroll-my-4 space-y-3">
             <chat-message-group embedded own>
-              <div slot="message">
-                <div
-                  class="msg-body prose prose-sm max-w-144 wrap-break-word"
-                  x-html="turn.questionHtml"
-                ></div>
-              </div>
+            <div slot="message">
+              <div
+                class="msg-body prose prose-sm max-w-144 wrap-break-word"
+                x-html="turn.questionHtml"
+              ></div>
+            </div>
             </chat-message-group>
             <template x-if="turn.isPending">
               {% include "ui/partials/ai_work_bubble.html" with cancel="cancelBotResponse()" %}
@@ -67,12 +67,12 @@
               >
                 <div :id="`answer-${turn.answer.uuid}`">
                   <chat-message-group embedded>
-                    <div slot="message">
-                      <div
-                        class="msg-body prose prose-sm max-w-144 wrap-break-word"
-                        x-html="turn.answer.body_html"
-                      ></div>
-                    </div>
+                  <div slot="message">
+                    <div
+                      class="msg-body prose prose-sm max-w-144 wrap-break-word"
+                      x-html="turn.answer.body_html"
+                    ></div>
+                  </div>
                   </chat-message-group>
                 </div>
               </div>

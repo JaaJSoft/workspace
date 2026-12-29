@@ -263,6 +263,8 @@ window.commandPaletteDropdown = function () {
           this.search();
         }
         this.open = true;
+        // The mobile palette sits in an overlay that has a state of its own.
+        this.$dispatch('palette:reopen');
         // After the query's watcher, which clears it.
         this.$nextTick(() => { this.askError = reason; });
       } finally {

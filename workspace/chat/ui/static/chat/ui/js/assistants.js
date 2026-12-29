@@ -86,6 +86,7 @@
     unused.set(assistant.id, conversation);
     await post(`/api/v1/chat/conversations/${conversation.uuid}/messages`, { body, ...reasoning });
     unused.delete(assistant.id);
+    remember(assistant);
     return conversation;
   }
 

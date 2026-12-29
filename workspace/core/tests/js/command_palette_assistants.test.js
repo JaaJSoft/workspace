@@ -55,6 +55,7 @@ function boot({ assistants = [ADA, BOB], ask, enabled = true } = {}) {
   palette.$watch = () => {};
   palette.$nextTick = (fn) => fn();
   palette.$refs = {};
+  palette.$dispatch = () => {};
   palette.init();
   palette.open = true;
   const type = async (query) => {

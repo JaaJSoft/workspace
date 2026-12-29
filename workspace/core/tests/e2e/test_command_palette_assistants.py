@@ -98,6 +98,30 @@ class CommandPaletteAssistantTests(PlaywrightTestCase):
         )
         expect(self.input).to_have_value("? what is due")
 
+    def test_a_question_refused_once_the_mobile_search_is_closed_opens_it_again(self):
+        self.page.set_viewport_size({"width": 412, "height": 915})
+        self.page.reload()
+        pending = []
+        self.page.route("**/messages", pending.append)
+        self.page.locator("[x-data*='mobileSearchOpen'] > button").click()
+        palette = self.page.locator(PALETTE).nth(1)
+        question = palette.locator("input[type=text]")
+        expect(question).to_be_focused()
+        self.page.keyboard.type("? what is due")
+        expect(palette.locator("[data-palette-item]")).to_have_count(2)
+        with self.page.expect_request("**/messages"):
+            self.page.keyboard.press("Enter")
+        palette.get_by_label("Close search", exact=True).click()
+        expect(question).to_be_hidden()
+
+        pending[0].fulfill(status=400, json={"body": ["This message is too long."]})
+
+        expect(palette.locator("inline-alert")).to_contain_text(
+            "This message is too long."
+        )
+        expect(palette.locator("inline-alert")).to_be_visible()
+        expect(question).to_have_value("? what is due")
+
 
 @override_settings(AI_API_KEY="")
 class CommandPaletteWithoutAITests(PlaywrightTestCase):

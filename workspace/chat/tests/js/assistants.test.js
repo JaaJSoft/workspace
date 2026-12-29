@@ -118,3 +118,17 @@ test('asking again after a refused question goes on in the same conversation', a
   assert.equal(next.uuid, 'c2');
   assert.equal(posted().filter(({ url }) => url === '/api/v1/chat/conversations').length, 2);
 });
+
+test('an assistant answered at a second attempt is the one talked to last', async () => {
+  let refusing = true;
+  const { chatAssistants } = boot({
+    respond: ({ url }) => (refusing && url.endsWith('/messages') ? refused(400) : null),
+  });
+  await assert.rejects(chatAssistants.ask(ADA, 'Too long'));
+  await assert.rejects(chatAssistants.ask(BOB, 'Too long'));
+  refusing = false;
+
+  await chatAssistants.ask(ADA, 'Shorter');
+
+  assert.deepEqual(ids(await chatAssistants.list()), [ADA.id, BOB.id]);
+});

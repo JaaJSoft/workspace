@@ -113,6 +113,15 @@ class DeleteToTrashMixin:
         self.msg.refresh_from_db()
         self.assertIsNotNone(self.msg.deleted_at)
 
+    def assert_kept_in_trash(self):
+        self.assertEqual(self.server.commands, [])
+        self.assertEqual(self.server.uids("Trash"), [OTHER_TRASH_UID, TRASH_UID])
+        self.msg.refresh_from_db()
+        self.assertEqual(self.msg.folder, self.trash)
+        self.assertIsNone(self.msg.deleted_at)
+        self.notif.refresh_from_db()
+        self.assertIsNotNone(self.notif.read_at)
+
 
 class MessageDeleteTests(DeleteToTrashMixin, TestCase):
     def _delete(self):
@@ -169,6 +178,48 @@ class MessageDeleteTests(DeleteToTrashMixin, TestCase):
         self.assertEqual(resp.status_code, 502)
         self.assertEqual(resp.json(), {"detail": "Failed to move the message to trash"})
         self.assert_left_in_the_inbox()
+
+
+class MessageTrashOnlyTests(DeleteToTrashMixin, TestCase):
+    """A delete the user approved as a move to Trash never expunges, wherever
+    the message is by the time the request arrives (issue #2417)."""
+
+    def _delete(self, trash_only="true"):
+        return self.client.delete(
+            f"/api/v1/mail/messages/{self.msg.uuid}?trash_only={trash_only}"
+        )
+
+    def test_message_outside_trash_moves_there(self):
+        self.assertEqual(self._delete().status_code, 204)
+        self.assert_moved_to_trash()
+
+    def test_message_that_reached_trash_meanwhile_stays_there(self):
+        self._file_under(self.trash)
+        self.assertEqual(self._delete().status_code, 204)
+        self.assert_kept_in_trash()
+
+    def test_account_without_trash_keeps_the_message(self):
+        self.trash.delete()
+        resp = self._delete()
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.json(), {"detail": "The account has no Trash folder."})
+        self.assertEqual(self.server.commands, [])
+        self.msg.refresh_from_db()
+        self.assertIsNone(self.msg.deleted_at)
+        self.notif.refresh_from_db()
+        self.assertIsNone(self.notif.read_at)
+
+    def test_false_deletes_for_good_from_trash(self):
+        self._file_under(self.trash)
+        self.assertEqual(self._delete("false").status_code, 204)
+        self.assert_expunged("Trash")
+
+    def test_malformed_value_is_refused_and_deletes_nothing(self):
+        self._file_under(self.trash)
+        resp = self._delete("maybe")
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(resp.json()), ["trash_only"])
+        self.assertEqual(self.server.commands, [])
 
 
 class MessageDeleteWithoutExtensionsTests(DeleteToTrashMixin, TestCase):
@@ -238,6 +289,59 @@ class BatchDeleteTests(DeleteToTrashMixin, TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), [])
         self.assert_left_in_the_inbox()
+
+
+class BatchTrashOnlyTests(DeleteToTrashMixin, TestCase):
+    def _delete(self, *messages, data=None):
+        return self.client.post(
+            "/api/v1/mail/messages/batch",
+            {
+                "uuids": [str(message.uuid) for message in messages],
+                "action": "delete",
+                "data": {"trash_only": True} if data is None else data,
+            },
+            format="json",
+        )
+
+    def test_message_already_in_trash_stays_and_is_not_reported_refused(self):
+        self._file_under(self.trash)
+        resp = self._delete(self.msg)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual([row["uuid"] for row in resp.json()], [str(self.msg.uuid)])
+        self.assert_kept_in_trash()
+
+    def test_each_message_of_a_mixed_selection_ends_in_trash(self):
+        kept = MailMessage.objects.create(
+            account=self.account,
+            folder=self.trash,
+            imap_uid=OTHER_TRASH_UID,
+            message_id="<kept@example.com>",
+        )
+        resp = self._delete(self.msg, kept)
+        self.assertEqual(
+            [(row["uuid"], row["folder"]["uuid"]) for row in resp.json()],
+            [
+                (str(self.msg.uuid), str(self.trash.uuid)),
+                (str(kept.uuid), str(self.trash.uuid)),
+            ],
+        )
+        self.assert_moved_to_trash()
+        kept.refresh_from_db()
+        self.assertIsNone(kept.deleted_at)
+
+    def test_message_of_an_account_without_trash_is_left_out(self):
+        self.trash.delete()
+        resp = self._delete(self.msg)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), [])
+        self.assertEqual(self.server.commands, [])
+        self.msg.refresh_from_db()
+        self.assertIsNone(self.msg.deleted_at)
+
+    def test_empty_data_deletes_for_good_from_trash(self):
+        self._file_under(self.trash)
+        self.assertEqual(self._delete(self.msg, data={}).status_code, 200)
+        self.assert_expunged("Trash")
 
 
 class RuleDeleteTests(DeleteToTrashMixin, TestCase):

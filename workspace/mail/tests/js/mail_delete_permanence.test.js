@@ -71,8 +71,9 @@ test('an account whose folders did not load warns of a permanent delete', () => 
 });
 
 // "Confirm before delete" turned off skips the dialog for a move to Trash,
-// which can be undone, never for a delete that cannot.
-function makeDeletingApp(folders, prefs, confirmed = true) {
+// which can be undone, never for a delete that cannot. `whileAsking` runs with
+// the dialog open.
+function makeDeletingApp(folders, prefs, whileAsking = () => {}, confirmed = true) {
   const confirms = [];
   const ctx = loadScripts(
     [
@@ -96,7 +97,7 @@ function makeDeletingApp(folders, prefs, confirmed = true) {
       sidebarPreference: sidebarPreferenceStub(),
       _mailPrefsCache: prefs,
       gettext: (text) => text,
-      AppDialog: { confirm: async (options) => { confirms.push(options); return confirmed; } },
+      AppDialog: { confirm: async (options) => { confirms.push(options); whileAsking(); return confirmed; } },
     },
   );
   const app = ctx.mailApp();
@@ -116,7 +117,22 @@ test('a move to Trash asks first by default', async () => {
   const { app, confirms, deleted } = makeDeletingApp({ acc1: [INBOX, TRASH] }, {});
   await app.deleteMessage(IN_INBOX);
   assert.equal(confirms.length, 1);
+  assert.deepEqual(deleted, ['DELETE /api/v1/mail/messages/m1?trash_only=true']);
+});
+
+test('a delete confirmed as permanent asks the server for one', async () => {
+  const { app, deleted } = makeDeletingApp({ acc1: [INBOX, TRASH] }, {});
+  await app.deleteMessage(IN_TRASH);
   assert.deepEqual(deleted, ['DELETE /api/v1/mail/messages/m1']);
+});
+
+test('the request matches the question, whatever changed while the dialog was open', async () => {
+  const { app, confirms, deleted } = makeDeletingApp({ acc1: [INBOX, TRASH] }, {}, () => {
+    app.folders = { acc1: [INBOX] };
+  });
+  await app.deleteMessage(IN_INBOX);
+  assert.equal(confirms[0].okLabel, 'Move to trash');
+  assert.deepEqual(deleted, ['DELETE /api/v1/mail/messages/m1?trash_only=true']);
 });
 
 test('a move to Trash goes straight through when confirming is turned off', async () => {
@@ -126,7 +142,7 @@ test('a move to Trash goes straight through when confirming is turned off', asyn
   );
   await app.deleteMessage(IN_INBOX);
   assert.equal(confirms.length, 0);
-  assert.equal(deleted.length, 1);
+  assert.deepEqual(deleted, ['DELETE /api/v1/mail/messages/m1?trash_only=true']);
 });
 
 test('a permanent delete still asks when confirming is turned off', async () => {
@@ -148,13 +164,14 @@ test('a delete on an account whose folders did not load still asks when confirmi
 // ----- The batch bar -----
 
 async function batchDelete(folders, prefs, folderUuids, confirmed = true) {
-  const { app, confirms } = makeDeletingApp(folders, prefs, confirmed);
+  const { app, confirms } = makeDeletingApp(folders, prefs, undefined, confirmed);
   app.messages = folderUuids.map((folder, i) => ({ ...msgIn(folder), uuid: `m${i}`, is_read: true, labels: [] }));
   app.selectedMessages = app.messages.map((m) => m.uuid);
   const batches = [];
   app._fetch = async (url, opts) => {
-    batches.push(Array.from(opts.body.uuids));
-    return { ok: true, status: 200, json: async () => opts.body.uuids.map((uuid) => ({ uuid })) };
+    const { action, uuids, data } = JSON.parse(JSON.stringify(opts.body));
+    batches.push({ action, uuids, trashOnly: data?.trash_only === true });
+    return { ok: true, status: 200, json: async () => uuids.map((uuid) => ({ uuid })) };
   };
   await app.batchAction('delete');
   return { app, confirms, batches };
@@ -168,7 +185,7 @@ test('a batch delete from Trash asks, even when confirming is turned off', async
   );
   assert.equal(confirms.length, 1);
   assert.equal(confirms[0].message, 'Permanently delete 2 messages? They cannot be recovered.');
-  assert.deepEqual(batches, [['m0', 'm1']]);
+  assert.deepEqual(batches, [{ action: 'delete', uuids: ['m0', 'm1'], trashOnly: false }]);
 });
 
 test('a batch delete turned down deletes nothing and keeps the selection', async () => {
@@ -184,12 +201,16 @@ test('a batch move to Trash follows the preference', async () => {
   assert.equal(asked.confirms[0].message, 'Move 2 messages to trash?');
   const silent = await batchDelete(WITH_TRASH, { confirmBeforeDelete: false }, ['inbox-uuid', 'inbox-uuid']);
   assert.equal(silent.confirms.length, 0);
-  assert.equal(silent.batches.length, 1);
+  assert.deepEqual(silent.batches, [{ action: 'delete', uuids: ['m0', 'm1'], trashOnly: true }]);
 });
 
-test('a batch that deletes only some for good says so', async () => {
-  const { confirms } = await batchDelete(
-    WITH_TRASH, { confirmBeforeDelete: false }, ['inbox-uuid', 'trash-uuid'],
+test('a batch that deletes only some for good says so, and lets the server expunge only those', async () => {
+  const { confirms, batches } = await batchDelete(
+    WITH_TRASH, { confirmBeforeDelete: false }, ['inbox-uuid', 'trash-uuid', 'inbox-uuid'],
   );
+  assert.deepEqual(batches, [
+    { action: 'delete', uuids: ['m0', 'm2'], trashOnly: true },
+    { action: 'delete', uuids: ['m1'], trashOnly: false },
+  ]);
   assert.match(confirms[0].message, /^Some of these messages will be deleted permanently/);
 });

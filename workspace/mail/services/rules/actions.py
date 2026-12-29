@@ -23,6 +23,7 @@ from ..counts import (
 )
 from ..notifications import settle_message_notifications
 from ..triage import (
+    KEPT_IN_TRASH,
     SpecialFolders,
     flag_operations,
     move_to_folder,
@@ -202,14 +203,14 @@ def _delete(action: DeleteAction, message: MailMessage, batch) -> dict:
     except Exception as e:
         logger.warning("IMAP move failed for message %s: %s", message.uuid, scrub(e))
         return _err("delete", "imap_failed")
-    trash = batch.special_folders.get(message.account, MailFolder.FolderType.TRASH)
     if outcome is None:
-        if trash is None:
-            return _err("delete", "no_trash_folder")
+        return _err("delete", "no_trash_folder")
+    if outcome == KEPT_IN_TRASH:
         # Not redundant: apply_rule_to_folder runs this handler against
         # existing messages, which can carry an unread notification.
         batch.settle(message)
         return _ok("delete", noop=True)
+    trash = batch.special_folders.get(message.account, MailFolder.FolderType.TRASH)
     batch.moved(message, source, trash.pk)
     batch.settle(message)
     return _ok("delete")

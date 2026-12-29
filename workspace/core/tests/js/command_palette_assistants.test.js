@@ -22,6 +22,7 @@ function boot({ assistants = [ADA, BOB], ask, cancel, markRead, enabled = true }
   const read = [];
   const cancelled = [];
   const page = new EventTarget();
+  const clock = { isRunning: false };
   const attention = { isAttended: () => true };
   const service = {
     list: async () => {
@@ -61,8 +62,8 @@ function boot({ assistants = [ADA, BOB], ask, cancel, markRead, enabled = true }
     },
     localStorage: { getItem: () => null, setItem() {} },
     CustomEvent,
-    setInterval: () => 1,
-    clearInterval() {},
+    setInterval: () => { clock.isRunning = true; return 1; },
+    clearInterval: () => { clock.isRunning = false; },
     location: { assign: (url) => visited.push(url) },
     addEventListener: page.addEventListener.bind(page),
     removeEventListener: page.removeEventListener.bind(page),
@@ -97,7 +98,7 @@ function boot({ assistants = [ADA, BOB], ask, cancel, markRead, enabled = true }
   };
   const reopen = () => { palette.open = true; watchers.open(true); };
   const tell = (type, detail) => page.dispatchEvent(Object.assign(new Event(type), { detail }));
-  return { palette, type, enter, reopen, tell, attention, screen, searched, asked, started, visited, followed, read, cancelled };
+  return { palette, type, enter, reopen, tell, attention, screen, clock, searched, asked, started, visited, followed, read, cancelled };
 }
 
 const shown = (palette) => Array.from(palette.shownAssistants(), (a) => a.username);
@@ -292,6 +293,15 @@ describe('the answer, in the palette', () => {
     assert.equal(palette.botStatus, null);
     assert.deepEqual(read, ['c1']);
     assert.deepEqual(visited, []);
+  });
+
+  test('a palette that leaves the page under a reply stops following and counting', async () => {
+    const { palette, followed, clock } = await asking();
+    followed[0].onRound({ round: 1, started: new Date().toISOString(), text: '', thinking: '' });
+    assert.equal(clock.isRunning, true);
+    palette.destroy();
+    assert.equal(followed[0].stopped, true);
+    assert.equal(clock.isRunning, false);
   });
 
   test('one that came while the width of the page hid the palette is read once back', async () => {

@@ -200,6 +200,7 @@ window.commandPaletteDropdown = function () {
       window.removeEventListener('resize', this._onAttended);
       for (const [type, listener] of this._interactionListeners) window.removeEventListener(type, listener);
       this._stopFollowing?.();
+      this.clearBotWork?.();
     },
 
     _input() {

@@ -20,13 +20,14 @@ function buildApp() {
     setInterval: (fn) => { timers.ticks.push(fn); return timers.ticks.length; },
     clearInterval: (id) => { if (id) timers.stopped++; },
     document: {
-      getElementById: (id) => (id === 'chat-tool-badges-data' ? { textContent: JSON.stringify(BADGES) } : null),
+      getElementById: (id) => (id === 'ai-tool-badges-data' ? { textContent: JSON.stringify(BADGES) } : null),
     },
   };
   const sseCtx = loadScripts(
     [
       'workspace/chat/ui/static/chat/ui/js/threads.js',
-      'workspace/chat/ui/static/chat/ui/js/tool_call.js',
+      'workspace/common/static/ui/js/ai_tool_call.js',
+      'workspace/common/static/ui/js/ai_work.js',
       'workspace/chat/ui/static/chat/ui/js/sse.js',
     ],
     stubs,
@@ -50,7 +51,7 @@ function buildApp() {
     nearBottom: true,
     flush() { while (ticks.length) ticks.shift()(); },
   };
-  const app = Object.assign({}, sseCtx.chatThreadsMixin(), sseCtx.chatSseMixin(), botCtx.chatBotMixin(), {
+  const app = Object.assign({}, sseCtx.chatThreadsMixin(), sseCtx.chatSseMixin(), sseCtx.aiWorkMixin(), botCtx.chatBotMixin(), {
     activeConversation: { uuid: 'conv-1' },
     hasNewerMessages: false,
     $refs: { messagesContainer: container },
@@ -426,6 +427,7 @@ function buildAppWithConversations() {
   };
   const sseCtx = loadScripts(
     [
+      'workspace/common/static/ui/js/ai_work.js',
       'workspace/chat/ui/static/chat/ui/js/threads.js',
       'workspace/chat/ui/static/chat/ui/js/sse.js',
     ],
@@ -438,6 +440,7 @@ function buildAppWithConversations() {
     convCtx.chatConversationsMixin(),
     sseCtx.chatThreadsMixin(),
     sseCtx.chatSseMixin(),
+    sseCtx.aiWorkMixin(),
     botCtx.chatBotMixin(),
     {
       activeConversation: null,

@@ -20,6 +20,10 @@ msgid "The assistant could not be reached. Try again."
 msgstr "L’assistant est injoignable. Réessayez."
 
 #: static/core/js/command_palette_dropdown.js
+msgid "The reply could not be stopped. Try again."
+msgstr "Impossible d’arrêter la réponse. Réessayez."
+
+#: static/core/js/command_palette_dropdown.js
 msgid "No matching action"
 msgstr "Aucune action correspondante"
 

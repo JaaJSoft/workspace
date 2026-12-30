@@ -26,6 +26,7 @@ function buildApp({ page = onPage(), confirms = true, whileAsking = () => {}, an
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
     'workspace/common/static/ui/js/api_errors.js',
+    'workspace/common/static/ui/js/ai_work.js',
     'workspace/chat/ui/static/chat/ui/js/bot.js',
   ], {
     clearTimeout,
@@ -44,7 +45,7 @@ function buildApp({ page = onPage(), confirms = true, whileAsking = () => {}, an
   });
   const saved = [];
   ctx.updateChatPref = (key, value) => saved.push([key, value]);
-  const app = ctx.chatBotMixin();
+  const app = { ...ctx.aiWorkMixin(), ...ctx.chatBotMixin() };
   Object.assign(app, {
     activeConversation: { uuid: 'c1' },
     chatPrefs: { reasoningEffort: 'auto' },

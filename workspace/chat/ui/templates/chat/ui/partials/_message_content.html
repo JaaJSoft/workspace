@@ -1,0 +1,101 @@
+{% comment %}
+  What a message says: its text, the steps and the question of a bot's reply,
+  its link previews, its attachments. Inside a slot="message" child of
+  <chat-message-group>, which places the attachments.
+  Params:
+  - msg, with its reader_html; is_own; is_bot
+  - embedded: shown out of the chat page, by answer.html (optional). It takes
+    the whole width of its host, and what needs the scope of that page is left
+    out: saving an attachment to Files.
+{% endcomment %}
+{% load i18n chat_tags ui_filters %}
+{% if msg.body_html %}
+  {# Capped here, not on the bubble: attachments sit in it too #}
+  <div
+    class="msg-body prose prose-sm {% if embedded %}max-w-none{% else %}max-w-144{% endif %} wrap-break-word"
+  >
+    {{ msg.reader_html|default:msg.body_html|safe }}
+  </div>
+{% endif %}
+{% if is_bot %}
+  {# One line under the text: the reasoning summary on the left, what the reply cost on the right. #}
+  {# Positioned: the usage popover anchors on this row, not on its icon - see _ai_usage.html. #}
+  <div
+    class="relative mt-2 flex {% if embedded %}flex-wrap{% endif %} items-start justify-between gap-2"
+  >
+    {% if msg.tool_data %}
+      {% render_ai_steps msg %}
+    {% endif %}
+    {% render_ai_usage msg embedded=embedded %}
+  </div>
+{% endif %}
+{% if msg.interaction %}
+  {% include "chat/ui/partials/_message_interaction.html" with msg=msg embedded=embedded %}
+{% endif %}
+
+{# Link previews #}
+{% with previews=msg.link_previews.all %}
+  {% if previews %}
+    <div class="flex flex-col gap-1.5 my-1.5">
+      {% for lp in previews %}
+        <a
+          href="{{ lp.preview.url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="block border rounded-lg overflow-hidden no-underline transition-colors {% if is_own %}border-module/30 hover:bg-module/15{% else %}border-base-300 hover:bg-base-200{% endif %} max-w-sm"
+        >
+          {% if lp.preview.image_url %}
+            <img
+              src="{{ lp.preview.image_url }}"
+              alt=""
+              class="w-full h-32 object-cover"
+              loading="lazy"
+              decoding="async"
+              onerror="this.remove()"
+            />
+          {% endif %}
+          <div class="px-2.5 py-2">
+            <div class="flex items-center gap-1 text-[0.65rem] text-base-content/50">
+              {% if lp.preview.favicon_url %}
+                <img
+                  src="{{ lp.preview.favicon_url }}"
+                  alt=""
+                  class="w-3.5 h-3.5 rounded-xs"
+                  loading="lazy"
+                  decoding="async"
+                  onerror="this.remove()"
+                />
+              {% endif %}
+              {% if lp.preview.site_name %}
+                <span>{{ lp.preview.site_name }}</span>
+              {% endif %}
+            </div>
+            {% if lp.preview.title %}
+              <div class="font-medium text-xs text-base-content mt-0.5 line-clamp-2">{{ lp.preview.title }}</div>
+            {% endif %}
+            {% if lp.preview.description %}
+              {# djlint:off #}
+              <div class="text-[0.7rem] text-base-content/60 mt-0.5 line-clamp-2">{{ lp.preview.description }}</div>
+              {# djlint:on #}
+            {% endif %}
+          </div>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}
+
+{% comment %}
+  Attachments. The shell builds the media mosaic and file chips from
+  this JSON payload, replacing the script element in place; the audio
+  players below it are server components (chatAudioPlayer) the shell
+  slots between the media grid and the file chips.
+{% endcomment %}
+{% with media=msg.media_attachments files=msg.file_attachments audios=msg.audio_attachments %}
+  {% if media or files or audios %}
+    {{ msg|shell_attachment_data|json_script }}
+    {% for att in audios %}
+      {% include "chat/ui/partials/_audio_player.html" with att=att is_own=is_own embedded=embedded %}
+    {% endfor %}
+  {% endif %}
+{% endwith %}

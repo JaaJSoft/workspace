@@ -20,6 +20,9 @@ class Conversation(models.Model):
         related_name="created_conversations",
     )
     has_avatar = models.BooleanField(default=False)
+    # A question asked in passing: listed nowhere, and gone after a while
+    # unless its person opens it (services/temporary.py).
+    is_temporary = models.BooleanField(default=False)
     # Attached auth.Groups: membership follows their union (see services/group_sync).
     groups = models.ManyToManyField(
         "auth.Group",

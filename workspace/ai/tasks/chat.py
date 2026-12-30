@@ -29,6 +29,7 @@ from workspace.ai.services.responses import (
     timed_out_body,
 )
 from workspace.common.logging import scrub
+from workspace.common.task_locks import task_lock
 from workspace.common.task_priority import (
     INTERACTIVE_PRIORITY,
     LOW_PRIORITY,
@@ -174,8 +175,11 @@ def generate_chat_response(self, ai_task_id: str):
             return {"status": "cancelled"}
         body, bot_message = posted
 
-        # Auto-generate title if the conversation doesn't have one yet.
-        if not conversation.title:
+        # Auto-generate title if the conversation doesn't have one yet. A
+        # temporary one gets it once kept, which may be while this ran.
+        if Conversation.objects.filter(
+            pk=conversation.pk, title="", is_temporary=False
+        ).exists():
             msg_count = Message.objects.filter(
                 conversation_id=conversation_id,
                 deleted_at__isnull=True,
@@ -236,7 +240,19 @@ def generate_conversation_title(self, conversation_id: str, force: bool = False)
     No-op if the conversation already has a title (unless *force* is set,
     for user-requested regeneration) or has no messages yet. Uses the small
     model with a tight system prompt to get a single-line title back.
+
+    A conversation kept while its assistant replies is asked a title for
+    twice, by what kept it and by the reply: only one of the two writes it.
     """
+    if force:
+        return _write_title(conversation_id, force=True)
+    with task_lock(f"ai:conversation-title:{conversation_id}", 300) as acquired:
+        if not acquired:
+            return {"status": "skipped", "reason": "already being written"}
+        return _write_title(conversation_id)
+
+
+def _write_title(conversation_id, force=False):
     from workspace.chat.models import Conversation, Message
     from workspace.chat.services.conversations import set_generated_title
 

@@ -3,7 +3,8 @@
 {% translate "Play" as play_label %}
 {% comment %}
    Inline audio player for one attachment.
-   Context: att (MessageAttachment), is_own (bool).
+   Context: att (MessageAttachment), is_own (bool), embedded (bool, optional: out of
+   the chat page, where nothing saves it to Files).
    The duration is emitted with localization off: a French locale would
    otherwise render 12.5 as "12,5" and break the JS expression.
    No data-attachment-uuid here: unlike the media/file buckets, this bubble is
@@ -92,13 +93,15 @@
     >
       <i data-lucide="download" class="w-3.5 h-3.5"></i>
     </a>
-    <button
-      type="button"
-      class="btn btn-ghost btn-xs btn-square shrink-0"
-      @click="saveAttachmentToFiles('{{ att.uuid|escapejs }}')"
-      title="{% translate 'Save to Files' %}"
-    >
-      <i data-lucide="folder-down" class="w-3.5 h-3.5"></i>
-    </button>
+    {% if not embedded %}
+      <button
+        type="button"
+        class="btn btn-ghost btn-xs btn-square shrink-0"
+        @click="saveAttachmentToFiles('{{ att.uuid|escapejs }}')"
+        title="{% translate 'Save to Files' %}"
+      >
+        <i data-lucide="folder-down" class="w-3.5 h-3.5"></i>
+      </button>
+    {% endif %}
   </div>
 </div>

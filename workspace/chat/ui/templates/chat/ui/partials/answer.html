@@ -1,0 +1,8 @@
+{# One message as the chat page shows it, for a page that is not the chat's: the command palette. #}
+<div id="answer-{{ msg.uuid }}">
+  <chat-message-group embedded>
+  <div slot="message" {% if msg.body_html %}data-has-body{% endif %}>
+    {% include "chat/ui/partials/_message_content.html" with msg=msg is_bot=is_bot embedded=True %}
+  </div>
+  </chat-message-group>
+</div>

@@ -11,6 +11,10 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n == 0 || n == 1) ? 0 : n != 0 && n % "
 "1000000 == 0 ? 1 : 2;\n"
 
+#: static/ui/js/ai_work.js
+msgid "Round %(round)s · %(elapsed)s"
+msgstr "Tour %(round)s · %(elapsed)s"
+
 #: static/ui/js/attachment_input.js
 msgid "Select files to attach."
 msgstr "Sélectionnez les fichiers à joindre."

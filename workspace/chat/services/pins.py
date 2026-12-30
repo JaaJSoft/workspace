@@ -10,10 +10,16 @@ from ..events import MessagePinned, MessageUnpinned
 from ..models import Conversation, PinnedConversation, PinnedMessage
 from .conversations import user_conversation_ids
 from .deletion import lock_live_message
+from .temporary import keep_conversation
 
 
 def pin_conversation(user, conversation_id):
-    """Pin the conversation for *user*, after their other pins. Idempotent."""
+    """Pin the conversation for *user*, after their other pins. Idempotent.
+
+    A temporary one is kept: it is pinned to come back to.
+    """
+    # First: were it to fail, no pin must be left on one that will be purged.
+    keep_conversation(conversation_id, by=user)
     last = PinnedConversation.objects.filter(owner=user).aggregate(
         last=Max("position")
     )["last"]

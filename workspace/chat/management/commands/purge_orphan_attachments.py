@@ -2,14 +2,16 @@
 
 Two cleanup phases:
 1. Abandoned conversations - all human members have left, only bot messages
-   remain.  Deletes attachments (disk + DB), messages, and the conversation.
+   remain, or a temporary one was never kept.  Deletes attachments (disk + DB), messages, and the conversation.
 2. Orphan files - blobs in storage whose MessageAttachment row no longer exists.
 """
 
 import logging
+from functools import partial
 
 from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
 from workspace.chat.models import (
     Conversation,
@@ -17,6 +19,9 @@ from workspace.chat.models import (
     Message,
     MessageAttachment,
 )
+from workspace.chat.services.conversations import lock_conversation
+from workspace.chat.services.deletion import discard_attachment_files
+from workspace.chat.services.temporary import expired_conversations
 from workspace.common.logging import scrub
 
 logger = logging.getLogger(__name__)
@@ -67,7 +72,8 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------
 
     def _purge_abandoned_conversations(self, dry_run, stats):
-        """Delete conversations where every human member has left."""
+        """Delete conversations where every human member has left, and the
+        temporary ones nobody kept."""
 
         # A "human" member is one whose user has no BotProfile.
         # Find conversations that have zero active human members.
@@ -81,8 +87,11 @@ class Command(BaseCommand):
             .values_list("conversation_id", flat=True)
         )
 
-        abandoned = Conversation.objects.exclude(
-            pk__in=convs_with_active_humans,
+        abandoned = (
+            Conversation.objects.exclude(
+                pk__in=convs_with_active_humans,
+            )
+            | expired_conversations()
         )
 
         count = abandoned.count()
@@ -93,32 +102,35 @@ class Command(BaseCommand):
         self.stdout.write(f"{label} {count} abandoned conversation(s)…")
 
         for conv in abandoned.iterator():
-            messages = Message.objects.filter(conversation=conv)
-            attachments = MessageAttachment.objects.filter(message__in=messages)
-
-            att_count = attachments.count()
-            msg_count = messages.count()
-
             if dry_run:
+                messages, attachments = self._contents(conv)
+                msg_count, att_count = messages.count(), attachments.count()
                 self.stdout.write(
                     f"  conv {conv.pk}: {msg_count} message(s), "
                     f"{att_count} attachment(s)"
                 )
             else:
-                # Delete physical files first
-                for att in attachments.iterator():
-                    if att.file:
-                        try:
-                            att.file.delete(save=False)
-                        except OSError:
-                            logger.warning("Could not delete file %s", att.file.name)
-
-                # Cascade deletes messages, attachments, members, pins, etc.
-                conv.delete()
+                with transaction.atomic():
+                    # Keeping it and posting in it both write its row: decided
+                    # under its lock, neither can land before the deletion.
+                    lock_conversation(conv.pk)
+                    if not abandoned.filter(pk=conv.pk).exists():
+                        continue
+                    messages, attachments = self._contents(conv)
+                    msg_count, files = messages.count(), list(attachments)
+                    att_count = len(files)
+                    # Cascade deletes messages, attachments, members, pins, etc.
+                    conv.delete()
+                    transaction.on_commit(partial(discard_attachment_files, files))
 
             stats["abandoned_convs"] += 1
             stats["abandoned_messages"] += msg_count
             stats["abandoned_files"] += att_count
+
+    @staticmethod
+    def _contents(conv):
+        messages = Message.objects.filter(conversation=conv)
+        return messages, MessageAttachment.objects.filter(message__in=messages)
 
     # ------------------------------------------------------------------
     # Phase 2: orphan files on disk

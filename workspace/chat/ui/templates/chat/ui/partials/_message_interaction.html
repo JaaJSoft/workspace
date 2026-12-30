@@ -2,7 +2,7 @@
 {% with question=msg.interaction|question_to_show %}
   {% if question %}
     {# djlint:off #}
-    <p class="mt-2 max-w-144 text-sm font-medium whitespace-pre-line wrap-break-word">{{ question }}</p>
+    <p class="mt-2 {% if not embedded %}max-w-144{% endif %} text-sm font-medium whitespace-pre-line wrap-break-word">{{ question }}</p>
     {# djlint:on #}
   {% endif %}
 {% endwith %}
@@ -10,7 +10,7 @@
   <div
     class="mt-3 flex flex-col gap-1.5"
     id="interaction-{{ msg.interaction.uuid }}"
-    x-data="messageInteraction()"
+    x-data="messageInteraction({% if embedded %}{ embedded: true }{% endif %})"
   >
     {% for opt in msg.interaction.payload.options %}
       <button

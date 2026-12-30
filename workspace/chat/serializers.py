@@ -161,6 +161,7 @@ class ConversationSerializer(ApiModelSerializer):
             "is_pinned",
             "pin_position",
             "is_bot_conversation",
+            "is_temporary",
             "can_clear",
             "my_role",
         ]
@@ -217,6 +218,15 @@ class ConversationCreateSerializer(serializers.Serializer):
     title = serializers.CharField(
         max_length=255, required=False, allow_blank=True, default=""
     )
+    is_temporary = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "For a question asked in passing to an assistant: the conversation "
+            "is left out of the lists and the search, and deleted a week after "
+            "its last message unless it is kept."
+        ),
+    )
 
     def validate(self, attrs):
         members, groups = attrs.get("members"), attrs.get("groups")
@@ -234,6 +244,17 @@ class ConversationCreateSerializer(serializers.Serializer):
 class ConversationUpdateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255, required=False)
     description = serializers.CharField(required=False, allow_blank=True)
+    is_temporary = serializers.BooleanField(
+        required=False,
+        help_text="`false` keeps a temporary conversation. `true` is refused.",
+    )
+
+    def validate_is_temporary(self, value):
+        if value:
+            raise serializers.ValidationError(
+                gettext("A conversation can only be temporary from its start.")
+            )
+        return value
 
 
 class ReactionSerializer(ApiModelSerializer):

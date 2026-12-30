@@ -14,11 +14,11 @@
   {% if not always_visible %}x-show="open"{% endif %}
   class="border-t border-base-300 px-3 py-2 bg-base-200/50 text-xs text-base-content/60 flex gap-3"
 >
-  <span class="hidden sm:flex items-center gap-1">
+  <span x-show="!inExchange" class="hidden sm:flex items-center gap-1">
     <kbd class="kbd kbd-xs">↑↓</kbd>
     {% translate "navigate" %}
   </span>
-  <span class="hidden sm:flex items-center gap-1">
+  <span x-show="!inExchange" class="hidden sm:flex items-center gap-1">
     <kbd class="kbd kbd-xs">⏎</kbd>
     {% translate "select" %}
   </span>

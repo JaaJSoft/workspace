@@ -117,9 +117,13 @@ class BotReplyDispatchTests(APITestCase):
             self._send()
 
         about_it = {"conversation": str(self.conversation.uuid)}
+        asked = str(Message.objects.get(author=self.user).pk)
         self.assertEqual(
             self._generations_told(),
-            [("ai.generation.started", about_it), ("ai.generation.finished", about_it)],
+            [
+                ("ai.generation.started", about_it),
+                ("ai.generation.finished", {**about_it, "message": asked}),
+            ],
         )
 
     def test_a_reply_that_cannot_be_queued_is_not_left_under_way(

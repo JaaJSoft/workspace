@@ -49,7 +49,7 @@ def notify_tool_step(recipient_ids, conversation_id, tool_call):
     if not recipient_ids:
         return
     try:
-        # The facts alone: a page draws the row itself (<chat-tool-call>),
+        # The facts alone: a page draws the row itself (<ai-tool-call>),
         # the same one the timeline of the finished reply is made of.
         emit(
             ToolCallStarted,

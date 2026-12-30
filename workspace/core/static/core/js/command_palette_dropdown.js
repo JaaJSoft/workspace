@@ -2,6 +2,15 @@
 // toggles reach the server in click order and the last one is what stays saved.
 let searchScopeWrite = Promise.resolve();
 
+// The element of an answer of the exchange, by the id of its message.
+const PALETTE_ANSWER_ID_PREFIX = 'answer-';
+
+// alpine-ajax would remove the answer on screen when the server no longer has
+// it: what is drawn stays.
+document.addEventListener('ajax:missing', (event) => {
+  if (event.detail?.target?.id?.startsWith(PALETTE_ANSWER_ID_PREFIX)) event.preventDefault();
+});
+
 window.commandPaletteDropdown = function () {
   const STORAGE_KEY = 'workspace:recentCommands';
   const MAX_QUICK_ACTIONS = 5;
@@ -97,10 +106,22 @@ window.commandPaletteDropdown = function () {
     assistants: window.chatAssistants ? null : [],
     asking: false,
     askError: '',
+    // The questions asked from here and their answers: { assistant,
+    // conversation, isUnread, turns }. Kept once left, to come back to.
+    exchange: null,
+    // Whether it takes the place of the search.
+    inExchange: false,
+    _stopFollowing: null,
+    _root: null,
+    // The work on the last question, in ui/partials/ai_work_bubble.html.
+    ...window.aiWorkMixin?.(),
     _cachedItems: null,
     _cacheKey: '',
 
     init() {
+      // Held from here: a method a click calls gets $root and $refs from the
+      // element clicked, and they find nothing once that row has left the page.
+      this._root = this.$root;
       this.quickActions = computeQuickActions();
 
       this._onScopeChanged = (e) => {
@@ -109,6 +130,18 @@ window.commandPaletteDropdown = function () {
         if (this.open) this.search();
       };
       window.addEventListener(SCOPE_EVENT, this._onScopeChanged);
+      this._onAttended = () => this._noteAnswerRead();
+      window.addEventListener('page:attended', this._onAttended);
+      // Each width has its own palette: one comes back on screen with it.
+      window.addEventListener('resize', this._onAttended);
+      // On the palette and not on its exchange, which may be left for the
+      // search while an option is on its way.
+      this._interactionListeners = Object.entries({
+        'chat:interaction-answering': (e) => this.onInteractionAnswering(e.detail, true),
+        'chat:interaction-failed': (e) => this.onInteractionAnswering(e.detail, false),
+        'chat:interaction-answered': (e) => this.onInteractionAnswered(e.detail),
+      });
+      for (const [type, listener] of this._interactionListeners) window.addEventListener(type, listener);
 
       if (!window.__commandPaletteShortcutBound) {
         document.addEventListener('keydown', (e) => {
@@ -138,6 +171,7 @@ window.commandPaletteDropdown = function () {
           this.activeIndex = -1;
           this.quickActions = computeQuickActions();
           this.loadAssistants();
+          this._noteAnswerRead();
         }
       });
 
@@ -162,6 +196,15 @@ window.commandPaletteDropdown = function () {
 
     destroy() {
       window.removeEventListener(SCOPE_EVENT, this._onScopeChanged);
+      window.removeEventListener('page:attended', this._onAttended);
+      window.removeEventListener('resize', this._onAttended);
+      for (const [type, listener] of this._interactionListeners) window.removeEventListener(type, listener);
+      this._stopFollowing?.();
+      this.clearBotWork?.();
+    },
+
+    _input() {
+      return this._root.querySelector('input');
     },
 
     isMineOnly() {
@@ -177,7 +220,7 @@ window.commandPaletteDropdown = function () {
       searchScopeWrite = searchScopeWrite.then(() => window.saveUserSetting('core', 'search_scope', scope).catch(() => {}));
       window.dispatchEvent(new CustomEvent(SCOPE_EVENT, { detail: { scope } }));
       this.search();
-      this.$nextTick(() => this.$refs.input?.focus());
+      this.$nextTick(() => this._input()?.focus());
     },
 
     trackCommand(url) {
@@ -191,7 +234,7 @@ window.commandPaletteDropdown = function () {
     },
 
     isCommandMode() {
-      return this.query.startsWith(COMMAND_PREFIX);
+      return !this.inExchange && this.query.startsWith(COMMAND_PREFIX);
     },
 
     commandTerm() {
@@ -214,7 +257,7 @@ window.commandPaletteDropdown = function () {
     },
 
     isAskMode() {
-      return this.query.startsWith(ASK_PREFIX) && this.canAsk();
+      return !this.inExchange && this.query.startsWith(ASK_PREFIX) && this.canAsk();
     },
 
     // What an assistant would be asked for what is typed.
@@ -235,23 +278,27 @@ window.commandPaletteDropdown = function () {
       return interpolate(gettext('Ask %(name)s'), { name: window.userDisplayName(assistant) }, true);
     },
 
-    // Opens the conversation the answer is being written in, or an empty one
-    // when an assistant is picked before anything is typed.
+    // Shows the answer in place of the search. An assistant picked before
+    // anything is typed opens in Chat, on an empty conversation.
     async askAssistant(assistant = null) {
       const question = this.question();
-      if (this.asking || (!question && !assistant)) return;
+      if (this.asking || this.isAnswering() || (!question && !assistant)) return;
+      const ongoing = this.inExchange ? this.exchange : null;
       const typed = this.query;
       this.asking = true;
       this.askError = '';
       try {
         if (this.assistants === null) await this.loadAssistants();
-        const asked = assistant || this.assistants[0];
+        const asked = ongoing?.assistant || assistant || this.assistants[0];
         if (!asked) return;
-        const conversation = question
-          ? await window.chatAssistants.ask(asked, question)
-          : await window.chatAssistants.start(asked);
-        this.close();
-        window.location.assign(`/chat/${conversation.uuid}`);
+        if (!question) {
+          const conversation = await window.chatAssistants.start(asked);
+          this.close();
+          window.location.assign(`/chat/${conversation.uuid}`);
+          return;
+        }
+        const { conversation, message } = await window.chatAssistants.ask(asked, question, ongoing?.conversation);
+        this._showTurn(ongoing || { assistant: asked, conversation, isUnread: false, turns: [] }, question, message);
       } catch (error) {
         const reason = await window.apiErrorFrom(
           error.response,
@@ -264,7 +311,7 @@ window.commandPaletteDropdown = function () {
         }
         this.open = true;
         // The mobile palette sits in an overlay that has a state of its own.
-        this.$dispatch('palette:reopen');
+        this._root.dispatchEvent(new CustomEvent('palette:reopen'));
         // After the query's watcher, which clears it.
         this.$nextTick(() => { this.askError = reason; });
       } finally {
@@ -272,12 +319,177 @@ window.commandPaletteDropdown = function () {
       }
     },
 
+    _showTurn(exchange, question, message) {
+      this._addTurn(exchange, question, message);
+      this.inExchange = true;
+      this.query = '';
+      this.search();
+      this._scrollToLastTurn();
+      this.$nextTick(() => { if (this.open) this._input()?.focus(); });
+    },
+
+    _addTurn(exchange, question, message) {
+      this._stopFollowing?.();
+      this.clearBotWork();
+      exchange.turns.push({
+        uuid: message.uuid,
+        question,
+        isPending: true,
+        isCancelled: false,
+        answer: null,
+      });
+      this.exchange = exchange;
+      const { assistant, conversation } = exchange;
+      const settle = (answer) => {
+        const turn = this._lastTurn();
+        this.clearBotWork();
+        turn.isPending = false;
+        turn.answer = answer;
+        this.exchange.isUnread = Boolean(answer);
+        this._noteAnswerRead();
+        this._scrollToLastTurn();
+      };
+      this._stopFollowing = window.chatAssistants.follow({ conversation, assistant, message }, {
+        onRound: (round) => this._followWork(() => this.showBotRound(round)),
+        onToolStarted: (call) => this._followWork(() => this.startBotStep(call)),
+        onToolFinished: (call) => this.finishBotStep(call),
+        onAnswer: settle,
+        onEnd: () => settle(null),
+      });
+    },
+
+    // The bubble of a reply under way grows at the end of the exchange.
+    _followWork(change) {
+      change();
+      this._scrollToLastTurn();
+    },
+
+    // The server stops every reply under way in the conversation, so the next
+    // question waits for it, even past the end of this one: sent before, its
+    // reply could be stopped too.
+    async cancelBotResponse() {
+      const turn = this._lastTurn();
+      if (!turn?.isPending || turn.isCancelled) return;
+      turn.isCancelled = true;
+      this.asking = true;
+      try {
+        await window.chatAssistants.cancel(this.exchange.conversation);
+      } catch (error) {
+        // Still followed: it goes on, or has just ended.
+        turn.isCancelled = false;
+        if (error.response?.status === 409) return;
+        this.askError = await window.apiErrorFrom(error.response, gettext('The reply could not be stopped. Try again.'));
+        return;
+      } finally {
+        this.asking = false;
+      }
+      if (!turn.isPending || turn !== this._lastTurn()) return;
+      this._stopFollowing?.();
+      this.clearBotWork();
+      turn.isPending = false;
+    },
+
+    _turnThatAsked(question) {
+      return this.exchange?.turns.find((turn) => turn.answer?.uuid === question);
+    },
+
+    // An option picked in an answer that asked something is a question on its
+    // way like any other: nothing else is asked meanwhile.
+    onInteractionAnswering({ question }, isUnderWay) {
+      if (this._turnThatAsked(question)) this.asking = isUnderWay;
+    },
+
+    // The question is drawn again with the option picked, and the reply to it
+    // is followed like any other.
+    onInteractionAnswered({ question, answer }) {
+      const asked = this._turnThatAsked(question);
+      if (!asked) return;
+      this.asking = false;
+      if (this.inExchange) this.drawAnswer(asked.answer, { scroll: false });
+      if (!answer) return;
+      if (this.inExchange) this._showTurn(this.exchange, answer.body, answer);
+      else this._addTurn(this.exchange, answer.body, answer);
+    },
+
+    _lastTurn() {
+      return this.exchange?.turns.at(-1);
+    },
+
+    isAnswering() {
+      return this.inExchange && Boolean(this._lastTurn()?.isPending);
+    },
+
+    // An answer on screen is read, and rings nowhere else. One that came with
+    // nobody looking stays unread until someone does.
+    async _noteAnswerRead() {
+      const exchange = this.exchange;
+      if (!exchange?.isUnread || !this.open || !this.inExchange) return;
+      if (!window.pageAttention.isAttended() || !this._root.checkVisibility()) return;
+      exchange.isUnread = false;
+      try {
+        await window.chatAssistants.markRead(exchange.conversation);
+      } catch {
+        // Said again the next time it is looked at.
+        exchange.isUnread = true;
+      }
+    },
+
+    // From its question, for an answer taller than the palette.
+    _scrollToLastTurn() {
+      this.$nextTick(() => {
+        const turns = this._root.querySelectorAll('[data-palette-turn]');
+        turns[turns.length - 1]?.scrollIntoView({ block: 'nearest' });
+      });
+    },
+
+    // Puts the answer as Chat shows it (its steps, files, links and options)
+    // in place of its text alone, which stays when this fails.
+    async drawAnswer(answer, { scroll = true } = {}) {
+      const url = `/chat/${this.exchange.conversation.uuid}/messages/${answer.uuid}`;
+      try {
+        await this.$ajax(url, { target: `${PALETTE_ANSWER_ID_PREFIX}${answer.uuid}`, focus: false });
+      } catch {
+        return;
+      }
+      if (scroll) this._scrollToLastTurn();
+    },
+
+    // The attachment of an answer opens in Chat, which has the viewer for it.
+    // Every exchange on the page hears of the click: only the one showing the
+    // file follows it.
+    openAttachment(uuid) {
+      const previews = Array.from(this._root.querySelectorAll('[data-palette-turn] file-preview'));
+      if (!previews.some((preview) => preview.getAttribute('uuid') === uuid)) return;
+      window.location.assign(`/chat/${this.exchange.conversation.uuid}`);
+    },
+
+    lastQuestion() {
+      return this._lastTurn()?.question || '';
+    },
+
+    resumeExchange() {
+      this.inExchange = true;
+      this.query = '';
+      this._noteAnswerRead();
+      this._scrollToLastTurn();
+      this.$nextTick(() => this._input()?.focus());
+    },
+
+    leaveExchange() {
+      this.inExchange = false;
+      this.query = '';
+      this.search();
+      this.$nextTick(() => this._input()?.focus());
+    },
+
     enterAskMode() {
-      this.query = `${ASK_PREFIX} ${this.question()}`;
+      const question = this.question();
+      this.inExchange = false;
+      this.query = `${ASK_PREFIX} ${question}`;
       this.open = true;
       this.search();
       this.$nextTick(() => {
-        const input = this.$refs.input;
+        const input = this._input();
         if (!input) return;
         input.focus();
         input.setSelectionRange?.(this.query.length, this.query.length);
@@ -285,7 +497,7 @@ window.commandPaletteDropdown = function () {
     },
 
     showQuickActions() {
-      return this.query.length === 0;
+      return !this.inExchange && this.query.length === 0;
     },
 
     // What is searched for: the query without the spaces around it.
@@ -294,7 +506,7 @@ window.commandPaletteDropdown = function () {
     },
 
     showResults() {
-      if (this.isAskMode()) return false;
+      if (this.inExchange || this.isAskMode()) return false;
       return this.isCommandMode() || this.searchTerm().length >= MIN_SEARCH_LENGTH;
     },
 
@@ -328,16 +540,17 @@ window.commandPaletteDropdown = function () {
     },
 
     showMinLengthHint() {
-      return !this.isCommandMode() && !this.isAskMode()
+      return !this.inExchange && !this.isCommandMode() && !this.isAskMode()
         && this.query.length > 0 && this.searchTerm().length < MIN_SEARCH_LENGTH;
     },
 
     enterCommandMode() {
+      this.inExchange = false;
       this.query = COMMAND_PREFIX;
       this.open = true;
       this.search();
       this.$nextTick(() => {
-        const input = this.$refs.input;
+        const input = this._input();
         if (!input) return;
         input.focus();
         input.setSelectionRange?.(COMMAND_PREFIX.length, COMMAND_PREFIX.length);
@@ -355,7 +568,7 @@ window.commandPaletteDropdown = function () {
         this.loading = false;
         return;
       }
-      this.searchQuery = this.isAskMode() ? '' : this.searchTerm();
+      this.searchQuery = this.inExchange || this.isAskMode() ? '' : this.searchTerm();
       if (this.searchQuery.length < MIN_SEARCH_LENGTH) {
         this.commands = [];
         this.results = [];
@@ -388,8 +601,11 @@ window.commandPaletteDropdown = function () {
         });
     },
 
+    // The next opening starts on a search again, unless an answer is still to
+    // come or to be read.
     close() {
       this.open = false;
+      if (!this.isAnswering() && !this.exchange?.isUnread) this.inExchange = false;
       this.query = '';
       this.commands = [];
       this.results = [];
@@ -433,7 +649,8 @@ window.commandPaletteDropdown = function () {
     onEnter(event) {
       if (event.isComposing) return;
       const picked = this.shownAssistants().find((_, index) => this.isAssistantActive(index));
-      if (event.ctrlKey || event.metaKey) this.askAssistant(picked);
+      if (this.inExchange) this.askAssistant();
+      else if (event.ctrlKey || event.metaKey) this.askAssistant(picked);
       else if (this.isAskMode() && !picked) this.askAssistant();
       else this.select();
     },
@@ -441,12 +658,12 @@ window.commandPaletteDropdown = function () {
     getAllItems() {
       if (!this.open) return [];
 
-      const cacheKey = `${this.query.length}-${this.commands.length}-${this.results.length}-${this.shownAssistants().length}`;
+      const cacheKey = `${this.query.length}-${this.commands.length}-${this.results.length}-${this.shownAssistants().length}-${this.quickActionsOffset()}`;
       if (this._cachedItems && this._cacheKey === cacheKey) {
         return this._cachedItems;
       }
 
-      const root = this.$root;
+      const root = this._root;
       const allItems = Array.from(root.querySelectorAll('a[href], button[data-palette-item]'));
       const visibleItems = allItems.filter(el => {
         let current = el;
@@ -473,9 +690,18 @@ window.commandPaletteDropdown = function () {
         return this.shownAssistants().length;
       }
       if (this.showQuickActions()) {
-        return this.quickActions.length;
+        return this.quickActionsOffset() + this.quickActions.length;
       }
       return 0;
+    },
+
+    // The way back to an exchange comes before the quick actions.
+    quickActionsOffset() {
+      return this.exchange ? 1 : 0;
+    },
+
+    isResumeActive() {
+      return this.open && this.showQuickActions() && Boolean(this.exchange) && this.activeIndex === 0;
     },
 
     isCommandActive(index) {
@@ -503,7 +729,7 @@ window.commandPaletteDropdown = function () {
     isQuickActionActive(index) {
       if (!this.open) return false;
       if (this.activeIndex < 0) return false;
-      return this.showQuickActions() && this.activeIndex === index;
+      return this.showQuickActions() && this.activeIndex === this.quickActionsOffset() + index;
     },
 
     isActive(el) {

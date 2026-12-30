@@ -29,6 +29,7 @@ from workspace.chat.services.conversations import (
     get_active_membership,
     get_conversation_role,
     get_unread_counts,
+    listed_conversation_ids,
     user_conversation_ids,
 )
 from workspace.chat.services.deletion import can_delete_message
@@ -128,7 +129,7 @@ def _build_conversation_context(user, conversation_uuids=None, *, embed_members=
     direct message from its partner, so they read one row per direct message
     and nothing at all per group.
     """
-    member_convos = user_conversation_ids(user)
+    member_convos = listed_conversation_ids(user)
 
     conversations = Conversation.objects.filter(uuid__in=member_convos)
     if conversation_uuids is not None:
@@ -689,6 +690,31 @@ def thread_messages_view(request, root_uuid):
             "conversation_kind": root.conversation.kind,
             "conversation_uuid": root.conversation_id,
         },
+    )
+
+
+@login_required
+def answer_view(request, conversation_uuid, message_uuid):
+    """Partial: one message as the conversation shows it, for a page that is
+    not the chat's."""
+    message = (
+        Message.objects.filter(
+            pk=message_uuid,
+            conversation_id=conversation_uuid,
+            conversation_id__in=user_conversation_ids(request.user),
+            deleted_at__isnull=True,
+        )
+        .select_related("author", "author__bot_profile", "conversation", "interaction")
+        .prefetch_related("attachments", "link_previews__preview", _ai_usage_prefetch())
+        .first()
+    )
+    if message is None:
+        raise Http404
+    with_reader_html([message], request.user)
+    return render(
+        request,
+        "chat/ui/partials/answer.html",
+        {"msg": message, "is_bot": hasattr(message.author, "bot_profile")},
     )
 
 

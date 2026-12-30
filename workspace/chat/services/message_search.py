@@ -2,7 +2,7 @@ from workspace.common.search import apply_fulltext
 from workspace.common.search.schema import Col, FulltextIndex
 
 from ..models import Message
-from .conversations import user_conversation_ids
+from .conversations import listed_conversation_ids, user_conversation_ids
 
 CHAT_FTS = FulltextIndex(
     table="chat_message",
@@ -29,10 +29,16 @@ def search_messages_qs(user, query, *, conversation_id=None):
     Single source for every message-search surface (conversation view,
     AI tool, global search). Membership is enforced here even when a
     conversation_id scope is given, so callers cannot leak other users'
-    conversations. Callers may add their own extra filters on top.
+    conversations. Callers may add their own extra filters on top. A temporary
+    conversation is only searched when it is the scope.
     """
+    reachable = (
+        listed_conversation_ids(user)
+        if conversation_id is None
+        else user_conversation_ids(user)
+    )
     qs = Message.objects.filter(
-        conversation_id__in=user_conversation_ids(user),
+        conversation_id__in=reachable,
         deleted_at__isnull=True,
     )
     if conversation_id is not None:

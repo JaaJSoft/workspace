@@ -139,7 +139,12 @@ class CancelledReplyTests(APITestCase):
         entries, _cursor = read_user_events(STREAM, self.user.pk, 0)
         self.assertEqual(
             [(event["type"], event["data"]) for _seq, event in entries],
-            [("ai.generation.finished", {"conversation": str(self.conv.pk)})],
+            [
+                (
+                    "ai.generation.finished",
+                    {"conversation": str(self.conv.pk), "message": None},
+                )
+            ],
         )
 
     def _bot_messages(self):

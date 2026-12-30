@@ -408,6 +408,7 @@ class GenerationAnnouncementTests(StreamTestCase):
             conversation=self.conversation, user=self.left, left_at=timezone.now()
         )
         self.about_it = {"conversation": str(self.conversation.pk)}
+        self.its_end = {**self.about_it, "message": None}
 
     def _announce(self, announce, ai_task):
         with self.captureOnCommitCallbacks(execute=True):
@@ -451,7 +452,22 @@ class GenerationAnnouncementTests(StreamTestCase):
             self.assertTrue(close_task(task, AITask.Status.COMPLETED))
 
         for user in (self.user, self.reader):
-            self.assertEqual(told(user.pk), [(GENERATION_FINISHED, self.about_it)])
+            self.assertEqual(told(user.pk), [(GENERATION_FINISHED, self.its_end)])
+
+    def test_an_end_names_the_message_that_was_answered(self):
+        """The end of a reply can reach a page after its next question."""
+        asked = str(uuid.uuid4())
+        task = self._start_generation(self.conversation)
+        task.input_data["message_id"] = asked
+        task.save(update_fields=["input_data"])
+
+        with self.captureOnCommitCallbacks(execute=True):
+            close_task(task, AITask.Status.COMPLETED)
+
+        self.assertEqual(
+            told(self.user.pk),
+            [(GENERATION_FINISHED, {**self.about_it, "message": asked})],
+        )
 
     def test_an_end_is_held_back_while_another_reply_is_under_way(self):
         first = self._start_generation(self.conversation)
@@ -463,7 +479,7 @@ class GenerationAnnouncementTests(StreamTestCase):
 
         with self.captureOnCommitCallbacks(execute=True):
             close_task(second, AITask.Status.FAILED)
-        self.assertEqual(told(self.user.pk), [(GENERATION_FINISHED, self.about_it)])
+        self.assertEqual(told(self.user.pk), [(GENERATION_FINISHED, self.its_end)])
 
     def test_a_reply_already_closed_tells_no_second_end(self):
         task = self._start_generation(self.conversation)
@@ -471,7 +487,7 @@ class GenerationAnnouncementTests(StreamTestCase):
             close_task(task, AITask.Status.FAILED, error="Cancelled by user")
             self.assertFalse(close_task(task, AITask.Status.COMPLETED))
 
-        self.assertEqual(told(self.user.pk), [(GENERATION_FINISHED, self.about_it)])
+        self.assertEqual(told(self.user.pk), [(GENERATION_FINISHED, self.its_end)])
 
     def test_a_task_that_is_no_reply_tells_no_end(self):
         task = AITask.objects.create(
@@ -685,7 +701,13 @@ class AIStreamSSEProviderTests(StreamTestCase):
         _stream, events = open_stream(self.user, cursor=left_at)
 
         self.assertEqual(
-            events, [(GENERATION_FINISHED, {"conversation": str(conversation.pk)})]
+            events,
+            [
+                (
+                    GENERATION_FINISHED,
+                    {"conversation": str(conversation.pk), "message": None},
+                )
+            ],
         )
 
     def test_every_connection_of_a_user_receives_each_step(self):

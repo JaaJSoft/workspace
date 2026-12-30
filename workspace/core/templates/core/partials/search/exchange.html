@@ -1,0 +1,91 @@
+{% comment %}
+  What was asked of an assistant from the palette, and its answers, in place of
+  the search.
+  Params:
+  - container_class: CSS classes for a container that scrolls by itself (optional)
+  - size: 'lg' for a taller list (optional)
+  Reads the commandPaletteDropdown() scope it is included in.
+{% endcomment %}
+{% load chat_tags i18n %}
+{% if ai_enabled %}
+  {% chat_module_color as chat_color %}
+  <template x-if="inExchange && exchange">
+    {# In the colour of Chat, on the page of any module. #}
+    <div
+      class="module-{{ chat_color }}"
+      @open-embedded-chat-attachment.window="openAttachment($event.detail.uuid)"
+    >
+      <div
+        class="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm"
+      >
+        <button
+          type="button"
+          @click="leaveExchange()"
+          class="btn btn-ghost btn-xs btn-circle shrink-0"
+          title="{% translate 'Back to the search' %}"
+          aria-label="{% translate 'Back to the search' %}"
+        >
+          <i data-lucide="arrow-left" class="w-4 h-4"></i>
+        </button>
+        <user-avatar :user-id="exchange.assistant.id" :username="userDisplayName(exchange.assistant)" size="xs" class="shrink-0"></user-avatar>
+        <span
+          class="min-w-0 flex-1 truncate font-medium"
+          x-text="userDisplayName(exchange.assistant)"
+        ></span>
+        <a
+          :href="`/chat/${exchange.conversation.uuid}`"
+          class="btn btn-ghost btn-xs shrink-0"
+        >
+          {% translate "Open in Chat" %}
+          <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
+        </a>
+      </div>
+      <div
+        class="space-y-4 p-4 {% if size == 'lg' %}max-h-112 overflow-y-auto{% elif not container_class %}max-h-96 overflow-y-auto{% endif %}"
+        role="log"
+      >
+        <template x-for="(turn, index) in exchange.turns" :key="turn.uuid">
+          <div
+            data-palette-turn
+            class="scroll-my-4 space-y-2"
+            :class="{ 'border-t border-base-300 pt-4': index > 0 }"
+          >
+            {# Known to who asked it: a reminder, the answer has the room. #}
+            <p
+              class="line-clamp-2 text-xs text-base-content/60 wrap-break-word"
+              x-text="turn.question"
+            ></p>
+            <template x-if="turn.isPending">
+              {% include "ui/partials/ai_work_bubble.html" with cancel="cancelBotResponse()" full_width=True %}
+            </template>
+            <template x-if="turn.answer">
+              {# Its text at once, until the server's drawing takes its place. #}
+              <div
+                x-init="$nextTick(() => drawAnswer(turn.answer))"
+                @sse:chat-link_preview-generated.dot.window="$event.detail.message === turn.answer.uuid && drawAnswer(turn.answer, { scroll: false })"
+                :inert="Boolean(turn.answer.interaction) && (asking || isAnswering())"
+              >
+                <div :id="`answer-${turn.answer.uuid}`">
+                  <chat-message-group embedded>
+                  <div slot="message">
+                    <div
+                      class="msg-body prose prose-sm max-w-none wrap-break-word"
+                      x-html="turn.answer.body_html"
+                    ></div>
+                  </div>
+                  </chat-message-group>
+                </div>
+              </div>
+            </template>
+            <template x-if="!turn.isPending && !turn.answer && !turn.isCancelled">
+              <p class="text-sm text-base-content/60">{% translate "No answer came. Try again." %}</p>
+            </template>
+          </div>
+        </template>
+        <template x-if="askError">
+          <inline-alert type="error"><span x-text="askError"></span></inline-alert>
+        </template>
+      </div>
+    </div>
+  </template>
+{% endif %}

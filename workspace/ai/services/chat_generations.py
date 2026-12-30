@@ -29,7 +29,14 @@ def announce_finished(ai_task):
         return
     if active_chat_tasks().filter(input_data__conversation_id=conversation).exists():
         return
-    emit(GenerationFinished, {"conversation": conversation}, actor=ai_task.owner)
+    emit(
+        GenerationFinished,
+        {
+            "conversation": conversation,
+            "message": ai_task.input_data.get("message_id"),
+        },
+        actor=ai_task.owner,
+    )
 
 
 def active_chat_tasks():

@@ -119,7 +119,7 @@ class BotStepRowTests(_BotStepCase):
         self._deliver()
 
         # The event named the tool and its arguments; the row is drawn here.
-        row = self.page.locator("chat-tool-call")
+        row = self.page.locator("ai-tool-call")
         expect(row).to_contain_text("Checking the weather")
         expect(row.get_by_text("Lyon", exact=True)).to_be_visible()
         expect(row.get_by_text("location")).to_be_hidden()
@@ -157,7 +157,7 @@ class BotStepRowTests(_BotStepCase):
         self._deliver()
 
         # Exactly one row reads as finished: the second, whose call ended.
-        expect(self.page.locator("chat-tool-call:not([running])")).to_have_count(1)
+        expect(self.page.locator("ai-tool-call:not([running])")).to_have_count(1)
         expect(self.page.get_by_text("Checked the weather")).to_be_visible()
         expect(self.page.get_by_text("Looking up profile")).to_be_visible()
 
@@ -206,7 +206,7 @@ class BotStepScrollTests(_BotStepCase):
 
         self._run_tools()
 
-        rows = self.page.locator("chat-tool-call")
+        rows = self.page.locator("ai-tool-call")
         expect(rows).to_have_count(4)
         self._shoot("steps-follow-end")
         expect(rows.last).to_be_in_viewport()
@@ -222,7 +222,7 @@ class BotStepScrollTests(_BotStepCase):
         container = self.page.locator("[x-ref=messagesContainer]")
         top = container.evaluate("c => c.scrollTop")
 
-        self.page.locator("chat-tool-call").last.locator("summary").click()
+        self.page.locator("ai-tool-call").last.locator("summary").click()
         expect(self.page.get_by_text("location").last).to_be_visible()
         self.page.wait_for_timeout(300)
 
@@ -238,7 +238,7 @@ class BotStepScrollTests(_BotStepCase):
 
         self._run_tools()
 
-        rows = self.page.locator("chat-tool-call")
+        rows = self.page.locator("ai-tool-call")
         expect(rows).to_have_count(4)
         expect(rows.last).not_to_be_in_viewport()
         self.assertEqual(
@@ -306,7 +306,7 @@ class ToolTimelineTests(PlaywrightTestCase):
     def test_a_finished_call_shows_its_label_and_opens_on_its_result(self):
         self._reply(("get_weather", '{"location": "Lyon", "days": 2}', "12 C", False))
 
-        row = self.page.locator("chat-tool-call")
+        row = self.page.locator("ai-tool-call")
         expect(row).to_contain_text("Checked the weather")
         expect(row.get_by_text("Lyon", exact=True)).to_be_visible()
         expect(row.get_by_text("12 C")).to_be_hidden()
@@ -322,29 +322,29 @@ class ToolTimelineTests(PlaywrightTestCase):
     def test_a_failed_call_reads_as_one(self):
         self._reply(("get_weather", '{"location": "Lyon"}', "no such place", True))
 
-        row = self.page.locator("chat-tool-call")
+        row = self.page.locator("ai-tool-call")
         expect(row.locator("summary")).to_have_class(re.compile(r"text-error"))
 
     def test_arguments_that_are_no_object_show_as_they_stand(self):
         self._reply(("get_weather", "{not json", "", False))
 
-        row = self.page.locator("chat-tool-call")
+        row = self.page.locator("ai-tool-call")
         row.locator("summary").click()
         expect(row.get_by_text("{not json")).to_be_visible()
 
     def test_a_tool_no_longer_registered_shows_under_its_name(self):
         self._reply(("retired_tool", "{}", "", False))
 
-        expect(self.page.locator("chat-tool-call")).to_contain_text("retired_tool")
+        expect(self.page.locator("ai-tool-call")).to_contain_text("retired_tool")
 
     def test_a_connecting_row_draws_only_its_own_icon(self):
         self._reply(("get_weather", '{"location": "Lyon"}', "12 C", False))
         result = self.page.evaluate(
             """() => {
               const bystander = document.querySelector('svg[data-lucide]');
-              const row = document.createElement('chat-tool-call');
+              const row = document.createElement('ai-tool-call');
               row.setAttribute('label', 'Checked the weather');
-              document.querySelector('chat-tool-call').after(row);
+              document.querySelector('ai-tool-call').after(row);
               return {
                 drawn: Array.from(row.querySelectorAll('svg[data-lucide]'), (svg) => svg.getAttribute('data-lucide')),
                 placeholders: row.querySelectorAll('i[data-lucide]').length,

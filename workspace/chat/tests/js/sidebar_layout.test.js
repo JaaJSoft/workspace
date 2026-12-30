@@ -10,7 +10,7 @@ const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_prefer
 // says; on a desktop it is the rail or the 288px column that preference picks.
 const MIXINS = [
   'chatUiHelpersMixin', 'chatConversationsMixin', 'chatMessagesMixin', 'chatSseMixin',
-  'chatMembersMixin', 'chatPanelsMixin', 'chatThreadsMixin', 'chatBotMixin', 'chatInputMixin',
+  'chatMembersMixin', 'chatPanelsMixin', 'chatThreadsMixin', 'aiWorkMixin', 'chatBotMixin', 'chatInputMixin',
   'chatCallMixin', 'chatCallDiagnosticMixin', 'chatRecorderMixin',
 ];
 

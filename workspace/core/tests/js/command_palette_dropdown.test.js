@@ -71,7 +71,7 @@ function boot({ fetchImpl, putImpl, scope = null, commands = COMMANDS } = {}) {
     const palette = ctx.commandPaletteDropdown();
     palette.$watch = () => {};
     palette.$nextTick = (fn) => fn();
-    palette.$refs = { input };
+    palette.$root = { querySelector: () => input };
     palette.init();
     return palette;
   };

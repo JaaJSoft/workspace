@@ -1259,6 +1259,7 @@ IMPORTANT: Always call list_agent_goals first — update the existing goal inste
                 )
 
         from workspace.chat.services.conversations import lock_conversation
+        from workspace.chat.services.temporary import keep_conversation
 
         with transaction.atomic():
             # The API's goal create takes the same lock before counting.
@@ -1286,6 +1287,8 @@ IMPORTANT: Always call list_agent_goals first — update the existing goal inste
                 deadline=deadline,
                 next_check_at=first_check,
             )
+            # The check-ins will come in it.
+            keep_conversation(conversation_id, by=user)
         logger.info(
             "Agent goal created: %s bot=%s conversation=%s",
             agent_goal.uuid,
@@ -1606,6 +1609,7 @@ schedules with a similar prompt — update or cancel the old one instead of crea
 
         from django.utils import timezone as dj_timezone
 
+        from workspace.chat.services.temporary import keep_conversation
         from workspace.users.services.settings import get_user_timezone
 
         from .models import ScheduledMessage
@@ -1639,6 +1643,8 @@ schedules with a similar prompt — update or cancel the old one instead of crea
             if dt <= now:
                 raise ToolError("scheduled time must be in the future")
 
+            # First: were it to fail, no schedule must be left behind.
+            keep_conversation(conversation_id, by=user)
             schedule = ScheduledMessage.objects.create(
                 conversation_id=conversation_id,
                 bot=bot,
@@ -1699,6 +1705,8 @@ schedules with a similar prompt — update or cancel the old one instead of crea
             recurrence_day=recurrence_day,
         )
         schedule.compute_next_run(user_tz=user_tz)
+        # First: were it to fail, no schedule must be left behind.
+        keep_conversation(conversation_id, by=user)
         schedule.save()
         next_run = schedule.next_run_at
 

@@ -51,6 +51,11 @@
  *   group.body = 'hello'; group.replyInfo = {...}; group.pendingFiles = [...];
  *   container.appendChild(group);
  *
+ * The `embedded` attribute is for a message shown out of the chat page
+ * (chat/ui/partials/answer.html): what it says alone, with no bubble and over
+ * the whole width of its host, reading nothing of that page's scope. The host
+ * says who wrote it.
+ *
  * The `pending` attribute covers the optimistic extras: reduced bubble
  * opacity, a loading spinner in place of the footer slot, non-interactive
  * quote/attachments (no viewer clicks, no save-to-files buttons).
@@ -70,6 +75,7 @@
   // the server draws from the Files viewers; a click opens the modal viewer.
   const PREVIEWS_URL = '/chat/attachment-previews';
   const VIEWER_EVENT = 'open-chat-attachment-viewer';
+  const EMBEDDED_VIEWER_EVENT = 'open-embedded-chat-attachment';
 
   function el(tag, className) {
     const node = document.createElement(tag);
@@ -107,9 +113,14 @@
 
     get _own() { return this.hasAttribute('own'); }
     get _pending() { return this.hasAttribute('pending'); }
+    get _embedded() { return this.hasAttribute('embedded'); }
     get _prefix() { return this.getAttribute('id-prefix') || 'msg'; }
 
     render() {
+      if (this._embedded) {
+        this._renderEmbedded();
+        return;
+      }
       const own = this._own;
       this.classList.add('msg-group', own ? 'msg-group-end' : 'msg-group-start', 'flex', 'gap-2');
       if (own) this.classList.add('flex-row-reverse');
@@ -139,6 +150,14 @@
       // there repeats who you are and costs the bubble its width.
       if (own) this.replaceChildren(column);
       else this.replaceChildren(this._avatarColumn(continues), column);
+    }
+
+    _renderEmbedded() {
+      const message = this.querySelector(':scope > [slot="message"]');
+      message.removeAttribute('slot');
+      message.classList.add('text-sm', 'text-base-content', 'min-w-0');
+      this.classList.add('block');
+      this._placeParts(message);
     }
 
     // ── Group chrome ─────────────────────────────────────────
@@ -206,12 +225,35 @@
         return;
       }
 
-      bubble.classList.add(
-        'msg-bubble', 'rounded-2xl', 'text-sm', 'text-base-content',
-        this._own ? 'bg-module/15' : 'bg-base-200',
-      );
+      bubble.classList.add('msg-bubble', 'rounded-2xl', 'text-sm', 'text-base-content', this._own ? 'bg-module/15' : 'bg-base-200');
 
-      // Pull the non-bubble parts out before styling settles.
+      const { afterBubble, below } = this._placeParts(bubble);
+
+      const replyUuid = safeUuid(bubble.getAttribute('data-reply-uuid'));
+      if (replyUuid) {
+        bubble.prepend(this._quote({
+          uuid: replyUuid,
+          threadRoot: safeUuid(bubble.getAttribute('data-reply-thread-root')),
+          deleted: bubble.hasAttribute('data-reply-deleted'),
+          author: bubble.getAttribute('data-reply-author') || '',
+          preview: bubble.getAttribute('data-reply-preview') || '',
+          interactive: true,
+        }));
+      }
+
+      // Focusable so that a tap on a touch screen, which has no hover, can
+      // still reveal the action toolbar (message_group.html) through focus.
+      const wrap = el('div', 'msg-item relative group/msg hover:z-20 focus-within:z-20 outline-none max-w-full');
+      wrap.tabIndex = -1;
+      wrap.appendChild(bubble);
+      for (const node of afterBubble) wrap.appendChild(node);
+      column.appendChild(wrap);
+      for (const node of below) column.appendChild(node);
+    }
+
+    // Builds the attachments in the bubble, and takes out of it what goes
+    // around it, handed back.
+    _placeParts(bubble) {
       const afterBubble = [];
       const below = [];
       const audios = [];
@@ -252,26 +294,7 @@
         }));
       }
 
-      const replyUuid = safeUuid(bubble.getAttribute('data-reply-uuid'));
-      if (replyUuid) {
-        bubble.prepend(this._quote({
-          uuid: replyUuid,
-          threadRoot: safeUuid(bubble.getAttribute('data-reply-thread-root')),
-          deleted: bubble.hasAttribute('data-reply-deleted'),
-          author: bubble.getAttribute('data-reply-author') || '',
-          preview: bubble.getAttribute('data-reply-preview') || '',
-          interactive: true,
-        }));
-      }
-
-      // Focusable so that a tap on a touch screen, which has no hover, can
-      // still reveal the action toolbar (message_group.html) through focus.
-      const wrap = el('div', 'msg-item relative group/msg hover:z-20 focus-within:z-20 outline-none max-w-full');
-      wrap.tabIndex = -1;
-      wrap.appendChild(bubble);
-      for (const node of afterBubble) wrap.appendChild(node);
-      column.appendChild(wrap);
-      for (const node of below) column.appendChild(node);
+      return { afterBubble, below };
     }
 
     // ── Pending (optimistic) message ─────────────────────────
@@ -379,7 +402,7 @@
       preview.setAttribute('src', PREVIEWS_URL);
       preview.setAttribute('uuid', item.uuid);
       preview.setAttribute('name', item.name || '');
-      preview.setAttribute('open-event', VIEWER_EVENT);
+      preview.setAttribute('open-event', this._embedded ? EMBEDDED_VIEWER_EVENT : VIEWER_EVENT);
       for (const [name, value] of Object.entries(attributes)) preview.setAttribute(name, value);
       return preview;
     }
@@ -437,7 +460,7 @@
         const preview = this._preview(item, { bare: '' });
         preview.style.setProperty('--file-preview-max-height', '16rem');
         wrap.appendChild(preview);
-        wrap.appendChild(this._saveButton(item));
+        if (!this._embedded) wrap.appendChild(this._saveButton(item));
         return wrap;
       }
       // Still uploading: the local file, not yet anything to preview.
@@ -464,7 +487,7 @@
         if (interactive) {
           this._stampAttachment(cell, item);
           cell.appendChild(this._preview(item, { fit: 'cover', bare: '' }));
-          cell.appendChild(this._saveButton(item, { grid: true }));
+          if (!this._embedded) cell.appendChild(this._saveButton(item, { grid: true }));
         } else if (item.isImage) {
           cell.appendChild(this._mediaImg(item, 'w-full h-full object-cover'));
         } else {
@@ -502,7 +525,7 @@
         }
       }
       row.appendChild(body);
-      if (interactive) row.appendChild(this._saveButton(item, { chip: true }));
+      if (interactive && !this._embedded) row.appendChild(this._saveButton(item, { chip: true }));
       return row;
     }
   }

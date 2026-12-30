@@ -44,6 +44,10 @@ msgid "Message"
 msgstr "Message"
 
 #: serializers.py
+msgid "A conversation can only be temporary from its start."
+msgstr "Une conversation ne peut être temporaire que dès sa création."
+
+#: serializers.py
 msgid "Status can only be set to 'active' or 'paused'."
 msgstr "Le statut ne peut être que « active » ou « paused »."
 
@@ -1237,6 +1241,10 @@ msgstr "Seules les conversations avec une IA peuvent régénérer leur titre."
 #: views/bots.py
 msgid "The conversation has no messages yet."
 msgstr "La conversation ne contient encore aucun message."
+
+#: views/conversations.py
+msgid "Only a conversation with a bot can be temporary."
+msgstr "Seule une conversation avec un bot peut être temporaire."
 
 #: views/conversations.py
 msgid "Bots can only be in a direct conversation."

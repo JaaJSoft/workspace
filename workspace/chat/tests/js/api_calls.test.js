@@ -79,7 +79,7 @@ test('the pinned messages are the message list filtered, sorted by the server', 
     json: async () => [{ uuid: 'new' }, { uuid: 'old' }],
   }));
   const ctx = loadScript(`${JS}messages.js`, { getCSRFToken: () => 'token', fetch });
-  const app = ctx.chatMessagesMixin();
+  const app = Object.assign(ctx.chatMessagesMixin(), { activeConversation: { uuid: 'c1' } });
 
   await app.loadPinnedMessages('c1');
 

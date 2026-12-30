@@ -20,6 +20,7 @@ from ..services.conversations import (
     lock_conversation,
     user_conversation_ids,
 )
+from ..services.temporary import keep_conversation
 from .context import ConversationMixin, wrong_kind
 
 OPEN = (AgentGoal.Status.ACTIVE, AgentGoal.Status.PAUSED)
@@ -93,6 +94,7 @@ class AgentGoalListView(ConversationMixin, ListCreateAPIView):
                 deadline=data.get("deadline"),
                 next_check_at=AgentGoal.clamp_next_check(first_check),
             )
+            keep_conversation(self.conversation_uuid, by=request.user)
         return Response(self.get_serializer(goal).data, status=status.HTTP_201_CREATED)
 
 

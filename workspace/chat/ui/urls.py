@@ -19,6 +19,11 @@ urlpatterns = [
         name="conversation_messages",
     ),
     path(
+        "/<uuid:conversation_uuid>/messages/<uuid:message_uuid>",
+        views.answer_view,
+        name="answer",
+    ),
+    path(
         "/<uuid:conversation_uuid>/messages/<uuid:message_uuid>/readers",
         views.message_readers_view,
         name="message_readers",

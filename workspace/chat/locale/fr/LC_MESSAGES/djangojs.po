@@ -393,10 +393,6 @@ msgstr "Certaines personnes n’ont pas pu être ajoutées"
 msgid "Could not reorder the pinned conversations"
 msgstr "Impossible de réordonner les conversations épinglées"
 
-#: ui/static/chat/ui/js/bot.js
-msgid "Round %(round)s · %(elapsed)s"
-msgstr "Tour %(round)s · %(elapsed)s"
-
 #: ui/static/chat/ui/js/conversations.js
 msgid "No unread conversations"
 msgstr "Aucune conversation non lue"
@@ -408,3 +404,7 @@ msgstr "Impossible de marquer les conversations comme lues"
 #: ui/static/chat/ui/js/call.js
 msgid "Allow pop-ups to open the call."
 msgstr "Autorisez les fenêtres pop-up pour ouvrir l’appel."
+
+#: ui/static/chat/ui/js/conversations.js
+msgid "Could not keep this conversation. Open it again to retry."
+msgstr "Impossible de conserver cette conversation. Rouvrez-la pour réessayer."

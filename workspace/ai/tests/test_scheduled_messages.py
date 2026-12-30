@@ -908,6 +908,23 @@ class ScheduleToolTests(TestCase):
             1,
         )
 
+    def test_a_conversation_that_cannot_be_kept_leaves_no_schedule(self):
+        """The bot was told of no schedule: trying again would add a second."""
+        future = (timezone.now() + timedelta(hours=2)).isoformat()
+        for when in ({"at": future}, {"every": "hours", "interval": 2}):
+            with (
+                self.subTest(when=when),
+                patch(
+                    "workspace.chat.services.temporary.keep_conversation",
+                    side_effect=RuntimeError,
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                self._call(
+                    "schedule_message", ScheduleMessageParams(prompt="Hello", **when)
+                )
+        self.assertFalse(ScheduledMessage.objects.exists())
+
     def test_schedule_once_accepts_the_datetime_format_the_tools_print(self):
         when = (timezone.now() + timedelta(hours=2)).replace(second=0, microsecond=0)
         echoed = when.astimezone(ZoneInfo("Europe/Paris")).strftime(
@@ -936,6 +953,19 @@ class ScheduleToolTests(TestCase):
         )
         self.assertEqual(schedule.recurrence_interval, 2)
         self.assertEqual(schedule.recurrence_unit, "hours")
+
+    def test_scheduling_from_a_temporary_conversation_keeps_it(self):
+        """The message will come in it: it must be there, and listed."""
+        future = (timezone.now() + timedelta(hours=2)).isoformat()
+        for args in ({"at": future}, {"every": "days"}):
+            with self.subTest(args=args):
+                self.conversation.is_temporary = True
+                self.conversation.save(update_fields=["is_temporary"])
+                self._call(
+                    "schedule_message", ScheduleMessageParams(prompt="Hello", **args)
+                )
+                self.conversation.refresh_from_db()
+                self.assertFalse(self.conversation.is_temporary)
 
     def test_a_day_out_of_range_schedules_nothing(self):
         for every, on_day in (

@@ -2,6 +2,7 @@ import base64
 import json
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
@@ -104,6 +105,21 @@ class GenerateChatResponseTests(TestCase):
             )
 
         title.assert_called_once_with(str(self.conversation.pk))
+
+    def test_a_temporary_conversation_gets_none(self):
+        from workspace.ai.tasks.chat import generate_chat_response
+
+        self.conversation.is_temporary = True
+        self.conversation.save(update_fields=["is_temporary"])
+        with (
+            scripted(reply("Hello human!")),
+            patch("workspace.ai.tasks.chat.generate_conversation_title.delay") as title,
+        ):
+            generate_chat_response(
+                queue_chat_task(self.conversation, self.message, self.bot_user)
+            )
+
+        title.assert_not_called()
 
     def test_a_titled_conversation_does_not_count_its_messages(self):
         from workspace.ai.tasks.chat import generate_chat_response
@@ -1680,6 +1696,27 @@ class GenerateConversationTitleTests(TestCase):
         self.assertEqual(script.requests, [])
         self.conversation.refresh_from_db()
         self.assertEqual(self.conversation.title, "Existing title")
+
+    def test_asked_twice_at_once_it_is_written_once(self):
+        from workspace.ai.tasks.chat import generate_conversation_title
+
+        conversation_id = str(self.conversation.uuid)
+        second = []
+
+        def asked_again_meanwhile(*args, **kwargs):
+            if not second:
+                second.append(None)
+                second[0] = generate_conversation_title(conversation_id)
+            return SimpleNamespace(output="Django testing help")
+
+        with patch(
+            "workspace.ai.tasks.chat.run_prompt", side_effect=asked_again_meanwhile
+        ) as run_prompt:
+            result = generate_conversation_title(conversation_id)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(second[0]["status"], "skipped")
+        run_prompt.assert_called_once()
 
     def test_force_overwrites_existing_title(self):
         self.conversation.title = "Existing title"

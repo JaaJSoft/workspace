@@ -118,26 +118,30 @@ SQLite writes to a log first (`db.sqlite3-wal`) and copies it into the database 
 
 ### PostgreSQL backups
 
-`pg_dump` and `pg_restore` cover the whole database. Restore into an empty one, and stop at the first error, since `pg_restore` otherwise goes on without the table it could not create:
+`pg_dump` and `pg_restore` cover the whole database. Run them from a machine that reaches the server, with the connection string the app has in `DATABASE_URL`. Restore into an empty database, owned by the role the app connects as, and stop at the first error: `pg_restore` otherwise goes on without the table it could not create.
 
 ```bash
-pg_dump -Fc -f workspace.dump "$DATABASE_URL"
+pg_dump -Fc -f workspace.dump postgres://user:password@localhost:5432/workspace
 
-createdb -U postgres workspace_restored
-pg_restore --exit-on-error -d postgres://user:password@localhost:5432/workspace_restored workspace.dump
+createdb -U postgres -O user workspace_restored
+pg_restore --exit-on-error --no-owner -d postgres://user:password@localhost:5432/workspace_restored workspace.dump
 ```
 
-The role that restores must be allowed to create the extensions the dump holds: `unaccent`, and `vector` on a server with pgvector.
+Then set `DATABASE_URL` to the restored database and start the app.
+
+The role that restores must be allowed to create the extensions the dump holds. Owning the database is enough for `unaccent`; `vector`, in a dump from a server with pgvector, takes a superuser.
 
 **A dump taken by an older version** may stop on `function f_unaccent(text) does not exist`. Restored without `--exit-on-error`, it leaves out messages, events, mail, projects and tasks. The dump holds them all: turn it into SQL, have it look names up in the `public` schema, and restore that into an empty database.
 
 ```bash
-pg_restore -f workspace.sql workspace.dump   # not needed for a dump already in SQL
-sed "s/set_config('search_path', '', false)/set_config('search_path', 'public', false)/" workspace.sql > workspace-fixed.sql
+pg_restore --no-owner -f workspace.sql workspace.dump   # not needed for a dump already in SQL
+sed "s/^SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public', false);/" workspace.sql > workspace-fixed.sql
 psql -v ON_ERROR_STOP=1 -d postgres://user:password@localhost:5432/workspace_restored -f workspace-fixed.sql
 ```
 
-Then start the app: its migrations correct the database, and the dumps taken from there on restore as they are.
+If `unaccent` was installed in a schema of its own, name it too: `'public, extensions'` in place of `'public'`.
+
+Then set `DATABASE_URL` to the restored database and start the app: its migrations correct the database, and the dumps taken from there on restore as they are.
 
 ### Memory allocator
 

@@ -1,0 +1,6 @@
+{% load i18n %}
+<div class="flex flex-col h-full bg-base-200">
+  {% translate "Cannot be shown as text" as title %}
+  {% translate "This file holds something other than text, or text in an encoding that is not recognized. Download it to open it in another app." as message %}
+  {% include "files/ui/viewers/unavailable.html" with download_url=content_url %}
+</div>

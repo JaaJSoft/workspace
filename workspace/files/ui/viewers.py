@@ -12,6 +12,7 @@ from django.conf import settings
 from django.utils.html import escape
 from django.utils.translation import gettext_lazy as _
 
+from workspace.common.text_decoding import UTF_8, decode_text
 from workspace.files.services.ebooks import EBOOK_LABELS
 from workspace.users.services.settings import get_setting
 
@@ -366,6 +367,35 @@ def _render_too_large(viewer, request) -> str:
     )
 
 
+def _render_unreadable(viewer, request) -> str:
+    from django.template.loader import render_to_string
+
+    return render_to_string(
+        "files/ui/viewers/text_viewer_unreadable.html",
+        viewer.get_context(request),
+        request=request,
+    )
+
+
+def _text_context(viewer, request, decoded) -> dict:
+    """The context of an editor holding *decoded*, the text of the file.
+
+    The editors save in UTF-8, over the whole file, so one in another encoding
+    is read-only: a save would convert it, for good if the encoding was
+    misjudged. Its lock goes unsaid, since the banner offers to take it and
+    then lets the user type.
+    """
+    context = viewer.get_context(request)
+    context["content"] = decoded.text
+    context["read_only_encoding"] = None
+    if decoded.encoding != UTF_8:
+        if context["can_edit"] or context["lock_info"]:
+            context["read_only_encoding"] = decoded.encoding
+        context["can_edit"] = False
+        context["lock_info"] = None
+    return context
+
+
 def _editor_prefs(request):
     """The viewer's editor options, None for a visitor of a public share."""
     user = getattr(request, "user", None)
@@ -407,20 +437,23 @@ class TextViewer(BaseViewer):
         file_handle = None
         try:
             file_handle = self.file.content.open("rb")
-            content = file_handle.read().decode("utf-8")
+            data = file_handle.read()
         # An empty field and a vanished blob both mean "nothing to show" -
         # render an empty editor rather than failing the page.
-        except UnicodeDecodeError, AttributeError, ValueError, FileNotFoundError:
-            content = ""
+        except AttributeError, ValueError, FileNotFoundError:
+            data = b""
         finally:
             if file_handle:
                 file_handle.close()
 
-        context = self.get_context(request)
+        decoded = decode_text(data)
+        if decoded is None:
+            return _render_unreadable(self, request)
+
+        context = _text_context(self, request, decoded)
         context.update(
             {
                 "language": self._detect_language(),
-                "content": content,
                 "editor_prefs": _editor_prefs(request),
             }
         )
@@ -579,15 +612,18 @@ class MarkdownViewer(BaseViewer):
         file_handle = None
         try:
             file_handle = self.file.content.open("rb")
-            content = file_handle.read().decode("utf-8")
-        except UnicodeDecodeError, AttributeError:
-            content = ""
+            data = file_handle.read()
+        except AttributeError:
+            data = b""
         finally:
             if file_handle:
                 file_handle.close()
 
-        context = self.get_context(request)
-        context["content"] = content
+        decoded = decode_text(data)
+        if decoded is None:
+            return _render_unreadable(self, request)
+
+        context = _text_context(self, request, decoded)
         # Set by a page that shows the file among other things: the text
         # alone, as tall as it is.
         context["embedded"] = getattr(self, "_embedded", False)

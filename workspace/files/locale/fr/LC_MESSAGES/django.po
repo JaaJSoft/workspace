@@ -2521,6 +2521,15 @@ msgstr ""
 "%(name)s dépasse %(max_size)s, la taille maximale que le lecteur peut "
 "ouvrir. Téléchargez-le pour le lire dans une application de lecture."
 
+#: ui/templates/files/ui/viewers/encoding_notice.html
+#, python-format
+msgid ""
+"This file is in %(encoding)s, not UTF-8, so it can only be read here. To "
+"edit it, download it and save it as UTF-8."
+msgstr ""
+"Ce fichier est en %(encoding)s et non en UTF-8 : il ne peut être que lu ici. "
+"Pour le modifier, téléchargez-le et enregistrez-le en UTF-8."
+
 #: ui/templates/files/ui/viewers/image_viewer.html
 msgid "Someone else is editing this file."
 msgstr "Quelqu’un d’autre modifie ce fichier."
@@ -2965,6 +2974,18 @@ msgstr ""
 #: ui/templates/files/ui/viewers/text_viewer_too_large.html
 msgid "Open as plain text"
 msgstr "Ouvrir en texte brut"
+
+#: ui/templates/files/ui/viewers/text_viewer_unreadable.html
+msgid "Cannot be shown as text"
+msgstr "Impossible à afficher comme texte"
+
+#: ui/templates/files/ui/viewers/text_viewer_unreadable.html
+msgid ""
+"This file holds something other than text, or text in an encoding that is "
+"not recognized. Download it to open it in another app."
+msgstr ""
+"Ce fichier contient autre chose que du texte, ou du texte dans un encodage "
+"non reconnu. Téléchargez-le pour l’ouvrir dans une autre application."
 
 #: ui/viewers.py
 msgid "Text & code"

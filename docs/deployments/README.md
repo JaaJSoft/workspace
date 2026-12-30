@@ -116,6 +116,29 @@ On SQLite, a new connection is cheap to open, but its first statement parses the
 
 SQLite writes to a log first (`db.sqlite3-wal`) and copies it into the database once a thousand pages wait in it. On an SD card that copy takes from a few tenths of a second to several seconds. A web worker makes it in a thread of its own, so the requests it serves meanwhile do not wait for the disk. It also waits for a write of another process, a mail sync for instance, without holding its other requests. The log usually stays under ten megabytes.
 
+### PostgreSQL backups
+
+`pg_dump` and `pg_restore` cover the whole database. Restore into an empty one, and stop at the first error, since `pg_restore` otherwise goes on without the table it could not create:
+
+```bash
+pg_dump -Fc -f workspace.dump "$DATABASE_URL"
+
+createdb -U postgres workspace_restored
+pg_restore --exit-on-error -d postgres://user:password@localhost:5432/workspace_restored workspace.dump
+```
+
+The role that restores must be allowed to create the extensions the dump holds: `unaccent`, and `vector` on a server with pgvector.
+
+**A dump taken by an older version** may stop on `function f_unaccent(text) does not exist`. Restored without `--exit-on-error`, it leaves out messages, events, mail, projects and tasks. The dump holds them all: turn it into SQL, have it look names up in the `public` schema, and restore that into an empty database.
+
+```bash
+pg_restore -f workspace.sql workspace.dump   # not needed for a dump already in SQL
+sed "s/set_config('search_path', '', false)/set_config('search_path', 'public', false)/" workspace.sql > workspace-fixed.sql
+psql -v ON_ERROR_STOP=1 -d postgres://user:password@localhost:5432/workspace_restored -f workspace-fixed.sql
+```
+
+Then start the app: its migrations correct the database, and the dumps taken from there on restore as they are.
+
 ### Memory allocator
 
 `run.sh` sets `MALLOC_MMAP_THRESHOLD_=131072` for all three processes. By default glibc keeps the large buffers a request or a task reads (a whole file, a decoded image) on its heap once they are freed. With a fixed threshold, they go back to the system. Set another value in bytes to override it.

@@ -179,7 +179,7 @@ docker compose up -d
 
 The database and the files are independent: what a setting moves off the volume needs a backup of its own, and the volume still holds the other.
 
-- `DATABASE_URL` on PostgreSQL: back up the database with its own tools (`pg_dump`).
+- `DATABASE_URL` on PostgreSQL: back up the database with its own tools, see [PostgreSQL backups](../README.md#postgresql-backups).
 - `STORAGE_BACKEND=s3`: back up the bucket with the tools of the store.
 
 Take them while the app is stopped too, so that the database and the files match.

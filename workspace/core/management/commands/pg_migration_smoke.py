@@ -21,6 +21,10 @@ exercise the cross-DB code paths fixed in the migration command:
 Run on the target ``DATABASE_URL`` (``--verify``) after
 ``migrate_to_postgres`` to assert every seeded row migrated and that no
 duplicates were created by signals firing on raw=True.
+
+The nightly PostgreSQL job runs the same pair around a ``pg_dump`` and a
+``pg_restore``: ``--seed`` on the database it dumps, ``--verify`` on the
+restored one.
 """
 
 from django.contrib.auth import get_user_model

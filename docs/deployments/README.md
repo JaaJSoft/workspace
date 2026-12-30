@@ -135,11 +135,13 @@ The role that restores must be allowed to create the extensions the dump holds. 
 
 ```bash
 pg_restore --no-owner -f workspace.sql workspace.dump   # not needed for a dump already in SQL
-sed "s/^SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public', false);/" workspace.sql > workspace-fixed.sql
+sed "1,/search_path/s/'search_path', ''/'search_path', 'public'/" workspace.sql > workspace-fixed.sql   # the first mention only
 psql -v ON_ERROR_STOP=1 -d postgres://user:password@localhost:5432/workspace_restored -f workspace-fixed.sql
 ```
 
 If `unaccent` was installed in a schema of its own, name it too: `'public, extensions'` in place of `'public'`.
+
+A dump already in SQL still names the owners of the original server, unless it was taken with `--no-owner`. Create these roles first and restore as a superuser, or `psql` stops at the first `OWNER TO`.
 
 Then set `DATABASE_URL` to the restored database and start the app: its migrations correct the database, and the dumps taken from there on restore as they are.
 

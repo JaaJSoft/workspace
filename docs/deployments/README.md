@@ -123,7 +123,7 @@ SQLite writes to a log first (`db.sqlite3-wal`) and copies it into the database 
 ```bash
 pg_dump -Fc -f workspace.dump postgres://user:password@localhost:5432/workspace
 
-createdb -U postgres -O user workspace_restored
+createdb -h localhost -p 5432 -U postgres -O user workspace_restored
 pg_restore --exit-on-error --no-owner -d postgres://user:password@localhost:5432/workspace_restored workspace.dump
 ```
 
@@ -141,7 +141,7 @@ psql -v ON_ERROR_STOP=1 -d postgres://user:password@localhost:5432/workspace_res
 
 If `unaccent` was installed in a schema of its own, name it too: `'public, extensions'` in place of `'public'`.
 
-A dump already in SQL still names the owners of the original server, unless it was taken with `--no-owner`. Create these roles first and restore as a superuser, or `psql` stops at the first `OWNER TO`.
+A dump already in SQL still names the owners of the original server, unless it was taken with `--no-owner`. Create these roles first and restore as a superuser, or `psql` stops at the first `OWNER TO`. The app then connects as the role that owned the tables: another one may neither read them nor run the migrations.
 
 Then set `DATABASE_URL` to the restored database and start the app: its migrations correct the database, and the dumps taken from there on restore as they are.
 

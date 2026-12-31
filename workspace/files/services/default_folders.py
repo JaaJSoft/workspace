@@ -27,7 +27,11 @@ def default_folder_name(user, name, parent=None):
 
 def find_default_folder(user, name, parent=None):
     """*user*'s default folder *name* in their *parent* folder, or None."""
-    return find_node_conflict(user, parent, default_folder_name(user, name, parent))
+    node = find_node_conflict(user, parent, default_folder_name(user, name, parent))
+    # A file can take the name between the two reads.
+    if node is None or node.node_type != File.NodeType.FOLDER:
+        return None
+    return node
 
 
 def ensure_default_folder(user, name, parent=None, *, icon, color):

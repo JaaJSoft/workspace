@@ -1,5 +1,7 @@
 """The folder a module creates for the user, under a name they may have used."""
 
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
@@ -63,6 +65,15 @@ class DefaultFolderTests(IsolatedMediaRootMixin, TestCase):
         self._file("Reports")
 
         self.assertEqual(self._ensure().pk, self._ensure().pk)
+
+    def test_a_file_taking_the_name_meanwhile_is_not_the_folder(self):
+        self._file("Reports")
+
+        with patch(
+            "workspace.files.services.default_folders.default_folder_name",
+            return_value="Reports",
+        ):
+            self.assertIsNone(find_default_folder(self.user, "Reports"))
 
     def test_the_free_name_skips_every_one_a_file_holds(self):
         self._file("Reports")

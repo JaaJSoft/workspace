@@ -182,6 +182,7 @@ test('folding it withdraws the offered day', async () => {
 
   assert.equal(app.calIsOpen(), false);
   assert.equal(app.calPending, null);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(saved[0][2].journalCalendar, false);
 });
 

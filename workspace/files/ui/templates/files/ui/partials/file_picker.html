@@ -33,9 +33,12 @@
     showNewFolder: false,
     _resolve: null,
     options: {},
+    // Bumped by each opening: a request an earlier one left pending must not fill this one.
+    _opening: 0,
 
     init() {
       window.addEventListener('picker:open', (e) => {
+        this._opening++;
         this.options = e.detail.options || {};
         this.mode = this.options.mode || 'folder';
         this._resolve = e.detail.resolve;
@@ -59,8 +62,10 @@
     get personalSpace() { return this.spaces[0]; },
 
     async fetchSpaces() {
+      const opening = this._opening;
       try {
         const roots = await window.fileActions.listAll({ parent: 'none', scope: 'groups', node_type: 'folder' });
+        if (opening !== this._opening) return;
         const groupSpaces = roots
           .map(f => ({ key: 'group:' + f.group.id, name: f.name, rootUuid: f.uuid, groupId: f.group.id }))
           .sort((a, b) => a.name.localeCompare(b.name));
@@ -100,11 +105,13 @@
     },
 
     async fetchItems(parentUuid) {
+      const opening = this._opening;
       this.loading = true;
       try {
         const params = parentUuid ? { parent: parentUuid } : { parent: 'none', scope: 'mine' };
         if (!this.isFileMode) params.node_type = 'folder';
         const rows = await window.fileActions.listAll(params);
+        if (opening !== this._opening) return;
         // Once per node: a folder can hold a file and shortcuts to it.
         const seen = new Set();
         const all = rows
@@ -115,19 +122,21 @@
           return a.name.localeCompare(b.name);
         });
       } catch (e) { /* ignore */ }
-      this.loading = false;
+      if (opening === this._opening) this.loading = false;
     },
 
     async searchFiles(query) {
+      const opening = this._opening;
       this.loading = true;
       try {
         const params = { node_type: 'file', q: query };
         if (this.space.groupId) params.group = this.space.groupId;
         else params.scope = 'mine';
         const rows = await window.fileActions.listAll(params);
+        if (opening !== this._opening) return;
         this.items = rows.sort((a, b) => a.name.localeCompare(b.name));
       } catch (e) { /* ignore */ }
-      this.loading = false;
+      if (opening === this._opening) this.loading = false;
     },
 
     // A shortcut stands for its target, name included: picking one picks

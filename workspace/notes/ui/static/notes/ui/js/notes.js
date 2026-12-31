@@ -40,6 +40,24 @@ function notesFolderLabel(uuid) {
     return notesFolderLabels.get(uuid);
 }
 
+function publishNotesPrefs(prefs) {
+    window._notesPrefsCache = { ...prefs };
+    window.dispatchEvent(new CustomEvent('notes:preferences-changed', { detail: { ...prefs } }));
+}
+
+// Every save sends all the preferences, so one at a time and each built when
+// it starts: two of them crossing would put back what the other changed.
+// `changes` are published once stored, before the next save is built.
+let notesPrefsSaves = Promise.resolve();
+function saveNotesPrefs(changes) {
+    const saved = notesPrefsSaves.then(async function() {
+        await window.saveUserSetting('notes', 'preferences', { ...window._notesPrefsCache, ...changes });
+        if (changes) publishNotesPrefs({ ...window._notesPrefsCache, ...changes });
+    });
+    notesPrefsSaves = saved.catch(function() {});
+    return saved;
+}
+
 window.notesPreferences = function notesPreferences() {
     let _saveTimer = null;
 
@@ -59,8 +77,8 @@ window.notesPreferences = function notesPreferences() {
 
         update(key, value) {
             this.prefs[key] = value;
+            publishNotesPrefs(this.prefs);
             this._saveRemote();
-            this._broadcast();
         },
 
         pickDefaultFolder() {
@@ -92,15 +110,12 @@ window.notesPreferences = function notesPreferences() {
             });
             if (!folder || folder.uuid === this.prefs[key]) return;
             try {
-                await window.saveUserSetting('notes', 'preferences', { ...this.prefs, [key]: folder.uuid });
+                await saveNotesPrefs({ [key]: folder.uuid });
             } catch (error) {
                 window.AppAlert.error(
                     await window.apiErrorFrom(error.response, gettext('Could not save the folder')),
                 );
-                return;
             }
-            this.prefs[key] = folder.uuid;
-            this._broadcast();
         },
 
         async _loadFolderNames() {
@@ -112,16 +127,11 @@ window.notesPreferences = function notesPreferences() {
             this.journalFolderName = journalLabel || gettext('Not set');
         },
 
-        _broadcast() {
-            window._notesPrefsCache = { ...this.prefs };
-            window.dispatchEvent(new CustomEvent('notes:preferences-changed', { detail: this.prefs }));
-        },
-
         _saveRemote() {
             clearTimeout(_saveTimer);
             _saveTimer = setTimeout(function() {
-                window.saveUserSetting('notes', 'preferences', this.prefs).catch(function() {});
-            }.bind(this), 500);
+                saveNotesPrefs().catch(function() {});
+            }, 500);
         },
     };
 };
@@ -1286,13 +1296,8 @@ window.notesApp = function notesApp(config) {
 
         _updatePref(key, value) {
             this.notePrefs[key] = value;
-            window._notesPrefsCache[key] = value;
-            // Notify other components (e.g. preferences dropdown)
-            window.dispatchEvent(new CustomEvent('notes:preferences-changed', {
-                detail: { ...window._notesPrefsCache }
-            }));
-            // Persist to server
-            window.saveUserSetting('notes', 'preferences', { ...window._notesPrefsCache }).catch(function() {});
+            publishNotesPrefs({ ...window._notesPrefsCache, [key]: value });
+            saveNotesPrefs().catch(function() {});
         },
 
         // ── URL state ────────────────────────────────────────

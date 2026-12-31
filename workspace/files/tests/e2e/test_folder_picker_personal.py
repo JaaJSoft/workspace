@@ -63,3 +63,37 @@ class PersonalFolderPickerTests(PlaywrightTestCase):
 
         self.page.wait_for_function("window.picked !== undefined")
         self.assertIsNone(self.page.evaluate("window.picked.uuid"))
+
+    def test_a_late_answer_to_an_earlier_opening_is_dropped(self):
+        self.page.evaluate(
+            """() => {
+              const listAll = window.fileActions.listAll;
+              const held = new Promise(resolve => { window.release = resolve; });
+              window.answered = 0;
+              window.fileActions.listAll = async (params) => {
+                const rows = await listAll(params);
+                await held;
+                window.answered++;
+                return rows;
+              };
+              document.getElementById("app-dialog-picker")
+                .addEventListener("close", () => { window.pickerClosed = true; }, { once: true });
+              void AppDialog.folderPicker({});
+              window.fileActions.listAll = listAll;
+            }"""
+        )
+        dialog = self.page.locator("#app-dialog-picker")
+        dialog.get_by_role("button", name="Cancel").click()
+        # The browser tells of the closing later, which would close the next one.
+        self.page.wait_for_function("window.pickerClosed")
+        self._pick({"personalOnly": True})
+        dialog.get_by_role("button", name="Memos").click()
+        expect(dialog.get_by_text("No subfolders")).to_be_visible()
+
+        self.page.evaluate("window.release()")
+        self.page.wait_for_function("window.answered === 2")
+        # One more turn of the loop, for what the answers would have changed.
+        self.page.evaluate("new Promise(resolve => setTimeout(resolve))")
+
+        expect(dialog.get_by_role("combobox")).to_be_hidden()
+        expect(dialog.get_by_text("No subfolders")).to_be_visible()

@@ -18,7 +18,7 @@ const PREFS = { defaultFolderUuid: NOTES_ROOT, journalFolderUuid: JOURNAL, sortB
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 // The preferences panel, and a stand-in for the page that hears it.
-function makePanel({ picked, refused = false }) {
+function makePanel({ picked, refused = false, answer = () => {} }) {
   const log = [];
   const asked = [];
   const alerts = [];
@@ -32,6 +32,7 @@ function makePanel({ picked, refused = false }) {
     fetch: async (url, options = {}) => {
       if (options.method !== 'PUT') return { ok: true, json: async () => ({ path: 'Picked' }) };
       log.push(['put', JSON.parse(options.body).value]);
+      await answer();
       return refused
         ? { ok: false, status: 400, json: async () => ({ defaultFolderUuid: ['Not that one.'] }) }
         : { ok: true, status: 200 };
@@ -48,10 +49,10 @@ function makePanel({ picked, refused = false }) {
       getElementById: (id) => (id === 'notes-prefs-data' ? { textContent: JSON.stringify(PREFS) } : null),
     },
     getCSRFToken: () => '',
-    setTimeout: () => 0,
+    setTimeout: (fn) => { fn(); return 0; },
     clearTimeout: () => {},
   });
-  return { panel: ctx.notesPreferences(), log, asked, alerts };
+  return { ctx, panel: ctx.notesPreferences(), log, asked, alerts };
 }
 
 test('a picked folder is stored before the page hears of it', async () => {
@@ -82,6 +83,33 @@ test('a refused folder is told and not kept', async () => {
   assert.deepEqual(alerts, ['Not that one.']);
   assert.equal(panel.prefs.defaultFolderUuid, NOTES_ROOT);
   assert.deepEqual(log.map(([what]) => what), ['put']);
+});
+
+test('an option changed while a folder is being stored does not bring the old one back', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const { ctx, panel, log } = makePanel({ picked: { uuid: PICKED, name: 'Picked' }, answer: () => held });
+  await panel.init();
+  const otherPanel = ctx.notesPreferences();
+  await otherPanel.init();
+
+  const pick = panel.pickDefaultFolder();
+  await settle();
+  otherPanel.update('showTags', false);
+  await settle();
+  const sent = () => log.filter(([what]) => what === 'put').map(([, prefs]) => prefs);
+  assert.equal(sent().length, 1);
+  release();
+  await pick;
+  await settle();
+
+  assert.deepEqual(
+    sent().map((prefs) => [prefs.defaultFolderUuid, prefs.showTags]),
+    [[PICKED, true], [PICKED, false]],
+  );
+  for (const shown of [panel, otherPanel]) {
+    assert.deepEqual([shown.prefs.defaultFolderUuid, shown.prefs.showTags], [PICKED, false]);
+  }
 });
 
 test('a cancelled pick, or the folder already in use, changes nothing', async () => {

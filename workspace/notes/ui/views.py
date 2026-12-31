@@ -9,9 +9,16 @@ from workspace.common.prefetch import prefetchable
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.files.models import File
 from workspace.files.queries import user_files_qs, user_group_files_qs
-from workspace.files.services import tree
+from workspace.files.services.default_folders import (
+    ensure_default_folder,
+    find_default_folder,
+)
+from workspace.notes.services.folders import own_folder
 from workspace.notes.services.journal import journal_week_start
 from workspace.users.services.settings import get_setting, set_setting
+
+NOTES_FOLDER = "Notes"
+JOURNAL_FOLDER = "Journal"
 
 
 def _get_root_folders(qs):
@@ -59,24 +66,13 @@ def _sidebar_context(user):
 
 def _default_folders(user, prefs):
     """The Notes and Journal folders *prefs* or their names point to, None for a missing one."""
-    folders = user_files_qs(user).filter(node_type=File.NodeType.FOLDER)
-
-    # ``prefs`` may predate the API checking it: a malformed
-    # ``defaultFolderUuid`` would otherwise crash the notes UI with
-    # ValidationError -> 500 from UUIDField.to_python.
-    notes_folder = None
-    default_folder_uuid = parse_uuid_or_none(prefs.get("defaultFolderUuid"))
-    if default_folder_uuid is not None:
-        notes_folder = folders.filter(uuid=default_folder_uuid).first()
+    notes_folder = own_folder(user, prefs.get("defaultFolderUuid"))
     if not notes_folder:
-        notes_folder = folders.filter(name="Notes", parent__isnull=True).first()
+        notes_folder = find_default_folder(user, NOTES_FOLDER)
 
-    journal_folder = None
-    journal_folder_uuid = parse_uuid_or_none(prefs.get("journalFolderUuid"))
-    if journal_folder_uuid is not None:
-        journal_folder = folders.filter(uuid=journal_folder_uuid).first()
+    journal_folder = own_folder(user, prefs.get("journalFolderUuid"))
     if not journal_folder and notes_folder:
-        journal_folder = folders.filter(name="Journal", parent=notes_folder).first()
+        journal_folder = find_default_folder(user, JOURNAL_FOLDER, notes_folder)
 
     return notes_folder, journal_folder
 
@@ -89,21 +85,16 @@ def _create_default_folders(user, prefs):
         # this one (a prefetch and its click) has created them by then.
         notes_folder, journal_folder = _default_folders(user, prefs)
         if not notes_folder:
-            notes_folder = tree.create_folder(
-                user,
-                "Notes",
-                icon="notebook-pen",
-                color="primary",
-                acting_user=user,
+            notes_folder = ensure_default_folder(
+                user, NOTES_FOLDER, icon="notebook-pen", color="text-primary"
             )
         if not journal_folder:
-            journal_folder = tree.create_folder(
+            journal_folder = ensure_default_folder(
                 user,
-                "Journal",
-                parent=notes_folder,
+                JOURNAL_FOLDER,
+                notes_folder,
                 icon="book-open",
-                color="success",
-                acting_user=user,
+                color="text-success",
             )
     return notes_folder, journal_folder
 

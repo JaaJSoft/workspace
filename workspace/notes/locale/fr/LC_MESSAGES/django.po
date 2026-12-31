@@ -405,3 +405,7 @@ msgstr "notes récentes"
 msgctxt "command palette keyword"
 msgid "last edited"
 msgstr "modifiées récemment"
+
+#: user_settings.py
+msgid "Choose one of your personal folders."
+msgstr "Choisissez l'un de vos dossiers personnels."

@@ -8,6 +8,7 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
+from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.files.models import File
 from workspace.files.services import trash, tree
 from workspace.photos.services.import_folder import (
@@ -22,8 +23,9 @@ API = "/api/v1/photos/import-folder"
 ENSURE = f"{API}/ensure"
 
 
-class ImportFolderTestCase(TestCase):
+class ImportFolderTestCase(IsolatedMediaRootMixin, TestCase):
     def setUp(self):
+        super().setUp()
         self.user = User.objects.create_user(username="alice", password="p")
         self.bob = User.objects.create_user(username="bob", password="p")
         self.client.force_login(self.user)
@@ -75,6 +77,12 @@ class ImportFolderServiceTests(ImportFolderTestCase):
 
         self.assertEqual(ensure_import_folder(self.user).pk, existing.pk)
         self.assertEqual(self._root_pictures_folders().count(), 1)
+
+    def test_a_pictures_folder_in_another_case_is_reused(self):
+        existing = tree.create_folder(self.user, "pictures")
+
+        self.assertEqual(import_folder(self.user), existing)
+        self.assertEqual(ensure_import_folder(self.user), existing)
 
     def test_a_trashed_chosen_folder_falls_back_to_the_default_one(self):
         chosen = tree.create_folder(self.user, "Camera")
@@ -161,6 +169,20 @@ class ImportFolderApiTests(ImportFolderTestCase):
         self.assertEqual(self.client.post(ENSURE).json(), response.json())
         self.assertEqual(self.client.get(API).json(), response.json())
         self.assertEqual(self._root_pictures_folders().count(), 1)
+
+    def test_a_file_holding_the_default_name_does_not_stop_an_import(self):
+        tree.create_file(
+            self.user, "Pictures", content=ContentFile(b"x", name="Pictures")
+        )
+        announced = self.client.get(API).json()
+
+        response = self.client.post(ENSURE)
+
+        self.assertEqual(response.status_code, 200)
+        created = response.json()
+        self.assertEqual(created["name"], "Pictures (Copy)")
+        self.assertEqual(announced, {**created, "folder": None})
+        self.assertEqual(self.client.post(ENSURE).json(), created)
 
     def test_put_chooses_a_personal_folder(self):
         camera = tree.create_folder(self.user, "Camera")

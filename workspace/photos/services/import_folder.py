@@ -13,7 +13,11 @@ from django.utils.translation import gettext, gettext_noop
 from workspace.common.uuids import parse_uuid_or_none
 from workspace.files.models import File
 from workspace.files.queries import user_files_qs, user_group_files_qs
-from workspace.files.services import tree
+from workspace.files.services.default_folders import (
+    default_folder_name,
+    ensure_default_folder,
+    find_default_folder,
+)
 from workspace.files.webdav.namespace import dav_path, personal_dav_path
 from workspace.users.services.settings import (
     get_setting,
@@ -47,18 +51,6 @@ def writable_folder(user, folder_uuid):
     return _writable_folders(user).filter(uuid=folder_uuid).first()
 
 
-def _default_folder(user):
-    return (
-        user_files_qs(user)
-        .filter(
-            node_type=File.NodeType.FOLDER,
-            parent__isnull=True,
-            name=default_name(user),
-        )
-        .first()
-    )
-
-
 def import_folder(user):
     """The folder imports go to, or None while the default one does not exist.
 
@@ -66,7 +58,7 @@ def import_folder(user):
     back to the default one.
     """
     chosen = writable_folder(user, get_setting(user, MODULE, IMPORT_FOLDER))
-    return chosen or _default_folder(user)
+    return chosen or find_default_folder(user, default_name(user))
 
 
 def ensure_import_folder(user):
@@ -78,15 +70,8 @@ def ensure_import_folder(user):
     folder = import_folder(user)
     if folder is None:
         with transaction.atomic():
-            # Looked up again in the transaction: on SQLite it only begins
-            # once any other writer has committed, so an import started
-            # alongside this one has created it by then.
-            folder = _default_folder(user) or tree.create_folder(
-                user,
-                default_name(user),
-                icon="image",
-                color="primary",
-                acting_user=user,
+            folder = ensure_default_folder(
+                user, default_name(user), icon="image", color="text-primary"
             )
     if get_setting(user, MODULE, IMPORT_FOLDER) != str(folder.uuid):
         set_setting(user, MODULE, IMPORT_FOLDER, str(folder.uuid))
@@ -101,7 +86,7 @@ def import_folder_data(user, folder):
     mount: offered for a personal folder only.
     """
     if folder is None:
-        name = default_name(user)
+        name = default_folder_name(user, default_name(user))
         return {
             "folder": None,
             "name": name,

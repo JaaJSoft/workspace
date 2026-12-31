@@ -228,11 +228,12 @@ const AppDialog = {
     });
   },
 
-  folderPicker({ title, message, okLabel, cancelLabel, okClass, icon, iconClass } = {}) {
+  // personalOnly leaves out the group spaces and My Files itself, which is no folder.
+  folderPicker({ title, message, okLabel, cancelLabel, okClass, icon, iconClass, personalOnly } = {}) {
     return new Promise((resolve) => {
       window.dispatchEvent(new CustomEvent('picker:open', {
         detail: {
-          options: { mode: 'folder', title, message, okLabel, cancelLabel, okClass, icon, iconClass },
+          options: { mode: 'folder', title, message, okLabel, cancelLabel, okClass, icon, iconClass, personalOnly },
           resolve,
         },
       }));

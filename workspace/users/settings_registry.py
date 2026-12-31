@@ -75,8 +75,11 @@ class UserSettingsRegistry:
         field = self.fields(module).get(key)
         return field is not None and not field.read_only
 
-    def clean(self, module: str, values: Mapping) -> dict:
-        """What to store for *values*, a ``{key: value}`` a client sent.
+    def clean(self, module: str, values: Mapping, *, user=None) -> dict:
+        """What to store for *values*, a ``{key: value}`` *user* sent.
+
+        The fields find *user* in their ``context``, for a value that is only
+        good for some users (one of their folders).
 
         A null value comes back as None: the key is to be removed. Raises
         UnknownModule, or a ValidationError keyed by setting.
@@ -91,7 +94,7 @@ class UserSettingsRegistry:
                 dict.fromkeys(unknown, ["Unknown setting."])
             )
         present = {key: value for key, value in values.items() if value is not None}
-        serializer = schema(data=present, partial=True)
+        serializer = schema(data=present, partial=True, context={"user": user})
         serializer.is_valid(raise_exception=True)
         # A field hands back Python values (a UUID, a tuple); the column holds JSON.
         stored = json.loads(json.dumps(serializer.validated_data, cls=JSONEncoder))

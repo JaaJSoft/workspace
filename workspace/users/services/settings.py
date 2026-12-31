@@ -251,7 +251,7 @@ def write_settings(user, module: str, values) -> dict[str, Any]:
     one is refused. Returns what was stored, None for a removed key. Raises
     UnknownModule, or a ValidationError keyed by setting.
     """
-    cleaned = user_settings_registry.clean(module, values)
+    cleaned = user_settings_registry.clean(module, values, user=user)
     try:
         with transaction.atomic():
             for key, value in cleaned.items():

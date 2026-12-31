@@ -7,6 +7,7 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
+from workspace.common.tests.media import IsolatedMediaRootMixin
 from workspace.files.models import File
 from workspace.files.services import tree
 from workspace.notes.ui.views import _ensure_default_folders
@@ -91,6 +92,64 @@ class EnsureDefaultFoldersTests(TestCase):
         self.assertEqual(
             get_setting(self.user, "notes", "preferences")["journalFolderUuid"],
             str(inner_journal.uuid),
+        )
+
+
+class TakenNameTests(IsolatedMediaRootMixin, TestCase):
+    """The user already has something called Notes or Journal."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user(username="taken", password="p")
+        self.client.force_login(self.user)
+
+    def _open_notes(self):
+        """The Notes and Journal folders two visits settle on."""
+        chosen = []
+        for _ in range(2):
+            self.assertEqual(self.client.get("/notes").status_code, 200)
+            prefs = get_setting(self.user, "notes", "preferences")
+            chosen.append((prefs["defaultFolderUuid"], prefs["journalFolderUuid"]))
+        self.assertEqual(chosen[0], chosen[1])
+        return [File.objects.get(uuid=uuid) for uuid in chosen[0]]
+
+    def test_folders_in_another_case_are_adopted(self):
+        existing_notes = tree.create_folder(self.user, "notes")
+        existing_journal = tree.create_folder(
+            self.user, "JOURNAL", parent=existing_notes
+        )
+
+        notes, journal = self._open_notes()
+
+        self.assertEqual(notes, existing_notes)
+        self.assertEqual(journal, existing_journal)
+
+    def test_files_holding_the_names_are_left_alone(self):
+        tree.create_file(self.user, "notes", content=ContentFile(b"mine", name="notes"))
+
+        notes, journal = self._open_notes()
+
+        self.assertEqual((notes.name, notes.parent_id), ("Notes (Copy)", None))
+        self.assertEqual((journal.name, journal.parent_id), ("Journal", notes.uuid))
+        self.assertEqual(
+            File.objects.get(owner=self.user, name="notes").node_type,
+            File.NodeType.FILE,
+        )
+
+    def test_a_file_holding_the_journals_name(self):
+        existing = tree.create_folder(self.user, "Notes")
+        tree.create_file(
+            self.user,
+            "Journal",
+            parent=existing,
+            content=ContentFile(b"mine", name="Journal"),
+        )
+
+        notes, journal = self._open_notes()
+
+        self.assertEqual(notes, existing)
+        self.assertEqual(
+            (journal.name, journal.parent_id), ("Journal (Copy)", notes.uuid)
         )
 
 

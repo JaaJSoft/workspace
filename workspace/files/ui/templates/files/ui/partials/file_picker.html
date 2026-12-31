@@ -50,7 +50,7 @@
         this.creatingFolder = false;
         this.showNewFolder = false;
         this.fetchItems(null);
-        this.fetchSpaces();
+        if (!this.options.personalOnly) this.fetchSpaces();
         this.$refs.pickerDialog.showModal();
         this.open = true;
       });
@@ -219,9 +219,14 @@
       this.creatingFolder = false;
     },
 
+    get canSelect() {
+      if (this.isFileMode) return this.selectedFiles.length > 0;
+      return !this.options.personalOnly || !!this.currentFolder;
+    },
+
     select() {
+      if (!this.canSelect) return;
       if (this.isFileMode) {
-        if (this.selectedFiles.length === 0) return;
         const result = this.options.multiple === false ? this.selectedFiles[0] : this.selectedFiles;
         this._close(result);
       } else {
@@ -484,7 +489,7 @@
     <div class="modal-action">
       <div class="flex items-center gap-2 text-xs text-base-content/50 mr-auto">
         <!-- Folder mode: current location -->
-        <template x-if="!isFileMode">
+        <template x-if="!isFileMode && canSelect">
           <span class="flex items-center gap-1.5">
             <i data-lucide="info" class="w-3.5 h-3.5"></i>
             {% blocktranslate trimmed with location='<strong x-text="currentLocationLabel()"></strong>' %}
@@ -499,6 +504,7 @@
           ></span>
         </span>
         <span x-show="isFileMode && selectedFiles.length === 0">{% translate "Click a file to select it" %}</span>
+        <span x-show="!isFileMode && !canSelect" x-cloak>{% translate "Open a folder to select it" %}</span>
       </div>
       <button type="button" class="btn btn-ghost btn-sm" @click="cancel()">
         <span x-text="options.cancelLabel || '{{ cancel_label|escapejs }}'"></span>
@@ -508,7 +514,7 @@
         :class="options.okClass || defaultOkClass"
         class="btn btn-sm"
         @click="select()"
-        :disabled="isFileMode && selectedFiles.length === 0"
+        :disabled="!canSelect"
       >
         <span x-text="options.okLabel || '{{ select_label|escapejs }}'"></span>
       </button>

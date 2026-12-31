@@ -4,8 +4,9 @@ name: postgres-nightly
 # SQLite, the default database, and the pgvector job of tests.yml only runs
 # the checks known to depend on PostgreSQL. The rest drifts silently: a
 # FOR UPDATE PostgreSQL refuses, a full-text index that missed words, tests
-# that only held because SQLite reuses row ids after a rollback. One job, no
-# matrix: nobody waits on it, and its cost is a single runner a day.
+# that only held because SQLite reuses row ids after a rollback. Then a dump is
+# restored, as a self-hosted instance would its backup. One job, no matrix:
+# nobody waits on it, and its cost is a single runner a day.
 on:
   schedule:
     - cron: '17 2 * * *'
@@ -61,3 +62,22 @@ jobs:
           WORKSPACE_PGVECTOR_TESTS: '1'
           PYTHONWARNINGS: default
         run: uv run python manage.py test workspace
+
+      # The suites use a test database of their own: this one is still empty.
+      # The tools are the container's, since pg_dump refuses a server newer
+      # than itself and the runner's is older.
+      - name: Restore a pg_dump backup
+        if: ${{ !cancelled() }}
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          SOURCE_URL: postgres://workspace:workspace@localhost:5432/workspace
+          RESTORED_URL: postgres://workspace:workspace@localhost:5432/restored
+        run: |
+          DATABASE_URL="$SOURCE_URL" uv run python manage.py migrate
+          DATABASE_URL="$SOURCE_URL" uv run python manage.py pg_migration_smoke --seed
+          docker exec "$POSTGRES_CONTAINER" createdb -U workspace restored
+          docker exec "$POSTGRES_CONTAINER" \
+            pg_dump -U workspace -Fc -f /tmp/workspace.dump workspace
+          docker exec "$POSTGRES_CONTAINER" \
+            pg_restore -U workspace --exit-on-error -d restored /tmp/workspace.dump
+          DATABASE_URL="$RESTORED_URL" uv run python manage.py pg_migration_smoke --verify

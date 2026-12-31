@@ -116,6 +116,35 @@ On SQLite, a new connection is cheap to open, but its first statement parses the
 
 SQLite writes to a log first (`db.sqlite3-wal`) and copies it into the database once a thousand pages wait in it. On an SD card that copy takes from a few tenths of a second to several seconds. A web worker makes it in a thread of its own, so the requests it serves meanwhile do not wait for the disk. It also waits for a write of another process, a mail sync for instance, without holding its other requests. The log usually stays under ten megabytes.
 
+### PostgreSQL backups
+
+`pg_dump` and `pg_restore` cover the whole database. Run them from a machine that reaches the server, with the connection string the app has in `DATABASE_URL`. Restore into an empty database, owned by the role the app connects as, and stop at the first error: `pg_restore` otherwise goes on without the table it could not create.
+
+```bash
+pg_dump -Fc -f workspace.dump postgres://user:password@localhost:5432/workspace
+
+createdb -h localhost -p 5432 -U postgres -O user workspace_restored
+pg_restore --exit-on-error --no-owner -d postgres://user:password@localhost:5432/workspace_restored workspace.dump
+```
+
+Then set `DATABASE_URL` to the restored database and start the app.
+
+The role that restores must be allowed to create the extensions the dump holds. Owning the database is enough for `unaccent`; `vector`, in a dump from a server with pgvector, takes a superuser.
+
+**A dump taken by an older version** may stop on `function f_unaccent(text) does not exist`. Restored without `--exit-on-error`, it leaves out messages, events, mail, projects and tasks. The dump holds them all: turn it into SQL, have it look names up in the `public` schema, and restore that into an empty database.
+
+```bash
+pg_restore --no-owner -f workspace.sql workspace.dump   # not needed for a dump already in SQL
+sed "1,/search_path/s/'search_path', ''/'search_path', 'public'/" workspace.sql > workspace-fixed.sql   # the first mention only
+psql -v ON_ERROR_STOP=1 -d postgres://user:password@localhost:5432/workspace_restored -f workspace-fixed.sql
+```
+
+If `unaccent` was installed in a schema of its own, name it too: `'public, extensions'` in place of `'public'`.
+
+A dump already in SQL still names the owners of the original server, unless it was taken with `--no-owner`. Create these roles first and restore as a superuser, or `psql` stops at the first `OWNER TO`. The app then connects as the role that owned the tables: another one may neither read them nor run the migrations.
+
+Then set `DATABASE_URL` to the restored database and start the app: its migrations correct the database, and the dumps taken from there on restore as they are.
+
 ### Memory allocator
 
 `run.sh` sets `MALLOC_MMAP_THRESHOLD_=131072` for all three processes. By default glibc keeps the large buffers a request or a task reads (a whole file, a decoded image) on its heap once they are freed. With a fixed threshold, they go back to the system. Set another value in bytes to override it.

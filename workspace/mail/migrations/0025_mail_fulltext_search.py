@@ -84,6 +84,11 @@ class Migration(migrations.Migration):
     dependencies = [
         ("mail", "0024_remove_mailmessage_from_address"),
     ]
+    # f_unaccent is replaced above by a version that names no schema: on a new
+    # database, the one that does has to come after.
+    run_before = [
+        ("common", "0003_name_the_schema_in_search_functions"),
+    ]
 
     operations = [
         migrations.RunPython(forward, reverse),

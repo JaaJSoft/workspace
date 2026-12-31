@@ -1,4 +1,4 @@
-from unittest import mock
+from unittest import mock, skipUnless
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -328,3 +328,24 @@ class SqliteFtsUnindexedRowTests(TestCase):
 
     def test_unindexed_row_does_not_borrow_a_matching_documents_rank(self):
         self.assertEqual(self._search("treasurer"), ["indexed"])
+
+
+@skipUnless(connection.vendor == "postgresql", "the functions are PostgreSQL's")
+class EmptySearchPathTests(TestCase):
+    """pg_restore creates the generated search columns with an empty
+    search_path: a function that calls another one without naming its schema
+    is not found there, and the table is lost."""
+
+    def _call(self, function, value):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_schema()")
+            schema = connection.ops.quote_name(cursor.fetchone()[0])
+            cursor.execute("SET LOCAL search_path = ''")
+            cursor.execute(f"SELECT {schema}.{function}(%s)", [value])
+            return cursor.fetchone()[0]
+
+    def test_f_unaccent_is_self_contained(self):
+        self.assertEqual(self._call("f_unaccent", "Résumé"), "Resume")
+
+    def test_f_fts_text_is_self_contained(self):
+        self.assertEqual(self._call("f_fts_text", "Résumé.pdf"), "Resume pdf")

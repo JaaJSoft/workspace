@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 09:27+0000\n"
+"POT-Creation-Date: 2026-12-31 17:56+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -1327,6 +1327,10 @@ msgstr "Enregistrement dans : %(location)s"
 #: ui/templates/files/ui/partials/file_picker.html
 msgid "Click a file to select it"
 msgstr "Cliquez sur un fichier pour le sélectionner"
+
+#: ui/templates/files/ui/partials/file_picker.html
+msgid "Open a folder to select it"
+msgstr "Ouvrez un dossier pour le choisir"
 
 #: ui/templates/files/ui/partials/file_viewer_inline.html
 msgid "Stop slideshow (Space)"

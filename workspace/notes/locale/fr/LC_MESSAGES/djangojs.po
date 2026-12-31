@@ -28,6 +28,10 @@ msgid "Choose which folder to use for daily journal notes."
 msgstr "Choisissez le dossier des notes quotidiennes du journal."
 
 #: ui/static/notes/ui/js/notes.js
+msgid "Could not save the folder"
+msgstr "Impossible d'enregistrer le dossier"
+
+#: ui/static/notes/ui/js/notes.js
 msgid "Not set"
 msgstr "Non défini"
 

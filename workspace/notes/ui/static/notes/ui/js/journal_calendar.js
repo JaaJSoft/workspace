@@ -302,6 +302,17 @@ window.notesJournalCalendarMixin = function notesJournalCalendarMixin(config) {
             this._calRefreshIfLoading();
         },
 
+        // The marks belong to a folder that is no longer the journal's, and so
+        // does the answer of a request still on its way.
+        calForgetAll() {
+            this._calPickGen++;
+            this._calGen++;
+            this._calLoaded = null;
+            this.calLoading = false;
+            this.calPending = null;
+            this.calEntries = {};
+        },
+
         calKeydown(event) {
             const focus = this.calFocus;
             if (!focus) return;

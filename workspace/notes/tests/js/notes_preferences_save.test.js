@@ -43,9 +43,10 @@ function loadNotes(reply = { ok: true, status: 200 }) {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test('the preferences popover puts the whole object once the debounce runs', () => {
+test('the preferences popover puts the whole object once the debounce runs', async () => {
   const { ctx, puts } = loadNotes();
   ctx.notesPreferences().update('showTags', false);
+  await settle();
 
   assert.equal(puts.length, 1);
   assert.equal(puts[0].url, '/api/v1/settings/notes/preferences');
@@ -53,10 +54,11 @@ test('the preferences popover puts the whole object once the debounce runs', () 
   assert.equal(puts[0].body.value.showFolders, true);
 });
 
-test('a preference changed from the page puts the whole cache', () => {
+test('a preference changed from the page puts the whole cache', async () => {
   const { ctx, puts } = loadNotes();
   const app = ctx.notesApp({});
   app._updatePref('showFolders', false);
+  await settle();
 
   assert.equal(puts.length, 1);
   assert.equal(puts[0].url, '/api/v1/settings/notes/preferences');

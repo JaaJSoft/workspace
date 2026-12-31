@@ -40,6 +40,24 @@ function notesFolderLabel(uuid) {
     return notesFolderLabels.get(uuid);
 }
 
+function publishNotesPrefs(prefs) {
+    window._notesPrefsCache = { ...prefs };
+    window.dispatchEvent(new CustomEvent('notes:preferences-changed', { detail: { ...prefs } }));
+}
+
+// Every save sends all the preferences, so one at a time and each built when
+// it starts: two of them crossing would put back what the other changed.
+// `changes` are published once stored, before the next save is built.
+let notesPrefsSaves = Promise.resolve();
+function saveNotesPrefs(changes) {
+    const saved = notesPrefsSaves.then(async function() {
+        await window.saveUserSetting('notes', 'preferences', { ...window._notesPrefsCache, ...changes });
+        if (changes) publishNotesPrefs({ ...window._notesPrefsCache, ...changes });
+    });
+    notesPrefsSaves = saved.catch(function() {});
+    return saved;
+}
+
 window.notesPreferences = function notesPreferences() {
     let _saveTimer = null;
 
@@ -59,48 +77,45 @@ window.notesPreferences = function notesPreferences() {
 
         update(key, value) {
             this.prefs[key] = value;
+            publishNotesPrefs(this.prefs);
             this._saveRemote();
-            this._broadcast();
         },
 
-        async pickDefaultFolder() {
-            const folder = await AppDialog.folderPicker({
+        pickDefaultFolder() {
+            return this._pickFolder('defaultFolderUuid', {
                 title: gettext('Default notes folder'),
                 message: gettext('Choose where new notes are created by default.'),
-                okLabel: gettext('Select'),
-                okClass: 'btn-module',
                 icon: 'folder-pen',
-                iconClass: 'bg-module/15 text-module',
             });
-            if (!folder) return;
-            this.prefs.defaultFolderUuid = folder.uuid;
-            this.defaultFolderName = folder.name || gettext('Root');
-            if (folder.uuid) {
-                const label = await notesFolderLabel(folder.uuid);
-                if (label) this.defaultFolderName = label;
-            }
-            this._saveRemote();
-            this._broadcast();
         },
 
-        async pickJournalFolder() {
-            const folder = await AppDialog.folderPicker({
+        pickJournalFolder() {
+            return this._pickFolder('journalFolderUuid', {
                 title: gettext('Journal folder'),
                 message: gettext('Choose which folder to use for daily journal notes.'),
+                icon: 'book-open',
+            });
+        },
+
+        // Saved before the page is told, as it then reads the new folder
+        // through endpoints that look the preference up. A shortcut can lead
+        // the picker out of the personal tree, which the server refuses.
+        async _pickFolder(key, dialog) {
+            const folder = await AppDialog.folderPicker({
+                ...dialog,
                 okLabel: gettext('Select'),
                 okClass: 'btn-module',
-                icon: 'book-open',
                 iconClass: 'bg-module/15 text-module',
+                personalOnly: true,
             });
-            if (!folder) return;
-            this.prefs.journalFolderUuid = folder.uuid;
-            this.journalFolderName = folder.name || gettext('Root');
-            if (folder.uuid) {
-                const label = await notesFolderLabel(folder.uuid);
-                if (label) this.journalFolderName = label;
+            if (!folder || folder.uuid === this.prefs[key]) return;
+            try {
+                await saveNotesPrefs({ [key]: folder.uuid });
+            } catch (error) {
+                window.AppAlert.error(
+                    await window.apiErrorFrom(error.response, gettext('Could not save the folder')),
+                );
             }
-            this._saveRemote();
-            this._broadcast();
         },
 
         async _loadFolderNames() {
@@ -112,16 +127,11 @@ window.notesPreferences = function notesPreferences() {
             this.journalFolderName = journalLabel || gettext('Not set');
         },
 
-        _broadcast() {
-            window._notesPrefsCache = { ...this.prefs };
-            window.dispatchEvent(new CustomEvent('notes:preferences-changed', { detail: this.prefs }));
-        },
-
         _saveRemote() {
             clearTimeout(_saveTimer);
             _saveTimer = setTimeout(function() {
-                window.saveUserSetting('notes', 'preferences', this.prefs).catch(function() {});
-            }.bind(this), 500);
+                saveNotesPrefs().catch(function() {});
+            }, 500);
         },
     };
 };
@@ -248,15 +258,7 @@ window.notesApp = function notesApp(config) {
                 });
             }
 
-            // Sync reactive prefs and re-sort when sort preference changes
-            window.addEventListener('notes:preferences-changed', function(e) {
-                const oldSort = this.notePrefs.sortBy;
-                this.notePrefs = { ...e.detail };
-                // Only reload notes when sort order actually changed
-                if (oldSort !== this.notePrefs.sortBy && this.activeView && this.activeView !== 'journal') {
-                    this.setView(this.activeView, this.activeId, this.viewTitle, true);
-                }
-            }.bind(this));
+            window.addEventListener('notes:preferences-changed', (e) => this._onPreferencesChanged(e.detail));
 
             // Load tags for the editor dropdown
             await this.loadTags();
@@ -289,6 +291,31 @@ window.notesApp = function notesApp(config) {
 
             // Keyboard shortcuts
             window.addEventListener('keydown', this._handleShortcut.bind(this));
+        },
+
+        // Reloads what a preference decides, and only that: most of them
+        // change nothing in the list on screen.
+        _onPreferencesChanged(prefs) {
+            const old = this.notePrefs;
+            this.notePrefs = { ...prefs };
+            const changed = (key) => old[key] !== this.notePrefs[key];
+            const journalMoved = changed('journalFolderUuid');
+
+            if (journalMoved) {
+                this.calForgetAll();
+                // The sidebar leaves the journal folder out of its tree.
+                this.refreshSidebar();
+            }
+            if (this.activeView === 'journal') {
+                if (journalMoved) this.openJournal();
+                return;
+            }
+            const readsFolders = this.activeView === 'all' || this.activeView === 'graph';
+            const foldersMoved = journalMoved || changed('defaultFolderUuid');
+            if (this.activeView && (changed('sortBy') || (readsFolders && foldersMoved))) {
+                if (this.activeView === 'graph') this._disposeGraph();
+                this.setView(this.activeView, this.activeId, this.viewTitle, true);
+            }
         },
 
         _handleShortcut(e) {
@@ -1269,13 +1296,8 @@ window.notesApp = function notesApp(config) {
 
         _updatePref(key, value) {
             this.notePrefs[key] = value;
-            window._notesPrefsCache[key] = value;
-            // Notify other components (e.g. preferences dropdown)
-            window.dispatchEvent(new CustomEvent('notes:preferences-changed', {
-                detail: { ...window._notesPrefsCache }
-            }));
-            // Persist to server
-            window.saveUserSetting('notes', 'preferences', { ...window._notesPrefsCache }).catch(function() {});
+            publishNotesPrefs({ ...window._notesPrefsCache, [key]: value });
+            saveNotesPrefs().catch(function() {});
         },
 
         // ── URL state ────────────────────────────────────────

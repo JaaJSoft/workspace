@@ -459,15 +459,16 @@ class MailRuleTestEndpointTests(_Base):
 
     def test_a_stored_rule_over_the_bounds_matches_nothing(self):
         # A rule stored before the bounds existed: the test runs it, and the
-        # leaf over the bounds matches nothing - a subject of the same length
-        # would have matched it had it been compiled.
-        self.msg.subject = "a" * 100000
-        self.msg.save(update_fields=["subject"])
+        # leaf over the bounds matches nothing - a body of the same length
+        # would have matched it had it been compiled. The body, because a
+        # subject that long does not fit its column on PostgreSQL.
+        self.msg.body_text = "a" * 100000
+        self.msg.save(update_fields=["body_text"])
         rule = MailRule.objects.create(
             account=self.account,
             name="r",
             conditions={
-                "field": "subject",
+                "field": "body",
                 "op": "matches_regex",
                 "value": "a{100000}",
             },

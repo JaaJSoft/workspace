@@ -351,8 +351,11 @@ function dialogModal(answers = {}) {
     fetch: async (url, options = {}) => {
       const key = `${options.method || 'GET'} ${url}`;
       requests.push(key + (options.body ? ` ${options.body}` : ''));
-      if (held.has(key)) await new Promise((resolve) => waiting.push([key, resolve]));
-      return answer(options.method || 'GET', url);
+      // What the server says is settled when the request leaves, not when a
+      // held answer lands.
+      const settled = held.has(key) ? answer(options.method || 'GET', url) : null;
+      if (settled) await new Promise((resolve) => waiting.push([key, resolve]));
+      return settled || answer(options.method || 'GET', url);
     },
     getCSRFToken: () => 'token',
     AppAlert: {
@@ -522,4 +525,29 @@ test('a file that could not be asked about shows no link form, and why', async (
   await open('a');
   assert.equal(app.managesLinks, null);
   assert.equal(app.linksLoadError, 'The public links could not be loaded.');
+});
+
+test('a file opened again lists the link created or revoked meanwhile', async () => {
+  const LIST = 'GET /api/v1/files/a/share-links';
+  for (const [change, before, after] of [
+    ['POST /api/v1/files/a/share-links', [], [{ uuid: 'l1' }]],
+    ['DELETE /api/v1/files/share-links/l1', [{ uuid: 'l1' }], []],
+  ]) {
+    let links = before;
+    const { app, held, open, release } = dialogModal({ [LIST]: () => reply(200, links) });
+    await open('a');
+    held.add(change);
+    const done = change.startsWith('POST') ? app.createShareLink() : app.deleteShareLink('l1');
+    app.closeModal();
+    // Opened again, with a list read before the change that lands after it.
+    held.add(LIST);
+    await open('a');
+    held.delete(LIST);
+    links = after;
+    await release(change);
+    await done;
+    await release(LIST);
+
+    assert.deepStrictEqual(Array.from(app.shareLinks), after, change);
+  }
 });

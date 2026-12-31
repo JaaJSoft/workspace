@@ -51,6 +51,10 @@ window.shareModal = function shareModal() {
     // opening: it keeps the uuid it began with, and writes nothing into the
     // dialog once that was closed or opened on another file.
     _openings: latestOnly(),
+    // The loads of each list: one asked for again after a change is not
+    // undone by the answer of an earlier one.
+    _shareLoads: latestOnly(),
+    _linkLoads: latestOnly(),
     fileUuid: null,
     fileName: '',
     nodeType: 'file',
@@ -193,6 +197,7 @@ window.shareModal = function shareModal() {
     async loadShares() {
       if (!this.fileUuid) return;
       const opening = this._openings.join();
+      const load = this._shareLoads.start();
       const failed = gettext('The list of shares could not be loaded.');
       let shares = [];
       let error = '';
@@ -206,7 +211,7 @@ window.shareModal = function shareModal() {
       } catch (e) {
         error = failed;
       }
-      if (!opening.isCurrent()) return;
+      if (!opening.isCurrent() || !load.isCurrent()) return;
       this.shares = shares;
       this.sharesError = error;
       this.loading = false;
@@ -472,6 +477,7 @@ window.shareModal = function shareModal() {
     async loadShareLinks() {
       if (!this.fileUuid) return;
       const opening = this._openings.join();
+      const load = this._linkLoads.start();
       const failed = gettext('The public links could not be loaded.');
       let links = [];
       let error = '';
@@ -485,7 +491,7 @@ window.shareModal = function shareModal() {
       } catch (e) {
         error = failed;
       }
-      if (!opening.isCurrent()) return;
+      if (!opening.isCurrent() || !load.isCurrent()) return;
       this.shareLinks = links;
       this.linksLoadError = error;
       this.linksLoading = false;
@@ -497,9 +503,16 @@ window.shareModal = function shareModal() {
       else window.AppAlert.error(message);
     },
 
+    // A link changed after its dialog was closed: the same file opened again
+    // meanwhile may have listed its links before the change.
+    async _reloadReopenedLinks(fileUuid) {
+      if (this.fileUuid === fileUuid) await this.loadShareLinks();
+    },
+
     async createShareLink() {
       if (!this.fileUuid) return;
       const opening = this._openings.join();
+      const { fileUuid } = this;
       const failed = gettext('The link could not be created.');
       this.creatingLink = true;
       const csrfToken = getCSRFToken();
@@ -511,7 +524,7 @@ window.shareModal = function shareModal() {
       }
       this.linkError = '';
       try {
-        const resp = await fetch(`/api/v1/files/${this.fileUuid}/share-links`, {
+        const resp = await fetch(`/api/v1/files/${fileUuid}/share-links`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
           body: JSON.stringify(body),
@@ -522,6 +535,8 @@ window.shareModal = function shareModal() {
         } else if (opening.isCurrent()) {
           this.closeLinkForm();
           await this.loadShareLinks();
+        } else {
+          await this._reloadReopenedLinks(fileUuid);
         }
       } catch (e) {
         this._reportLinkError(opening, failed);
@@ -531,6 +546,7 @@ window.shareModal = function shareModal() {
 
     async deleteShareLink(linkUuid) {
       const opening = this._openings.join();
+      const { fileUuid } = this;
       const failed = gettext('The link could not be revoked.');
       const csrfToken = getCSRFToken();
       this.linkError = '';
@@ -543,6 +559,7 @@ window.shareModal = function shareModal() {
         // Already gone is what was asked for.
         if (resp.ok || resp.status === 404) {
           this.shareLinks = this.shareLinks.filter(l => l.uuid !== linkUuid);
+          if (!opening.isCurrent() && fileUuid) await this._reloadReopenedLinks(fileUuid);
         } else {
           this._reportLinkError(opening, await window.apiErrorFrom(resp, failed));
         }

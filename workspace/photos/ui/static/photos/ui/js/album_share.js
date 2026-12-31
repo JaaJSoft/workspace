@@ -56,6 +56,10 @@ window.albumShareModal = function albumShareModal() {
     // album it began with, and writes nothing into the dialog once that was
     // closed or opened on another album.
     _openings: latestOnly(),
+    // The loads of each list: one asked for again after a change is not
+    // undone by the answer of an earlier one.
+    _memberLoads: latestOnly(),
+    _linkLoads: latestOnly(),
     albumUuid: null,
     albumTitle: '',
     owner: null,
@@ -120,6 +124,7 @@ window.albumShareModal = function albumShareModal() {
 
     async loadMembers() {
       const opening = this._openings.join();
+      const load = this._memberLoads.start();
       const failed = gettext('The members could not be loaded.');
       this.loading = true;
       this.membersError = '';
@@ -139,7 +144,7 @@ window.albumShareModal = function albumShareModal() {
       } catch (_) {
         error = failed;
       }
-      if (!opening.isCurrent()) return;
+      if (!opening.isCurrent() || !load.isCurrent()) return;
       if (error) {
         this.membersError = error;
         this.owner = null;
@@ -348,6 +353,7 @@ window.albumShareModal = function albumShareModal() {
 
     async loadLinks() {
       const opening = this._openings.join();
+      const load = this._linkLoads.start();
       const failed = gettext('The public links could not be loaded.');
       this.linksLoading = true;
       this.linksError = '';
@@ -360,7 +366,7 @@ window.albumShareModal = function albumShareModal() {
       } catch (_) {
         error = failed;
       }
-      if (!opening.isCurrent()) return;
+      if (!opening.isCurrent() || !load.isCurrent()) return;
       this.links = links;
       this.linksError = error;
       this.linksLoading = false;
@@ -372,9 +378,16 @@ window.albumShareModal = function albumShareModal() {
       this.newLinkAllowDownload = false;
     },
 
+    // A link changed after its dialog was closed: the same album opened again
+    // meanwhile may have listed its links before the change.
+    async _reloadReopenedLinks(albumUuid) {
+      if (this.albumUuid === albumUuid) await this.loadLinks();
+    },
+
     async createLink() {
       if (!this.albumUuid || this.creatingLink) return;
       const opening = this._openings.join();
+      const { albumUuid } = this;
       this.creatingLink = true;
       const body = { allow_download: !!this.newLinkAllowDownload, ...this.linkFieldsBody() };
       try {
@@ -385,7 +398,10 @@ window.albumShareModal = function albumShareModal() {
         });
         if (response.ok) {
           const link = albumLinkRow(await response.json());
-          if (!opening.isCurrent()) return;
+          if (!opening.isCurrent()) {
+            await this._reloadReopenedLinks(albumUuid);
+            return;
+          }
           this.links = [link, ...this.links];
           this.closeLinkForm();
           this.copyLinkUrl(link.url);
@@ -399,6 +415,8 @@ window.albumShareModal = function albumShareModal() {
     },
 
     async revokeLink(linkUuid) {
+      const opening = this._openings.join();
+      const { albumUuid } = this;
       try {
         const response = await fetch(`${ALBUM_LINKS_API}/${linkUuid}`, {
           method: 'DELETE',
@@ -409,6 +427,7 @@ window.albumShareModal = function albumShareModal() {
           return;
         }
         this.links = this.links.filter((link) => link.uuid !== linkUuid);
+        if (!opening.isCurrent() && albumUuid) await this._reloadReopenedLinks(albumUuid);
       } catch (_) {
         window.AppAlert.error(gettext('Failed to revoke the link'));
       }

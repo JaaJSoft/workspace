@@ -9,9 +9,9 @@ function fakeFetch(routes, requests = [], { failing = [], held = new Map() } = {
     const method = opts.method || 'GET';
     requests.push([method, url, opts.body ? JSON.parse(opts.body) : undefined]);
     const key = `${method} ${url}`;
-    if (held.has(key)) await held.get(key).promise;
     const ok = !failing.includes(key);
     const body = routes[key];
+    if (held.has(key)) await held.get(key).promise;
     return { ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) };
   };
 }
@@ -47,6 +47,13 @@ function modal(routes = {}, { failing = [], held } = {}) {
   const alerts = [];
   const events = [];
   const copied = [];
+  const served = {
+    [`GET ${ALBUM_URL}`]: ALBUM,
+    [`GET ${ALBUM_URL}/shares`]: [BOB_SHARE],
+    'GET /api/v1/groups': [{ id: 7, name: 'Team' }, { id: 8, name: 'Family' }],
+    [`GET ${ALBUM_URL}/links`]: [],
+    ...routes,
+  };
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
@@ -55,13 +62,7 @@ function modal(routes = {}, { failing = [], held } = {}) {
     'workspace/files/ui/static/files/ui/js/share_modal.js',
     'workspace/photos/ui/static/photos/ui/js/album_share.js',
   ], {
-    fetch: fakeFetch({
-      [`GET ${ALBUM_URL}`]: ALBUM,
-      [`GET ${ALBUM_URL}/shares`]: [BOB_SHARE],
-      'GET /api/v1/groups': [{ id: 7, name: 'Team' }, { id: 8, name: 'Family' }],
-      [`GET ${ALBUM_URL}/links`]: [],
-      ...routes,
-    }, requests, { failing, held }),
+    fetch: fakeFetch(served, requests, { failing, held }),
     getCSRFToken: () => 't',
     document: {
       getElementById: (id) => (id === 'photos-album-share-roles' ? { textContent: JSON.stringify(ROLES) } : null),
@@ -77,7 +78,7 @@ function modal(routes = {}, { failing = [], held } = {}) {
   });
   const m = ctx.albumShareModal();
   m.$refs = { dialog };
-  return { m, requests, alerts, events, dialog, copied };
+  return { m, requests, alerts, events, dialog, copied, routes: served };
 }
 
 async function opened(routes, options) {
@@ -445,4 +446,32 @@ test('members and links that could not be loaded say why, until the next album',
   m.openModal({ uuid: 'al2', title: 'Home' });
   await settle();
   assert.deepEqual([m.membersError, m.linksError], ['', '']);
+});
+
+test('an album opened again lists the link created or revoked meanwhile', async () => {
+  const link = { uuid: 'l1', url: '/photos/shared/a' };
+  const REVOKE = 'DELETE /api/v1/photos/albums/links/l1';
+  for (const [change, before, after] of [
+    [`POST ${ALBUM_URL}/links`, [], [link]],
+    [REVOKE, [link], []],
+  ]) {
+    const held = holding(change);
+    const routes = { [`GET ${ALBUM_URL}/links`]: before, [`POST ${ALBUM_URL}/links`]: link };
+    const { m, routes: served } = await opened(routes, { held });
+    const done = change === REVOKE ? m.revokeLink('l1') : m.createLink();
+    m.closeModal();
+    // Opened again, with a list read before the change that answers after it.
+    const late = holding(`GET ${ALBUM_URL}/links`).get(`GET ${ALBUM_URL}/links`);
+    held.set(`GET ${ALBUM_URL}/links`, late);
+    m.openModal({ uuid: 'al1', title: 'Trip' });
+    await settle();
+    held.delete(`GET ${ALBUM_URL}/links`);
+    served[`GET ${ALBUM_URL}/links`] = after;
+    held.get(change).release();
+    await done;
+    late.release();
+    await settle();
+
+    assert.deepEqual(m.links.map((l) => l.uuid), after.map((l) => l.uuid), change);
+  }
 });

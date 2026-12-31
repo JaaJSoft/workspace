@@ -474,8 +474,8 @@ class FileSerializer(ApiModelSerializer):
     permission = serializers.SerializerMethodField(
         help_text=(
             "What the caller may do: `view` reads, `write` also replaces the "
-            "content, `edit` also renames, moves and trashes, `manage` also "
-            "shares."
+            "content, `edit` also renames, moves, trashes and shares a file, "
+            "`manage` also holds its public links."
         )
     )
     tags = FileTagSerializer(source="file_tags", many=True, read_only=True)

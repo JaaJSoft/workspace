@@ -3,15 +3,16 @@ const { test } = require('node:test');
 const { loadScripts } = require('../../../common/tests/js/loader');
 
 // A fetch answering from `routes` ("METHOD url" -> body), recording every
-// request.
-function fakeFetch(routes, requests = [], { failing = [] } = {}) {
-  return (url, opts = {}) => {
+// request. One whose key is in `held` waits for its `release()`.
+function fakeFetch(routes, requests = [], { failing = [], held = new Map() } = {}) {
+  return async (url, opts = {}) => {
     const method = opts.method || 'GET';
     requests.push([method, url, opts.body ? JSON.parse(opts.body) : undefined]);
     const key = `${method} ${url}`;
     const ok = !failing.includes(key);
     const body = routes[key];
-    return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) });
+    if (held.has(key)) await held.get(key).promise;
+    return { ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) };
   };
 }
 
@@ -41,25 +42,27 @@ const BOB_SHARE = {
   project: null,
 };
 
-function modal(routes = {}, { failing = [] } = {}) {
+function modal(routes = {}, { failing = [], held } = {}) {
   const requests = [];
   const alerts = [];
   const events = [];
   const copied = [];
+  const served = {
+    [`GET ${ALBUM_URL}`]: ALBUM,
+    [`GET ${ALBUM_URL}/shares`]: [BOB_SHARE],
+    'GET /api/v1/groups': [{ id: 7, name: 'Team' }, { id: 8, name: 'Family' }],
+    [`GET ${ALBUM_URL}/links`]: [],
+    ...routes,
+  };
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
     'workspace/common/static/ui/js/api_errors.js',
+    'workspace/common/static/ui/js/latest_only.js',
     'workspace/files/ui/static/files/ui/js/share_modal.js',
     'workspace/photos/ui/static/photos/ui/js/album_share.js',
   ], {
-    fetch: fakeFetch({
-      [`GET ${ALBUM_URL}`]: ALBUM,
-      [`GET ${ALBUM_URL}/shares`]: [BOB_SHARE],
-      'GET /api/v1/groups': [{ id: 7, name: 'Team' }, { id: 8, name: 'Family' }],
-      [`GET ${ALBUM_URL}/links`]: [],
-      ...routes,
-    }, requests, { failing }),
+    fetch: fakeFetch(served, requests, { failing, held }),
     getCSRFToken: () => 't',
     document: {
       getElementById: (id) => (id === 'photos-album-share-roles' ? { textContent: JSON.stringify(ROLES) } : null),
@@ -75,7 +78,7 @@ function modal(routes = {}, { failing = [] } = {}) {
   });
   const m = ctx.albumShareModal();
   m.$refs = { dialog };
-  return { m, requests, alerts, events, dialog, copied };
+  return { m, requests, alerts, events, dialog, copied, routes: served };
 }
 
 async function opened(routes, options) {
@@ -117,11 +120,12 @@ test('a share with a group or a project is listed under what it names', async ()
 });
 
 test('an album that cannot be read lists nobody', async () => {
-  const { m } = await opened({}, { failing: [`GET ${ALBUM_URL}`] });
+  const { m } = await opened({ [`GET ${ALBUM_URL}`]: null }, { failing: [`GET ${ALBUM_URL}`] });
 
   assert.equal(m.owner, null);
   assert.deepEqual(m.displayList(), []);
   assert.equal(m.loading, false);
+  assert.equal(m.membersError, 'The members could not be loaded.');
 });
 
 test('a staged member joins the list as a viewer, and leaves it unsaved', async () => {
@@ -338,4 +342,195 @@ test('labels', () => {
   assert.equal(m.roleHint('viewer'), 'Browses the album');
   assert.equal(m.roleHint('nope'), '');
   assert.equal(m.entrySubtitle({ type: 'user', first_name: 'Bob', last_name: 'B' }), 'Bob B');
+});
+
+// --- One dialog, several albums ---
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const OTHER_URL = '/api/v1/photos/albums/al2';
+const OTHER_ROUTES = {
+  [`GET ${OTHER_URL}`]: { ...ALBUM, uuid: 'al2', title: 'Home', owner: { id: 5, username: 'eve' } },
+  [`GET ${OTHER_URL}/shares`]: [],
+  [`GET ${OTHER_URL}/links`]: [],
+};
+
+// Answers held back, by "METHOD url".
+function holding(...keys) {
+  const held = new Map();
+  for (const key of keys) {
+    const entry = {};
+    entry.promise = new Promise((resolve) => { entry.release = resolve; });
+    held.set(key, entry);
+  }
+  return held;
+}
+
+test('closing the dialog while it saves still sends every change to its album', async () => {
+  const held = holding(`POST ${ALBUM_URL}/shares`);
+  const { m, requests, alerts, events, dialog } = await opened(OTHER_ROUTES, { held });
+  m.stageAdd({ type: 'user', id: 3, username: 'carol' });
+  m.stageAdd({ type: 'user', id: 4, username: 'dave' });
+  m.stageAllowDownload(false);
+  requests.length = 0;
+
+  const saved = m.save();
+  m.closeModal();
+  m.openModal({ uuid: 'al2', title: 'Home' });
+  await settle();
+  assert.equal(m.saving, false, 'the other album can be saved meanwhile');
+  m.stageAdd({ type: 'group', id: 7, name: 'Team' });
+  held.get(`POST ${ALBUM_URL}/shares`).release();
+  await saved;
+
+  assert.deepEqual(requests.filter((r) => r[0] !== 'GET'), [
+    ['POST', `${ALBUM_URL}/shares`, { user: 3, role: 'viewer' }],
+    ['POST', `${ALBUM_URL}/shares`, { user: 4, role: 'viewer' }],
+    ['PATCH', ALBUM_URL, { allow_download: false }],
+  ]);
+  assert.deepEqual(alerts, [['success', 'Sharing updated']]);
+  assert.deepEqual(events.at(-1).detail, { uuid: 'al1' });
+  assert.equal(dialog.open, true);
+  assert.equal(m.albumUuid, 'al2');
+  assert.deepEqual(Array.from(m.pendingAdds).map((t) => t.name), ['Team']);
+});
+
+test('the late members and links of another album are dropped', async () => {
+  const held = holding(`GET ${ALBUM_URL}/shares`, `GET ${ALBUM_URL}/links`);
+  const { m } = await opened({
+    ...OTHER_ROUTES,
+    [`GET ${ALBUM_URL}`]: { ...ALBUM, allow_download: false },
+    [`GET ${ALBUM_URL}/links`]: [{ uuid: 'l1', url: '/photos/shared/a' }],
+  }, { held });
+  m.closeModal();
+  m.openModal({ uuid: 'al2', title: 'Home' });
+  await settle();
+
+  held.forEach((entry) => entry.release());
+  await settle();
+
+  assert.equal(m.owner.username, 'eve');
+  assert.deepEqual(m.displayList(), []);
+  assert.deepEqual(Array.from(m.links), []);
+  assert.equal(m.allowDownload(), true);
+});
+
+test('a link created late is not listed under the album opened since', async () => {
+  const held = holding(`POST ${ALBUM_URL}/links`);
+  const { m, copied } = await opened({
+    ...OTHER_ROUTES, [`POST ${ALBUM_URL}/links`]: { uuid: 'l1', url: '/photos/shared/a' },
+  }, { held });
+
+  const created = m.createLink();
+  m.closeModal();
+  m.openModal({ uuid: 'al2', title: 'Home' });
+  await settle();
+  m.showLinkForm = true;
+  held.get(`POST ${ALBUM_URL}/links`).release();
+  await created;
+
+  assert.deepEqual(Array.from(m.links), []);
+  assert.equal(m.showLinkForm, true);
+  assert.equal(m.creatingLink, false);
+  assert.deepEqual(copied, []);
+});
+
+test('members and links that could not be loaded say why, until the next album', async () => {
+  const { m } = await opened(
+    { ...OTHER_ROUTES, [`GET ${ALBUM_URL}/shares`]: { detail: 'Try again later.' } },
+    { failing: [`GET ${ALBUM_URL}/shares`, `GET ${ALBUM_URL}/links`] },
+  );
+  assert.equal(m.membersError, 'Try again later.');
+  assert.equal(m.linksError, 'The public links could not be loaded.');
+
+  m.openModal({ uuid: 'al2', title: 'Home' });
+  await settle();
+  assert.deepEqual([m.membersError, m.linksError], ['', '']);
+});
+
+test('an album opened again lists the link created or revoked meanwhile', async () => {
+  const link = { uuid: 'l1', url: '/photos/shared/a' };
+  const REVOKE = 'DELETE /api/v1/photos/albums/links/l1';
+  for (const [change, before, after] of [
+    [`POST ${ALBUM_URL}/links`, [], [link]],
+    [REVOKE, [link], []],
+  ]) {
+    const held = holding(change);
+    const routes = { [`GET ${ALBUM_URL}/links`]: before, [`POST ${ALBUM_URL}/links`]: link };
+    const { m, routes: served } = await opened(routes, { held });
+    const done = change === REVOKE ? m.revokeLink('l1') : m.createLink();
+    m.closeModal();
+    // Opened again, with a list read before the change that answers after it.
+    const late = holding(`GET ${ALBUM_URL}/links`).get(`GET ${ALBUM_URL}/links`);
+    held.set(`GET ${ALBUM_URL}/links`, late);
+    m.openModal({ uuid: 'al1', title: 'Trip' });
+    await settle();
+    held.delete(`GET ${ALBUM_URL}/links`);
+    served[`GET ${ALBUM_URL}/links`] = after;
+    held.get(change).release();
+    await done;
+    late.release();
+    await settle();
+
+    assert.deepEqual(m.links.map((l) => l.uuid), after.map((l) => l.uuid), change);
+  }
+});
+
+test('an album opened again while its save runs takes no other change until it is over', async () => {
+  const held = holding(`POST ${ALBUM_URL}/shares`);
+  const { m, requests } = await opened({}, { held });
+  m.stageAdd({ type: 'user', id: 3, username: 'carol' });
+  m.stageRoleChange('user:2', 'manager', false);
+  const saved = m.save();
+  m.stageAdd({ type: 'user', id: 4, username: 'dave' });
+  assert.equal(m.pendingAdds.length, 1, 'the save that is leaving would not hold it');
+  m.closeModal();
+  requests.length = 0;
+
+  m.openModal({ uuid: 'al1', title: 'Trip' });
+  await settle();
+  m.stageAdd({ type: 'user', id: 4, username: 'dave' });
+  assert.deepEqual([m.saving, m.loading, m.hasChanges()], [true, true, false]);
+  assert.equal(requests.some((r) => r[1] === `${ALBUM_URL}/shares`), false);
+
+  held.get(`POST ${ALBUM_URL}/shares`).release();
+  await saved;
+  assert.deepEqual([m.saving, m.loading], [false, false]);
+  assert.deepEqual(requests.slice(-3).map((r) => r.slice(0, 2)), [
+    ['PATCH', `${SHARES_URL}/s-bob`], ['GET', ALBUM_URL], ['GET', `${ALBUM_URL}/shares`],
+  ]);
+});
+
+test('a link created or revoked while the links are read again stays as changed', async () => {
+  const LIST = `GET ${ALBUM_URL}/links`;
+  const old = { uuid: 'l1', url: '/photos/shared/a' };
+  const link = { uuid: 'l2', url: '/photos/shared/b' };
+  for (const [change, after] of [['createLink', [link, old]], ['revokeLink', []]]) {
+    const held = new Map();
+    const { m, routes } = await opened({ [LIST]: [old], [`POST ${ALBUM_URL}/links`]: link }, { held });
+    const late = holding(LIST).get(LIST);
+    held.set(LIST, late);
+    const reload = m.loadLinks();
+    held.delete(LIST);
+    routes[LIST] = after;
+    await m[change]('l1');
+    late.release();
+    await reload;
+
+    assert.deepEqual(m.links.map((l) => l.uuid), after.map((l) => l.uuid), change);
+  }
+});
+
+test('a link created under a list that failed to load reads it again', async () => {
+  const LIST = `GET ${ALBUM_URL}/links`;
+  const link = { uuid: 'l2', url: '/photos/shared/b' };
+  const failing = [LIST];
+  const { m, routes } = await opened({ [`POST ${ALBUM_URL}/links`]: link }, { failing });
+  failing.length = 0;
+  routes[LIST] = [link, { uuid: 'l1', url: '/photos/shared/a' }];
+
+  await m.createLink();
+
+  assert.equal(m.linksError, '');
+  assert.deepEqual(m.links.map((l) => l.uuid), ['l2', 'l1']);
 });

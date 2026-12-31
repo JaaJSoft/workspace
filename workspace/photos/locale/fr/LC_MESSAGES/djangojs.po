@@ -27,6 +27,14 @@ msgid "Failed to revoke the link"
 msgstr "Impossible de révoquer le lien"
 
 #: ui/static/photos/ui/js/album_share.js
+msgid "The members could not be loaded."
+msgstr "Les membres n’ont pas pu être chargés."
+
+#: ui/static/photos/ui/js/album_share.js
+msgid "The public links could not be loaded."
+msgstr "Les liens publics n’ont pas pu être chargés."
+
+#: ui/static/photos/ui/js/album_share.js
 msgid "Until %(date)s"
 msgstr "Jusqu’au %(date)s"
 

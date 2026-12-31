@@ -52,6 +52,16 @@ window.albumShareModal = function albumShareModal() {
   return {
     ...publicLinkFormMixin(),
     roles: albumShareRoles(),
+    // Every request is started for one opening of the dialog: it keeps the
+    // album it began with, and writes nothing into the dialog once that was
+    // closed or opened on another album.
+    _openings: latestOnly(),
+    // The loads of the links: one asked for again after a change is not
+    // undone by the answer of an earlier one.
+    _linkLoads: latestOnly(),
+    // The albums whose changes are still being sent. `saving` says it of the
+    // one on screen: its members are neither read nor changed until then.
+    _savingAlbums: new Set(),
     albumUuid: null,
     albumTitle: '',
     owner: null,
@@ -65,9 +75,12 @@ window.albumShareModal = function albumShareModal() {
     pendingRemovals: new Set(),
     pendingRoles: new Map(),
     loading: false,
+    // Why the members could not be read, shown in place of the empty list.
+    membersError: '',
     saving: false,
     links: [],
     linksLoading: false,
+    linksError: '',
     newLinkAllowDownload: false,
 
     init() {
@@ -85,13 +98,22 @@ window.albumShareModal = function albumShareModal() {
     },
 
     openModal(detail) {
+      this._openings.start();
       this.albumUuid = detail.uuid;
       this.albumTitle = detail.title || '';
       this._resetStaged();
+      this.closeLinkForm();
       this.owner = null;
       this.shares = [];
       this.links = [];
-      this.loadMembers();
+      this.savedAllowDownload = true;
+      this.membersError = '';
+      // A request of an album left behind no longer clears it.
+      this.creatingLink = false;
+      this.saving = this._savingAlbums.has(this.albumUuid);
+      // The save reads the members itself once it is over.
+      if (this.saving) this.loading = true;
+      else this.loadMembers();
       this.loadGroups();
       this.loadLinks();
       const dialog = this.$refs.dialog;
@@ -106,23 +128,37 @@ window.albumShareModal = function albumShareModal() {
     },
 
     async loadMembers() {
+      const opening = this._openings.join();
+      const failed = gettext('The members could not be loaded.');
       this.loading = true;
+      this.membersError = '';
+      let album = null;
+      let shares = [];
+      let error = '';
       try {
         // Who holds the album and whether viewers may download are the
         // album's own; who it is shared with is a list of its own.
-        const [albumResponse, sharesResponse] = await Promise.all([
+        const responses = await Promise.all([
           fetch(this._api()),
           fetch(this._api('/shares')),
         ]);
-        if (!albumResponse.ok || !sharesResponse.ok) throw new Error('load');
-        const album = await albumResponse.json();
+        const refused = responses.find((response) => !response.ok);
+        if (refused) error = await window.apiErrorFrom(refused, failed);
+        else [album, shares] = await Promise.all(responses.map((response) => response.json()));
+      } catch (_) {
+        error = failed;
+      }
+      if (!opening.isCurrent()) return;
+      if (error) {
+        this.membersError = error;
+        this.owner = null;
+        this.shares = [];
+      } else {
         this.owner = album.group
           ? { type: 'group', ...album.group }
           : { type: 'user', ...album.owner };
-        this.shares = (await sharesResponse.json()).map(albumShareEntry);
+        this.shares = shares.map(albumShareEntry);
         this.savedAllowDownload = album.allow_download;
-      } catch (_) {
-        this.shares = [];
       }
       this.loading = false;
     },
@@ -181,7 +217,7 @@ window.albumShareModal = function albumShareModal() {
     },
 
     stageAdd(target) {
-      if (!target || !target.type) return;
+      if (this.saving || !target || !target.type) return;
       if (this.owner && this.owner.type === target.type && String(this.owner.id) === String(target.id)) return;
       const key = albumShareKey(target.type, target.id);
       if (this.shares.some((share) => albumShareKey(share.type, share.id) === key)) {
@@ -244,10 +280,15 @@ window.albumShareModal = function albumShareModal() {
     },
 
     // One request per change; a failure leaves the others in place and is
-    // counted in the message, with the reason the first one gave.
+    // counted in the message, with the reason the first one gave. Every
+    // request is built before the first one leaves: closing the dialog while
+    // they run, or opening it on another album, changes none of them.
     async save() {
-      if (!this.albumUuid || !this.hasChanges()) return;
-      this.saving = true;
+      if (!this.albumUuid || !this.hasChanges() || this.saving) return;
+      const opening = this._openings.join();
+      const { albumUuid } = this;
+      const albumUrl = this._api();
+      const sharesUrl = this._api('/shares');
       // Resolves to null when the change went through, else to why it did
       // not: empty when the server said nothing.
       const send = (method, url, body) => fetch(url, {
@@ -257,9 +298,8 @@ window.albumShareModal = function albumShareModal() {
       }).then((response) => (response.ok ? null : window.apiErrorFrom(response, '')), () => '');
       const requests = [];
       for (const target of this.pendingAdds) {
-        requests.push(() => send('POST', this._api('/shares'), {
-          ...albumShareTarget(target.type, target.id), role: target.role,
-        }));
+        const body = { ...albumShareTarget(target.type, target.id), role: target.role };
+        requests.push(() => send('POST', sharesUrl, body));
       }
       const saved = new Map(
         this.shares.map((share) => [albumShareKey(share.type, share.id), share.shareUuid]),
@@ -271,17 +311,24 @@ window.albumShareModal = function albumShareModal() {
         requests.push(() => send('DELETE', `${ALBUM_SHARES_API}/${saved.get(key)}`));
       }
       if (this.pendingAllowDownload !== null) {
-        requests.push(() => send('PATCH', this._api(), { allow_download: this.pendingAllowDownload }));
+        const body = { allow_download: this.pendingAllowDownload };
+        requests.push(() => send('PATCH', albumUrl, body));
       }
+      this.saving = true;
+      this._savingAlbums.add(albumUuid);
       let failed = 0;
       let reason = '';
-      for (const request of requests) {
-        const refusal = await request();
-        if (refusal === null) continue;
-        failed += 1;
-        reason = reason || refusal;
+      try {
+        for (const request of requests) {
+          const refusal = await request();
+          if (refusal === null) continue;
+          failed += 1;
+          reason = reason || refusal;
+        }
+      } finally {
+        this._savingAlbums.delete(albumUuid);
+        if (this.albumUuid === albumUuid) this.saving = false;
       }
-      this.saving = false;
       if (failed) {
         const summary = interpolate(ngettext(
           'Some changes failed (%(count)s error)',
@@ -292,13 +339,16 @@ window.albumShareModal = function albumShareModal() {
       } else {
         window.AppAlert.success(gettext('Sharing updated'));
       }
-      window.dispatchEvent(new CustomEvent('album-shares-changed', { detail: { uuid: this.albumUuid } }));
-      this.closeModal();
+      window.dispatchEvent(new CustomEvent('album-shares-changed', { detail: { uuid: albumUuid } }));
+      if (opening.isCurrent()) this.closeModal();
+      else if (this.albumUuid === albumUuid) await this.loadMembers();
     },
 
     closeModal() {
+      this._openings.cancel();
       const dialog = this.$refs.dialog;
       if (dialog && dialog.open) dialog.close();
+      this.albumUuid = null;
       this._resetStaged();
       this.closeLinkForm();
     },
@@ -306,13 +356,23 @@ window.albumShareModal = function albumShareModal() {
     // ── Public links ────────────────────────────────────
 
     async loadLinks() {
+      const opening = this._openings.join();
+      const load = this._linkLoads.start();
+      const failed = gettext('The public links could not be loaded.');
       this.linksLoading = true;
+      this.linksError = '';
+      let links = [];
+      let error = '';
       try {
         const response = await fetch(this._api('/links'));
-        this.links = response.ok ? (await response.json()).map(albumLinkRow) : [];
+        if (response.ok) links = (await response.json()).map(albumLinkRow);
+        else error = await window.apiErrorFrom(response, failed);
       } catch (_) {
-        this.links = [];
+        error = failed;
       }
+      if (!opening.isCurrent() || !load.isCurrent()) return;
+      this.links = links;
+      this.linksError = error;
       this.linksLoading = false;
     },
 
@@ -322,8 +382,17 @@ window.albumShareModal = function albumShareModal() {
       this.newLinkAllowDownload = false;
     },
 
+    // A link of the album changed: its links are read again when the ones on
+    // screen, or on their way, may date from before that, or are missing.
+    async _refreshLinks(opening, albumUuid) {
+      if (this.albumUuid !== albumUuid) return;
+      if (!opening.isCurrent() || this.linksLoading || this.linksError) await this.loadLinks();
+    },
+
     async createLink() {
       if (!this.albumUuid || this.creatingLink) return;
+      const opening = this._openings.join();
+      const { albumUuid } = this;
       this.creatingLink = true;
       const body = { allow_download: !!this.newLinkAllowDownload, ...this.linkFieldsBody() };
       try {
@@ -334,19 +403,24 @@ window.albumShareModal = function albumShareModal() {
         });
         if (response.ok) {
           const link = albumLinkRow(await response.json());
-          this.links = [link, ...this.links];
-          this.closeLinkForm();
-          this.copyLinkUrl(link.url);
+          if (opening.isCurrent()) {
+            this.links = [link, ...this.links];
+            this.closeLinkForm();
+            this.copyLinkUrl(link.url);
+          }
+          await this._refreshLinks(opening, albumUuid);
         } else {
           window.AppAlert.error(await window.apiErrorFrom(response, gettext('Failed to create the link')));
         }
       } catch (_) {
         window.AppAlert.error(gettext('Failed to create the link'));
       }
-      this.creatingLink = false;
+      if (opening.isCurrent()) this.creatingLink = false;
     },
 
     async revokeLink(linkUuid) {
+      const opening = this._openings.join();
+      const { albumUuid } = this;
       try {
         const response = await fetch(`${ALBUM_LINKS_API}/${linkUuid}`, {
           method: 'DELETE',
@@ -357,6 +431,7 @@ window.albumShareModal = function albumShareModal() {
           return;
         }
         this.links = this.links.filter((link) => link.uuid !== linkUuid);
+        await this._refreshLinks(opening, albumUuid);
       } catch (_) {
         window.AppAlert.error(gettext('Failed to revoke the link'));
       }

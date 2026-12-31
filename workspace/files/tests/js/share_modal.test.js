@@ -1,12 +1,16 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
-const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 const { API_ERROR_SCRIPTS, reply } = require('./api');
 
-const SCRIPTS = [...API_ERROR_SCRIPTS, 'workspace/files/ui/static/files/ui/js/share_modal.js'];
+const SCRIPTS = [
+  ...API_ERROR_SCRIPTS,
+  'workspace/common/static/ui/js/latest_only.js',
+  'workspace/files/ui/static/files/ui/js/share_modal.js',
+];
 
 function modal() {
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/share_modal.js');
+  const ctx = loadScripts(SCRIPTS);
   return ctx.shareModal();
 }
 
@@ -184,7 +188,7 @@ test('a permission put back to what the share holds is not sent', async () => {
 });
 
 test('a failed group listing clears the groups from the previous open', async () => {
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/share_modal.js', {
+  const ctx = loadScripts(SCRIPTS, {
     fetch: async () => ({ ok: false, status: 500 }),
   });
   const app = ctx.shareModal();
@@ -236,7 +240,7 @@ test('a refused link creation shows the reason and keeps the form open', async (
 
 test('a created link sends its expiry day, password and mode, then resets the form', async () => {
   const requests = [];
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/share_modal.js', {
+  const ctx = loadScripts(SCRIPTS, {
     fetch: async (url, options = {}) => {
       requests.push([options.method || 'GET', url, options.body ? JSON.parse(options.body) : null]);
       return reply(options.method === 'POST' ? 201 : 200, []);
@@ -271,7 +275,7 @@ test('a created link sends its expiry day, password and mode, then resets the fo
 test('a copied link is announced', async () => {
   const copied = [];
   const alerts = [];
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/share_modal.js', {
+  const ctx = loadScripts(SCRIPTS, {
     navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
     AppAlert: { success: (message) => alerts.push(message) },
   });
@@ -313,4 +317,288 @@ test('closing the modal folds the QR code, so reopening it starts from the list'
   app.toggleLinkQr('l1');
   app.closeModal();
   assert.equal(app.qrLinkUuid, null);
+});
+
+// --- One dialog, several files ---
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const bob = { id: 9, username: 'bob' };
+const cy = { id: 10, username: 'cy' };
+
+// The dialog on files whose answers can be held back: a request waits for
+// `release(key)` while its "METHOD url" is in `held`, and answers from
+// `answers`, else as a file its viewer owns, shared with nobody.
+function dialogModal(answers = {}) {
+  const requests = [];
+  const alerts = [];
+  const listeners = {};
+  const held = new Set();
+  const waiting = [];
+  const dialog = {
+    open: false,
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    querySelectorAll: () => [],
+  };
+  const answer = (method, url) => {
+    const given = answers[`${method} ${url}`];
+    if (given) return given();
+    if (method !== 'GET') return reply(204, null);
+    return /^\/api\/v1\/files\/[^/]+$/.test(url) ? reply(200, { permission: 'manage' }) : reply(200, []);
+  };
+  const ctx = loadScripts(SCRIPTS, {
+    fetch: async (url, options = {}) => {
+      const key = `${options.method || 'GET'} ${url}`;
+      requests.push(key + (options.body ? ` ${options.body}` : ''));
+      // What the server says is settled when the request leaves, not when a
+      // held answer lands.
+      const settled = held.has(key) ? answer(options.method || 'GET', url) : null;
+      if (settled) await new Promise((resolve) => waiting.push([key, resolve]));
+      return settled || answer(options.method || 'GET', url);
+    },
+    getCSRFToken: () => 'token',
+    AppAlert: {
+      success: (message) => alerts.push(['success', message]),
+      error: (message) => alerts.push(['error', message]),
+    },
+    addEventListener: (type, listener) => { listeners[type] = listener; },
+    dispatchEvent: () => true,
+    CustomEvent: class { constructor(type) { this.type = type; } },
+  });
+  const app = ctx.shareModal();
+  app.$refs = { shareDialog: dialog };
+  app.$nextTick = (callback) => callback();
+  app.init();
+  const open = async (uuid) => {
+    listeners['open-share-modal']({ detail: { uuid, name: `${uuid}.txt`, nodeType: 'file' } });
+    await settle();
+  };
+  const release = async (key) => {
+    held.delete(key);
+    waiting.filter(([waited]) => waited === key).forEach(([, resolve]) => resolve());
+    await settle();
+  };
+  return { app, requests, alerts, dialog, held, open, release };
+}
+
+const FILE_A_SHARED = { 'GET /api/v1/files/a/shares': () => reply(200, SHARES) };
+
+test('closing the dialog while it saves still sends every change to its file', async () => {
+  const { app, requests, alerts, held, open, release } = dialogModal(FILE_A_SHARED);
+  await open('a');
+  app.stageAdd({ type: 'user', target: bob });
+  app.stagePermissionChange('user:3', 'rw', false);
+  app.stageRemove('group:3');
+  requests.length = 0;
+  held.add('POST /api/v1/files/a/shares');
+
+  const saved = app.save();
+  app.closeModal();
+  await release('POST /api/v1/files/a/shares');
+  await saved;
+
+  assert.deepStrictEqual(requests, [
+    'POST /api/v1/files/a/shares {"user":9,"permission":"ro"}',
+    'PATCH /api/v1/files/shares/s1 {"permission":"rw"}',
+    'DELETE /api/v1/files/shares/s2',
+  ]);
+  assert.deepStrictEqual(alerts, [['success', 'Sharing updated']]);
+});
+
+test('a save goes on on its own file, and leaves the file opened since alone', async () => {
+  const { app, requests, dialog, held, open, release } = dialogModal();
+  await open('a');
+  app.stageAdd({ type: 'user', target: bob });
+  app.stageAdd({ type: 'user', target: cy });
+  held.add('POST /api/v1/files/a/shares');
+
+  const saved = app.save();
+  app.closeModal();
+  await open('b');
+  assert.equal(app.saving, false, 'the other file can be saved meanwhile');
+  app.stageAdd({ type: 'group', target: team });
+  await release('POST /api/v1/files/a/shares');
+  await saved;
+
+  assert.deepStrictEqual(requests.filter((r) => r.startsWith('POST')), [
+    'POST /api/v1/files/a/shares {"user":9,"permission":"ro"}',
+    'POST /api/v1/files/a/shares {"user":10,"permission":"ro"}',
+  ]);
+  assert.equal(dialog.open, true);
+  assert.equal(app.fileUuid, 'b');
+  assert.deepStrictEqual(Array.from(app.pendingAdds).map((e) => app.entryKey(e)), ['group:3']);
+});
+
+test('a file opened again while its save runs lists what the save changed', async () => {
+  let shares = [];
+  const { app, held, open, release } = dialogModal({
+    'GET /api/v1/files/a/shares': () => reply(200, shares),
+  });
+  await open('a');
+  app.stageAdd({ type: 'user', target: ann });
+  held.add('POST /api/v1/files/a/shares');
+
+  const saved = app.save();
+  app.closeModal();
+  await open('a');
+  shares = [SHARES[0]];
+  await release('POST /api/v1/files/a/shares');
+  await saved;
+
+  assert.equal(app.fileUuid, 'a');
+  assert.deepStrictEqual(Array.from(app.displayList).map((e) => e.key), ['user:3']);
+  assert.deepStrictEqual([app.saving, app.loading], [false, false]);
+});
+
+test('a file opened again while its save runs takes no other change until it is over', async () => {
+  const { app, requests, held, open, release } = dialogModal(FILE_A_SHARED);
+  await open('a');
+  app.stageAdd({ type: 'user', target: bob });
+  app.stagePermissionChange('user:3', 'rw', false);
+  held.add('POST /api/v1/files/a/shares');
+  const saved = app.save();
+  app.stageAdd({ type: 'user', target: cy });
+  assert.equal(app.pendingAdds.length, 1, 'the save that is leaving would not hold it');
+  app.closeModal();
+  requests.length = 0;
+
+  await open('a');
+  app.stageAdd({ type: 'user', target: cy });
+  assert.deepStrictEqual([app.saving, app.loading, app.hasChanges], [true, true, false]);
+  assert.equal(requests.includes('GET /api/v1/files/a/shares'), false);
+
+  await release('POST /api/v1/files/a/shares');
+  await saved;
+  assert.deepStrictEqual([app.saving, app.loading], [false, false]);
+  assert.equal(requests.at(-1), 'GET /api/v1/files/a/shares', 'read once every change went through');
+});
+
+test('the late shares and links of another file are dropped', async () => {
+  const { app, held, open, release } = dialogModal({
+    ...FILE_A_SHARED,
+    'GET /api/v1/files/a/share-links': () => reply(200, [{ uuid: 'link-a' }]),
+    'GET /api/v1/files/b/share-links': () => reply(200, [{ uuid: 'link-b' }]),
+  });
+  held.add('GET /api/v1/files/a/shares');
+  held.add('GET /api/v1/files/a/share-links');
+  await open('a');
+  app.closeModal();
+  held.add('GET /api/v1/files/b/shares');
+  await open('b');
+
+  await release('GET /api/v1/files/a/shares');
+  await release('GET /api/v1/files/a/share-links');
+
+  assert.deepStrictEqual(Array.from(app.shares), []);
+  assert.equal(app.loading, true, 'its own shares are still on their way');
+  assert.deepStrictEqual(Array.from(app.shareLinks).map((l) => l.uuid), ['link-b']);
+});
+
+test('a link created or refused late leaves the form of the file opened since', async () => {
+  const { app, requests, alerts, held, open, release } = dialogModal({
+    'POST /api/v1/files/a/share-links': () => reply(400, { password: ['Too short.'] }),
+  });
+  await open('a');
+  held.add('POST /api/v1/files/a/share-links');
+  const created = app.createShareLink();
+  app.closeModal();
+  await open('b');
+  app.showLinkForm = true;
+  app.newLinkPassword = 'for b';
+  requests.length = 0;
+
+  await release('POST /api/v1/files/a/share-links');
+  await created;
+
+  assert.deepStrictEqual([app.showLinkForm, app.newLinkPassword, app.linkError], [true, 'for b', '']);
+  assert.deepStrictEqual(requests, []);
+  assert.deepStrictEqual(alerts, [['error', 'Too short.']]);
+});
+
+test('shares and links that could not be loaded say so', async () => {
+  const { app, open } = dialogModal({
+    'GET /api/v1/files/a/shares': () => reply(500, null),
+    'GET /api/v1/files/a/share-links': () => { throw new TypeError('Failed to fetch'); },
+  });
+  await open('a');
+
+  assert.equal(app.sharesError, 'The list of shares could not be loaded.');
+  assert.equal(app.linksLoadError, 'The public links could not be loaded.');
+  assert.deepStrictEqual([app.loading, app.linksLoading], [false, false]);
+
+  await open('b');
+  assert.deepStrictEqual([app.sharesError, app.linksLoadError], ['', '']);
+});
+
+test('the links are asked for only by who manages them', async () => {
+  const { app, requests, open } = dialogModal({
+    'GET /api/v1/files/a': () => reply(200, { permission: 'edit' }),
+  });
+  await open('a');
+  assert.equal(app.managesLinks, false);
+  assert.equal(requests.includes('GET /api/v1/files/a/share-links'), false);
+
+  await open('b');
+  assert.equal(app.managesLinks, true);
+  assert.equal(requests.includes('GET /api/v1/files/b/share-links'), true);
+});
+
+test('a file that could not be asked about shows no link form, and why', async () => {
+  const { app, open } = dialogModal({ 'GET /api/v1/files/a': () => reply(500, null) });
+  await open('a');
+  assert.equal(app.managesLinks, null);
+  assert.equal(app.linksLoadError, 'The public links could not be loaded.');
+});
+
+test('a file opened again lists the link created or revoked meanwhile', async () => {
+  const LIST = 'GET /api/v1/files/a/share-links';
+  for (const [change, before, after] of [
+    ['POST /api/v1/files/a/share-links', [], [{ uuid: 'l1' }]],
+    ['DELETE /api/v1/files/share-links/l1', [{ uuid: 'l1' }], []],
+  ]) {
+    let links = before;
+    const { app, held, open, release } = dialogModal({ [LIST]: () => reply(200, links) });
+    await open('a');
+    held.add(change);
+    const done = change.startsWith('POST') ? app.createShareLink() : app.deleteShareLink('l1');
+    app.closeModal();
+    // Opened again, with a list read before the change that lands after it.
+    held.add(LIST);
+    await open('a');
+    held.delete(LIST);
+    links = after;
+    await release(change);
+    await done;
+    await release(LIST);
+
+    assert.deepStrictEqual(Array.from(app.shareLinks), after, change);
+  }
+});
+
+test('a link revoked while the links are read again stays revoked', async () => {
+  const LIST = 'GET /api/v1/files/a/share-links';
+  const REVOKE = 'DELETE /api/v1/files/share-links/';
+  let links = [{ uuid: 'l1' }, { uuid: 'l2' }];
+  const { app, held, open, release } = dialogModal({ [LIST]: () => reply(200, links) });
+  await open('a');
+  held.add(`${REVOKE}l1`);
+  held.add(`${REVOKE}l2`);
+  const first = app.deleteShareLink('l1');
+  app.closeModal();
+  await open('a');
+  const second = app.deleteShareLink('l2');
+  // The first revocation reads the list again, the second lands before it.
+  links = [{ uuid: 'l2' }];
+  held.add(LIST);
+  await release(`${REVOKE}l1`);
+  held.delete(LIST);
+  links = [];
+  await release(`${REVOKE}l2`);
+  await second;
+  await release(LIST);
+  await first;
+
+  assert.deepStrictEqual(Array.from(app.shareLinks), []);
+  assert.equal(app.linksLoading, false);
 });

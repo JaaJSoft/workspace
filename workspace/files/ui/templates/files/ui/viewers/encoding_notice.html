@@ -1,0 +1,11 @@
+{% load i18n %}
+{% comment %}
+  Shown to whoever could edit the file were it in UTF-8, the one encoding the
+  editors save in. read_only_encoding names the one it is in, None otherwise.
+{% endcomment %}
+{% if read_only_encoding %}
+  {% blocktranslate trimmed with encoding=read_only_encoding asvar message %}
+    This file is in {{ encoding }}, not UTF-8, so it can only be read here. To edit it, download it and save it as UTF-8.
+  {% endblocktranslate %}
+  <inline-alert type="info" message="{{ message }}" class="m-2"></inline-alert>
+{% endif %}

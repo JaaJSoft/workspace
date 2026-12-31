@@ -35,6 +35,7 @@ function loadPage({ listing = true, folderNav = true, cursor = '', end = '', bod
   const elements = { 'folder-browser': browser, 'listing-body': body ? { id: 'listing-body', getAttribute } : null };
   const ctx = loadScripts(
     [
+      'workspace/common/static/ui/js/latest_only.js',
       'workspace/core/static/core/js/user_settings.js',
       ...(folderNav ? ['workspace/files/ui/static/files/ui/js/folder_nav.js'] : []),
       'workspace/files/ui/static/files/ui/js/file_operations.js',

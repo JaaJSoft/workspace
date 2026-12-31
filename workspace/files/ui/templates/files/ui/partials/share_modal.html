@@ -29,9 +29,13 @@
             <span class="loading loading-spinner loading-sm"></span>
           </div>
 
+          <inline-alert type="error" x-show="!loading && sharesError" x-cloak>
+          <span x-text="sharesError"></span>
+          </inline-alert>
+
           <!-- Empty state -->
           <div
-            x-show="!loading && displayList.length === 0"
+            x-show="!loading && !sharesError && displayList.length === 0"
             class="text-sm text-base-content/60 text-center py-4"
           >
             {% translate "Not shared with anyone yet" %}
@@ -110,8 +114,8 @@
         </div>
       </div>
 
-      <!-- Share Links -->
-      <div class="mb-4">
+      <!-- Share Links, for who manages them; the spinner shows until the server has said -->
+      <div class="mb-4" x-show="managesLinks !== false" data-share-links>
         <div
           class="divider my-2 text-xs text-base-content/40"
           x-show="canShareWithPeople()"
@@ -129,6 +133,10 @@
         <div x-show="linksLoading" class="flex justify-center py-2">
           <span class="loading loading-spinner loading-sm"></span>
         </div>
+
+        <inline-alert type="error" x-show="!linksLoading && linksLoadError" x-cloak>
+        <span x-text="linksLoadError"></span>
+        </inline-alert>
 
         <!-- Links list -->
         <div class="space-y-2" x-show="!linksLoading">
@@ -226,7 +234,7 @@
           </template>
 
           <div
-            x-show="!linksLoading && shareLinks.length === 0 && !showLinkForm"
+            x-show="!linksLoading && !linksLoadError && shareLinks.length === 0 && !showLinkForm"
             class="text-sm text-base-content/60 text-center py-2"
           >
             {% translate "No public links" %}
@@ -315,7 +323,7 @@
         <button
           type="button"
           class="btn btn-ghost btn-xs gap-1 mt-2"
-          x-show="!showLinkForm"
+          x-show="managesLinks && !showLinkForm"
           @click="showLinkForm = true"
         >
           <i data-lucide="plus" class="w-3.5 h-3.5"></i>

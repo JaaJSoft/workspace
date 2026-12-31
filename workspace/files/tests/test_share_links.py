@@ -256,6 +256,19 @@ class ShareLinkOwnershipTests(APITestCase):
                 self.assertNotIn(self.link.token, listed.content.decode())
         self.assertEqual(FileShareLink.objects.count(), 1)
 
+    def test_the_file_says_who_manages_its_links(self):
+        # What the share dialog reads to show the public links, or not.
+        for user, permission, answer in (
+            (self.owner, "manage", status.HTTP_200_OK),
+            (self.member, "edit", status.HTTP_403_FORBIDDEN),
+            (self.sharee, "write", status.HTTP_403_FORBIDDEN),
+        ):
+            self.client.force_authenticate(user=user)
+            with self.subTest(user=user.username):
+                node = self.client.get(f"/api/v1/files/{self.file.uuid}")
+                self.assertEqual(node.json()["permission"], permission)
+                self.assertEqual(self.client.get(self.links_url).status_code, answer)
+
     def test_the_owners_link_is_unknown_to_them(self):
         for user in (self.member, self.sharee):
             self.client.force_authenticate(user=user)

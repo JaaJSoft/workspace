@@ -711,6 +711,14 @@ msgstr "Le lien n’a pas pu être créé."
 msgid "The link could not be revoked."
 msgstr "Le lien n’a pas pu être révoqué."
 
+#: ui/static/files/ui/js/share_modal.js
+msgid "The list of shares could not be loaded."
+msgstr "La liste des partages n’a pas pu être chargée."
+
+#: ui/static/files/ui/js/share_modal.js
+msgid "The public links could not be loaded."
+msgstr "Les liens publics n’ont pas pu être chargés."
+
 #: ui/static/files/ui/js/shared_by_me.js
 msgid "The link could not be copied."
 msgstr "Le lien n’a pas pu être copié."

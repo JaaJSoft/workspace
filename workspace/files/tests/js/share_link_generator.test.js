@@ -7,6 +7,7 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 
 const WORDLIST = 'workspace/common/static/ui/js/password_wordlist.js';
 const GENERATOR = 'workspace/common/static/ui/js/password_generator.js';
+const LATEST_ONLY = 'workspace/common/static/ui/js/latest_only.js';
 const SHARE_MODAL = 'workspace/files/ui/static/files/ui/js/share_modal.js';
 
 function fakeStorage() {
@@ -21,7 +22,7 @@ function fakeStorage() {
 
 function setup(globals = {}) {
   const requests = [];
-  const ctx = loadScripts([WORDLIST, GENERATOR, SHARE_MODAL], {
+  const ctx = loadScripts([WORDLIST, GENERATOR, LATEST_ONLY, SHARE_MODAL], {
     crypto: globalThis.crypto,
     localStorage: fakeStorage(),
     getCSRFToken: () => 'csrf',

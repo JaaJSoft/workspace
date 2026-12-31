@@ -47,6 +47,10 @@ window.publicLinkFormMixin = function publicLinkFormMixin() {
 window.shareModal = function shareModal() {
   return {
     ...publicLinkFormMixin(),
+    // The file the dialog is open on. Every request is started for one
+    // opening: it keeps the uuid it began with, and writes nothing into the
+    // dialog once that was closed or opened on another file.
+    _openings: latestOnly(),
     fileUuid: null,
     fileName: '',
     nodeType: 'file',
@@ -58,10 +62,16 @@ window.shareModal = function shareModal() {
     pendingRemovals: new Set(), // entry keys to remove (staged)
     pendingPermissionChanges: new Map(), // entry key -> newPermission for existing shares
     loading: false,
+    // Why the shares could not be read, shown in place of the empty list.
+    sharesError: '',
     saving: false,
     // Share links state
     shareLinks: [],
     linksLoading: false,
+    linksLoadError: '',
+    // Whether the viewer manages the file's public links, which its owner
+    // alone does; null until the server has said.
+    managesLinks: null,
     newLinkMode: 'read',
     newLinkMaxBytes: '',
     newLinkMaxCount: '',
@@ -127,27 +137,7 @@ window.shareModal = function shareModal() {
     },
 
     init() {
-      window.addEventListener('open-share-modal', (e) => {
-        this.fileUuid = e.detail.uuid;
-        this.fileName = e.detail.name;
-        this.nodeType = e.detail.nodeType || 'file';
-        this.pendingAdds = [];
-        this.pendingRemovals = new Set();
-        this.pendingPermissionChanges = new Map();
-        this.linkError = '';
-        this.loadShares();
-        this.loadGroups();
-        this.loadShareLinks();
-        this.$nextTick(() => {
-          const dlg = this.$refs.shareDialog;
-          if (dlg && !dlg.open) dlg.showModal();
-          // The header's close button comes first: the focus goes to the
-          // first field shown, the search for someone to share with.
-          const field = dlg && Array.from(dlg.querySelectorAll('input[type="text"], input[type="search"]'))
-            .find((input) => input.offsetParent !== null);
-          if (field) field.focus();
-        });
-      });
+      window.addEventListener('open-share-modal', (e) => this.openModal(e.detail));
 
       window.addEventListener('share-user-selected', (e) => {
         this.stageAdd({ type: 'user', target: e.detail.user });
@@ -157,21 +147,69 @@ window.shareModal = function shareModal() {
       });
     },
 
+    openModal(detail) {
+      this._reset();
+      this._openings.start();
+      this.fileUuid = detail.uuid;
+      this.fileName = detail.name;
+      this.nodeType = detail.nodeType || 'file';
+      // Not in _reset(): the section would come back as the dialog fades out.
+      this.managesLinks = null;
+      this.loadShares();
+      this.loadGroups();
+      this.loadLinkSection();
+      this.$nextTick(() => {
+        const dlg = this.$refs.shareDialog;
+        if (dlg && !dlg.open) dlg.showModal();
+        // The header's close button comes first: the focus goes to the
+        // first field shown, the search for someone to share with.
+        const field = dlg && Array.from(dlg.querySelectorAll('input[type="text"], input[type="search"]'))
+          .find((input) => input.offsetParent !== null);
+        if (field) field.focus();
+      });
+    },
+
+    // Back to a dialog that shows no file. The busy flags go too: a request
+    // of a file left behind no longer clears them.
+    _reset() {
+      this.fileUuid = null;
+      this.fileName = '';
+      this.shares = [];
+      this.sharesError = '';
+      this.loading = false;
+      this.saving = false;
+      this.pendingAdds = [];
+      this.pendingRemovals = new Set();
+      this.pendingPermissionChanges = new Map();
+      this.shareLinks = [];
+      this.linksLoading = false;
+      this.linksLoadError = '';
+      this.creatingLink = false;
+      this.linkError = '';
+      this.qrLinkUuid = null;
+      this.closeLinkForm();
+    },
+
     async loadShares() {
       if (!this.fileUuid) return;
+      const opening = this._openings.join();
+      const failed = gettext('The list of shares could not be loaded.');
+      let shares = [];
+      let error = '';
       this.loading = true;
       try {
         const resp = await fetch(`/api/v1/files/${this.fileUuid}/shares`, {
           credentials: 'same-origin',
         });
-        if (resp.ok) {
-          this.shares = (await resp.json()).map(share => this.shareEntry(share));
-        }
+        if (resp.ok) shares = (await resp.json()).map(share => this.shareEntry(share));
+        else error = await window.apiErrorFrom(resp, failed);
       } catch (e) {
-        this.shares = [];
-      } finally {
-        this.loading = false;
+        error = failed;
       }
+      if (!opening.isCurrent()) return;
+      this.shares = shares;
+      this.sharesError = error;
+      this.loading = false;
     },
 
     async loadGroups() {
@@ -261,9 +299,12 @@ window.shareModal = function shareModal() {
       return ((entry.target.first_name || '') + ' ' + (entry.target.last_name || '')).trim();
     },
 
+    // Every request is built before the first one leaves: closing the dialog
+    // while they run, or opening it on another file, changes none of them.
     async save() {
-      if (!this.fileUuid || !this.hasChanges) return;
-      this.saving = true;
+      if (!this.fileUuid || !this.hasChanges || this.saving) return;
+      const opening = this._openings.join();
+      const fileUuid = this.fileUuid;
       const csrfToken = getCSRFToken();
       const headers = {
         'Content-Type': 'application/json',
@@ -280,24 +321,21 @@ window.shareModal = function shareModal() {
           }
         } catch (e) { errors++; }
       };
-      const shareUrl = (share) => `/api/v1/files/shares/${share.uuid}`;
-
-      for (const entry of this.pendingAdds) {
-        await send(`/api/v1/files/${this.fileUuid}/shares`, {
+      const shareUrl = (key) => `/api/v1/files/shares/${this._shareAt(key).uuid}`;
+      const requests = [
+        ...this.pendingAdds.map(entry => [`/api/v1/files/${fileUuid}/shares`, {
           method: 'POST',
           body: JSON.stringify({ [entry.type]: this.targetId(entry), permission: entry.permission || 'ro' }),
-        });
-      }
+        }]),
+        ...Array.from(this.pendingPermissionChanges, ([key, permission]) => (
+          [shareUrl(key), { method: 'PATCH', body: JSON.stringify({ permission }) }]
+        )),
+        ...Array.from(this.pendingRemovals, key => [shareUrl(key), { method: 'DELETE' }]),
+      ];
 
-      for (const [key, permission] of this.pendingPermissionChanges) {
-        await send(shareUrl(this._shareAt(key)), { method: 'PATCH', body: JSON.stringify({ permission }) });
-      }
-
-      for (const key of this.pendingRemovals) {
-        await send(shareUrl(this._shareAt(key)), { method: 'DELETE' });
-      }
-
-      this.saving = false;
+      this.saving = true;
+      for (const [url, options] of requests) await send(url, options);
+      if (opening.isCurrent()) this.saving = false;
 
       if (errors > 0 && window.AppAlert) {
         const counted = interpolate(ngettext(
@@ -311,30 +349,24 @@ window.shareModal = function shareModal() {
         window.AppAlert.success(gettext('Sharing updated'));
       }
 
-      // Reset staged changes, reload, and close
-      this.pendingAdds = [];
-      this.pendingRemovals = new Set();
-      this.pendingPermissionChanges = new Map();
-      await this.loadShares();
       window.dispatchEvent(new CustomEvent('shares-changed'));
       // Refresh the folder browser so the shared badge updates. Photos
       // opens this modal on a page with no listing and no folder_nav.js.
       if (window.folderNav) window.folderNav.refreshListing(this.$ajax);
-      this.closeModal();
+      if (opening.isCurrent()) {
+        this.closeModal();
+      } else if (this.fileUuid === fileUuid && !this.hasChanges) {
+        // Opened again on the same file meanwhile: it may have listed the
+        // shares before the last change went through.
+        await this.loadShares();
+      }
     },
 
     closeModal() {
+      this._openings.cancel();
       const dlg = this.$refs.shareDialog;
       if (dlg && dlg.open) dlg.close();
-      this.fileUuid = null;
-      this.fileName = '';
-      this.shares = [];
-      this.pendingAdds = [];
-      this.pendingRemovals = new Set();
-      this.pendingPermissionChanges = new Map();
-      this.shareLinks = [];
-      this.qrLinkUuid = null;
-      this.closeLinkForm();
+      this._reset();
     },
 
     closeLinkForm() {
@@ -414,22 +446,61 @@ window.shareModal = function shareModal() {
       return found ? found.label : mode;
     },
 
+    // The links are asked for only when the viewer manages them: the server
+    // refuses them to anyone else, a member of the file's group included.
+    async loadLinkSection() {
+      if (!this.fileUuid) return;
+      const opening = this._openings.join();
+      const failed = gettext('The public links could not be loaded.');
+      let manages = null;
+      let error = '';
+      this.linksLoading = true;
+      try {
+        const resp = await fetch(`/api/v1/files/${this.fileUuid}`, { credentials: 'same-origin' });
+        if (resp.ok) manages = (await resp.json()).permission === 'manage';
+        else error = await window.apiErrorFrom(resp, failed);
+      } catch (e) {
+        error = failed;
+      }
+      if (!opening.isCurrent()) return;
+      this.managesLinks = manages;
+      this.linksLoadError = error;
+      this.linksLoading = false;
+      if (manages) await this.loadShareLinks();
+    },
+
     async loadShareLinks() {
       if (!this.fileUuid) return;
+      const opening = this._openings.join();
+      const failed = gettext('The public links could not be loaded.');
+      let links = [];
+      let error = '';
       this.linksLoading = true;
       try {
         const resp = await fetch(`/api/v1/files/${this.fileUuid}/share-links`, {
           credentials: 'same-origin',
         });
-        if (resp.ok) this.shareLinks = await resp.json();
+        if (resp.ok) links = await resp.json();
+        else error = await window.apiErrorFrom(resp, failed);
       } catch (e) {
-        this.shareLinks = [];
+        error = failed;
       }
+      if (!opening.isCurrent()) return;
+      this.shareLinks = links;
+      this.linksLoadError = error;
       this.linksLoading = false;
+    },
+
+    // Beside the links, or as a toast once the dialog that asked is gone.
+    _reportLinkError(opening, message) {
+      if (opening.isCurrent()) this.linkError = message;
+      else window.AppAlert.error(message);
     },
 
     async createShareLink() {
       if (!this.fileUuid) return;
+      const opening = this._openings.join();
+      const failed = gettext('The link could not be created.');
       this.creatingLink = true;
       const csrfToken = getCSRFToken();
       const body = this.linkFieldsBody();
@@ -446,19 +517,21 @@ window.shareModal = function shareModal() {
           body: JSON.stringify(body),
           credentials: 'same-origin',
         });
-        if (resp.ok) {
+        if (!resp.ok) {
+          this._reportLinkError(opening, await window.apiErrorFrom(resp, failed));
+        } else if (opening.isCurrent()) {
           this.closeLinkForm();
           await this.loadShareLinks();
-        } else {
-          this.linkError = await window.apiErrorFrom(resp, gettext('The link could not be created.'));
         }
       } catch (e) {
-        this.linkError = gettext('The link could not be created.');
+        this._reportLinkError(opening, failed);
       }
-      this.creatingLink = false;
+      if (opening.isCurrent()) this.creatingLink = false;
     },
 
     async deleteShareLink(linkUuid) {
+      const opening = this._openings.join();
+      const failed = gettext('The link could not be revoked.');
       const csrfToken = getCSRFToken();
       this.linkError = '';
       try {
@@ -471,10 +544,10 @@ window.shareModal = function shareModal() {
         if (resp.ok || resp.status === 404) {
           this.shareLinks = this.shareLinks.filter(l => l.uuid !== linkUuid);
         } else {
-          this.linkError = await window.apiErrorFrom(resp, gettext('The link could not be revoked.'));
+          this._reportLinkError(opening, await window.apiErrorFrom(resp, failed));
         }
       } catch (e) {
-        this.linkError = gettext('The link could not be revoked.');
+        this._reportLinkError(opening, failed);
       }
     },
 

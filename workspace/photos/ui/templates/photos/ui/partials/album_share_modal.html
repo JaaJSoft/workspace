@@ -36,6 +36,9 @@
           <div x-show="loading" class="flex justify-center py-4">
             <span class="loading loading-spinner loading-sm"></span>
           </div>
+          <inline-alert type="error" x-show="!loading && membersError" x-cloak>
+          <span x-text="membersError"></span>
+          </inline-alert>
           <template x-if="!loading && owner">
             <div class="flex items-center gap-2 p-2 rounded-lg" data-album-owner>
               <template x-if="owner.type === 'group'">
@@ -138,7 +141,7 @@
             </div>
           </template>
           <div
-            x-show="!loading && displayList().length === 0"
+            x-show="!loading && !membersError && displayList().length === 0"
             class="text-sm text-base-content/60 text-center py-2"
           >
             {% translate "Not shared with anyone yet" %}
@@ -154,6 +157,7 @@
           type="checkbox"
           class="toggle toggle-sm toggle-module"
           :checked="allowDownload()"
+          :disabled="loading || !!membersError"
           @change="stageAllowDownload($event.target.checked)"
           data-album-allow-download
         />
@@ -165,6 +169,9 @@
         <div x-show="linksLoading" class="flex justify-center py-2">
           <span class="loading loading-spinner loading-sm"></span>
         </div>
+        <inline-alert type="error" x-show="!linksLoading && linksError" x-cloak>
+        <span x-text="linksError"></span>
+        </inline-alert>
         <div class="space-y-2" x-show="!linksLoading">
           <template x-for="link in links" :key="link.uuid">
             <div
@@ -214,7 +221,7 @@
             </div>
           </template>
           <div
-            x-show="!linksLoading && links.length === 0 && !showLinkForm"
+            x-show="!linksLoading && !linksError && links.length === 0 && !showLinkForm"
             class="text-sm text-base-content/60 text-center py-2"
           >
             {% translate "No public links" %}

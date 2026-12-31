@@ -2,10 +2,13 @@
 
 const assert = require('node:assert');
 const { test } = require('node:test');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScripts } = require('../../../common/tests/js/loader');
 
 function makeModal(userTz) {
-  const ctx = loadScript('workspace/files/ui/static/files/ui/js/share_modal.js', {});
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/latest_only.js',
+    'workspace/files/ui/static/files/ui/js/share_modal.js',
+  ], {});
   ctx.getUserTimeZone = () => userTz;
   return ctx.shareModal();
 }

@@ -448,6 +448,30 @@ test('a file opened again while its save runs lists what the save changed', asyn
 
   assert.equal(app.fileUuid, 'a');
   assert.deepStrictEqual(Array.from(app.displayList).map((e) => e.key), ['user:3']);
+  assert.deepStrictEqual([app.saving, app.loading], [false, false]);
+});
+
+test('a file opened again while its save runs takes no other change until it is over', async () => {
+  const { app, requests, held, open, release } = dialogModal(FILE_A_SHARED);
+  await open('a');
+  app.stageAdd({ type: 'user', target: bob });
+  app.stagePermissionChange('user:3', 'rw', false);
+  held.add('POST /api/v1/files/a/shares');
+  const saved = app.save();
+  app.stageAdd({ type: 'user', target: cy });
+  assert.equal(app.pendingAdds.length, 1, 'the save that is leaving would not hold it');
+  app.closeModal();
+  requests.length = 0;
+
+  await open('a');
+  app.stageAdd({ type: 'user', target: cy });
+  assert.deepStrictEqual([app.saving, app.loading, app.hasChanges], [true, true, false]);
+  assert.equal(requests.includes('GET /api/v1/files/a/shares'), false);
+
+  await release('POST /api/v1/files/a/shares');
+  await saved;
+  assert.deepStrictEqual([app.saving, app.loading], [false, false]);
+  assert.equal(requests.at(-1), 'GET /api/v1/files/a/shares', 'read once every change went through');
 });
 
 test('the late shares and links of another file are dropped', async () => {
@@ -550,4 +574,31 @@ test('a file opened again lists the link created or revoked meanwhile', async ()
 
     assert.deepStrictEqual(Array.from(app.shareLinks), after, change);
   }
+});
+
+test('a link revoked while the links are read again stays revoked', async () => {
+  const LIST = 'GET /api/v1/files/a/share-links';
+  const REVOKE = 'DELETE /api/v1/files/share-links/';
+  let links = [{ uuid: 'l1' }, { uuid: 'l2' }];
+  const { app, held, open, release } = dialogModal({ [LIST]: () => reply(200, links) });
+  await open('a');
+  held.add(`${REVOKE}l1`);
+  held.add(`${REVOKE}l2`);
+  const first = app.deleteShareLink('l1');
+  app.closeModal();
+  await open('a');
+  const second = app.deleteShareLink('l2');
+  // The first revocation reads the list again, the second lands before it.
+  links = [{ uuid: 'l2' }];
+  held.add(LIST);
+  await release(`${REVOKE}l1`);
+  held.delete(LIST);
+  links = [];
+  await release(`${REVOKE}l2`);
+  await second;
+  await release(LIST);
+  await first;
+
+  assert.deepStrictEqual(Array.from(app.shareLinks), []);
+  assert.equal(app.linksLoading, false);
 });

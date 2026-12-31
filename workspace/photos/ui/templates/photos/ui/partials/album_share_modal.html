@@ -20,17 +20,18 @@
       {% translate "Share album" as share_title %}
       {% include "ui/partials/dialog_header.html" with icon="share-2" title=share_title subtitle_expr="albumTitle" only %}
 
-      <div class="mb-4">
+      {# Fieldsets, disabled while a save runs: a change made then would not be part of it. #}
+      <fieldset class="mb-4 min-w-0" :disabled="saving">
         <label class="text-sm font-medium mb-1 block">{% translate "Add people" %}</label>
         {% include "users/ui/partials/user_selector.html" with on_select_event="album-share-user-selected" placeholder=_("Search by username or name...") %}
-      </div>
+      </fieldset>
 
-      <div class="mb-4">
+      <fieldset class="mb-4 min-w-0" :disabled="saving">
         <label class="text-sm font-medium mb-1 block">{% translate "Add a group" %}</label>
         {% include "ui/partials/group_selector.html" with on_select_event="album-share-group-selected" local_source="selectableGroups()" placeholder=_("Search groups...") %}
-      </div>
+      </fieldset>
 
-      <div class="mb-4">
+      <fieldset class="mb-4 min-w-0" :disabled="saving">
         <label class="text-sm font-medium mb-2 block">{% translate "Members" %}</label>
         <div class="space-y-1 max-h-56 overflow-y-auto">
           <div x-show="loading" class="flex justify-center py-4">
@@ -150,14 +151,14 @@
         <p class="text-xs text-base-content/50 mt-2">
           {% translate "Viewers browse the album, contributors also add their own photos, managers can change everything." %}
         </p>
-      </div>
+      </fieldset>
 
       <label class="flex items-center gap-3 mb-4 cursor-pointer">
         <input
           type="checkbox"
           class="toggle toggle-sm toggle-module"
           :checked="allowDownload()"
-          :disabled="loading || !!membersError"
+          :disabled="loading || saving || !!membersError"
           @change="stageAllowDownload($event.target.checked)"
           data-album-allow-download
         />

@@ -475,3 +475,62 @@ test('an album opened again lists the link created or revoked meanwhile', async 
     assert.deepEqual(m.links.map((l) => l.uuid), after.map((l) => l.uuid), change);
   }
 });
+
+test('an album opened again while its save runs takes no other change until it is over', async () => {
+  const held = holding(`POST ${ALBUM_URL}/shares`);
+  const { m, requests } = await opened({}, { held });
+  m.stageAdd({ type: 'user', id: 3, username: 'carol' });
+  m.stageRoleChange('user:2', 'manager', false);
+  const saved = m.save();
+  m.stageAdd({ type: 'user', id: 4, username: 'dave' });
+  assert.equal(m.pendingAdds.length, 1, 'the save that is leaving would not hold it');
+  m.closeModal();
+  requests.length = 0;
+
+  m.openModal({ uuid: 'al1', title: 'Trip' });
+  await settle();
+  m.stageAdd({ type: 'user', id: 4, username: 'dave' });
+  assert.deepEqual([m.saving, m.loading, m.hasChanges()], [true, true, false]);
+  assert.equal(requests.some((r) => r[1] === `${ALBUM_URL}/shares`), false);
+
+  held.get(`POST ${ALBUM_URL}/shares`).release();
+  await saved;
+  assert.deepEqual([m.saving, m.loading], [false, false]);
+  assert.deepEqual(requests.slice(-3).map((r) => r.slice(0, 2)), [
+    ['PATCH', `${SHARES_URL}/s-bob`], ['GET', ALBUM_URL], ['GET', `${ALBUM_URL}/shares`],
+  ]);
+});
+
+test('a link created or revoked while the links are read again stays as changed', async () => {
+  const LIST = `GET ${ALBUM_URL}/links`;
+  const old = { uuid: 'l1', url: '/photos/shared/a' };
+  const link = { uuid: 'l2', url: '/photos/shared/b' };
+  for (const [change, after] of [['createLink', [link, old]], ['revokeLink', []]]) {
+    const held = new Map();
+    const { m, routes } = await opened({ [LIST]: [old], [`POST ${ALBUM_URL}/links`]: link }, { held });
+    const late = holding(LIST).get(LIST);
+    held.set(LIST, late);
+    const reload = m.loadLinks();
+    held.delete(LIST);
+    routes[LIST] = after;
+    await m[change]('l1');
+    late.release();
+    await reload;
+
+    assert.deepEqual(m.links.map((l) => l.uuid), after.map((l) => l.uuid), change);
+  }
+});
+
+test('a link created under a list that failed to load reads it again', async () => {
+  const LIST = `GET ${ALBUM_URL}/links`;
+  const link = { uuid: 'l2', url: '/photos/shared/b' };
+  const failing = [LIST];
+  const { m, routes } = await opened({ [`POST ${ALBUM_URL}/links`]: link }, { failing });
+  failing.length = 0;
+  routes[LIST] = [link, { uuid: 'l1', url: '/photos/shared/a' }];
+
+  await m.createLink();
+
+  assert.equal(m.linksError, '');
+  assert.deepEqual(m.links.map((l) => l.uuid), ['l2', 'l1']);
+});

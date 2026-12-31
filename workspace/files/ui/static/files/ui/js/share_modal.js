@@ -51,10 +51,12 @@ window.shareModal = function shareModal() {
     // opening: it keeps the uuid it began with, and writes nothing into the
     // dialog once that was closed or opened on another file.
     _openings: latestOnly(),
-    // The loads of each list: one asked for again after a change is not
+    // The loads of the links: one asked for again after a change is not
     // undone by the answer of an earlier one.
-    _shareLoads: latestOnly(),
     _linkLoads: latestOnly(),
+    // The files whose changes are still being sent. `saving` says it of the
+    // one on screen: its shares are neither read nor changed until then.
+    _savingFiles: new Set(),
     fileUuid: null,
     fileName: '',
     nodeType: 'file',
@@ -159,7 +161,10 @@ window.shareModal = function shareModal() {
       this.nodeType = detail.nodeType || 'file';
       // Not in _reset(): the section would come back as the dialog fades out.
       this.managesLinks = null;
-      this.loadShares();
+      this.saving = this._savingFiles.has(this.fileUuid);
+      // The save reads the shares itself once it is over.
+      if (this.saving) this.loading = true;
+      else this.loadShares();
       this.loadGroups();
       this.loadLinkSection();
       this.$nextTick(() => {
@@ -197,7 +202,6 @@ window.shareModal = function shareModal() {
     async loadShares() {
       if (!this.fileUuid) return;
       const opening = this._openings.join();
-      const load = this._shareLoads.start();
       const failed = gettext('The list of shares could not be loaded.');
       let shares = [];
       let error = '';
@@ -211,7 +215,7 @@ window.shareModal = function shareModal() {
       } catch (e) {
         error = failed;
       }
-      if (!opening.isCurrent() || !load.isCurrent()) return;
+      if (!opening.isCurrent()) return;
       this.shares = shares;
       this.sharesError = error;
       this.loading = false;
@@ -237,7 +241,7 @@ window.shareModal = function shareModal() {
     },
 
     stageAdd(entry) {
-      if (!entry || !entry.type || !entry.target) return;
+      if (this.saving || !entry || !entry.type || !entry.target) return;
       const key = this.entryKey(entry);
       // Already in existing shares?
       if (this.shares.some(s => this.entryKey(s) === key)) {
@@ -339,8 +343,13 @@ window.shareModal = function shareModal() {
       ];
 
       this.saving = true;
-      for (const [url, options] of requests) await send(url, options);
-      if (opening.isCurrent()) this.saving = false;
+      this._savingFiles.add(fileUuid);
+      try {
+        for (const [url, options] of requests) await send(url, options);
+      } finally {
+        this._savingFiles.delete(fileUuid);
+        if (this.fileUuid === fileUuid) this.saving = false;
+      }
 
       if (errors > 0 && window.AppAlert) {
         const counted = interpolate(ngettext(
@@ -358,13 +367,8 @@ window.shareModal = function shareModal() {
       // Refresh the folder browser so the shared badge updates. Photos
       // opens this modal on a page with no listing and no folder_nav.js.
       if (window.folderNav) window.folderNav.refreshListing(this.$ajax);
-      if (opening.isCurrent()) {
-        this.closeModal();
-      } else if (this.fileUuid === fileUuid && !this.hasChanges) {
-        // Opened again on the same file meanwhile: it may have listed the
-        // shares before the last change went through.
-        await this.loadShares();
-      }
+      if (opening.isCurrent()) this.closeModal();
+      else if (this.fileUuid === fileUuid) await this.loadShares();
     },
 
     closeModal() {
@@ -503,10 +507,11 @@ window.shareModal = function shareModal() {
       else window.AppAlert.error(message);
     },
 
-    // A link changed after its dialog was closed: the same file opened again
-    // meanwhile may have listed its links before the change.
-    async _reloadReopenedLinks(fileUuid) {
-      if (this.fileUuid === fileUuid) await this.loadShareLinks();
+    // A link of the file changed: its links are read again when the ones on
+    // screen, or on their way, may date from before that.
+    async _refreshLinks(opening, fileUuid) {
+      if (this.fileUuid !== fileUuid) return;
+      if (!opening.isCurrent() || this.linksLoading) await this.loadShareLinks();
     },
 
     async createShareLink() {
@@ -536,7 +541,7 @@ window.shareModal = function shareModal() {
           this.closeLinkForm();
           await this.loadShareLinks();
         } else {
-          await this._reloadReopenedLinks(fileUuid);
+          await this._refreshLinks(opening, fileUuid);
         }
       } catch (e) {
         this._reportLinkError(opening, failed);
@@ -559,7 +564,7 @@ window.shareModal = function shareModal() {
         // Already gone is what was asked for.
         if (resp.ok || resp.status === 404) {
           this.shareLinks = this.shareLinks.filter(l => l.uuid !== linkUuid);
-          if (!opening.isCurrent() && fileUuid) await this._reloadReopenedLinks(fileUuid);
+          await this._refreshLinks(opening, fileUuid);
         } else {
           this._reportLinkError(opening, await window.apiErrorFrom(resp, failed));
         }

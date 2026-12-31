@@ -101,6 +101,9 @@ class ShareModalTests(PlaywrightTestCase):
             lambda request: request.method == "POST" and "/shares" in request.url
         ):
             dialog.get_by_role("button", name="Save").click()
+        # A change made now would not be part of the save that is leaving.
+        expect(search).to_be_disabled()
+        expect(dialog.get_by_role("combobox").first).to_be_disabled()
         self.page.keyboard.press("Escape")
         expect(dialog).to_have_count(0)
         self._open(self.notes)

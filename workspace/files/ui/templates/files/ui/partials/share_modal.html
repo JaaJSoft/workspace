@@ -8,20 +8,21 @@
       {% translate "Share" as share_title %}
       {% include "ui/partials/dialog_header.html" with icon="share-2" title=share_title subtitle_expr="fileName" close_form=True only %}
 
+      {# Fieldsets, disabled while a save runs: a change made then would not be part of it. #}
       <!-- User search -->
-      <div class="mb-4" x-show="canShareWithPeople()">
+      <fieldset class="mb-4 min-w-0" x-show="canShareWithPeople()" :disabled="saving">
         <label class="text-sm font-medium mb-1 block">{% translate "Add people" %}</label>
         {% include "users/ui/partials/user_selector.html" with on_select_event="share-user-selected" placeholder=_("Search by username or name...") %}
-      </div>
+      </fieldset>
 
       <!-- Group search -->
-      <div class="mb-4" x-show="canShareWithPeople()">
+      <fieldset class="mb-4 min-w-0" x-show="canShareWithPeople()" :disabled="saving">
         <label class="text-sm font-medium mb-1 block">{% translate "Add a group" %}</label>
         {% include "ui/partials/group_selector.html" with on_select_event="share-group-selected" local_source="selectableGroups()" placeholder=_("Search groups...") %}
-      </div>
+      </fieldset>
 
       <!-- Current shares list -->
-      <div class="mb-4" x-show="canShareWithPeople()">
+      <fieldset class="mb-4 min-w-0" x-show="canShareWithPeople()" :disabled="saving">
         <label class="text-sm font-medium mb-2 block">{% translate "Shared with" %}</label>
         <div class="space-y-1 max-h-48 overflow-y-auto">
           <!-- Loading -->
@@ -112,7 +113,7 @@
             </div>
           </template>
         </div>
-      </div>
+      </fieldset>
 
       <!-- Share Links, for who manages them; the spinner shows until the server has said -->
       <div class="mb-4" x-show="managesLinks !== false" data-share-links>

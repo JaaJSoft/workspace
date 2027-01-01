@@ -12,6 +12,7 @@ const { loadScripts } = require('../../../common/tests/js/loader');
 function buildApp(documentOverrides = {}) {
   const ctx = loadScripts(
     [
+      'workspace/common/static/ui/js/latest_only.js',
       'workspace/chat/ui/static/chat/ui/js/messages.js',
       'workspace/chat/ui/static/chat/ui/js/panels.js',
       'workspace/chat/ui/static/chat/ui/js/threads.js',

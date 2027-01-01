@@ -408,29 +408,30 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       this.mediaFilter = 'images';
       this.botMemories = [];
       this.memorySearch = '';
-      this.showSearchPanel = false;
-      this.searchQuery = '';
-      this.searchResults = [];
-      this.searchLoading = false;
-      this.searchHighlight = -1;
-      this.searchFilterAuthor = '';
-      this.searchFilterDateRange = '';
-      this.searchFilterDateFrom = '';
-      this.searchFilterDateTo = '';
-      this.searchFilterHasFiles = false;
-      this.searchFilterHasImages = false;
-      this.searchFiltersExpanded = false;
+      this.agentGoals = [];
+      this.scheduledMessages = [];
+      this.closeSearchPanel?.();
 
       if (updateUrl) {
         if (wasOpen) window.navHistory.replace(`/chat/${conv.uuid}`);
         else window.navHistory.push(`/chat/${conv.uuid}`);
       }
 
+      // Another one may be opened during any of the waits below: what is on
+      // screen is then that one's.
+      const isOpen = () => this.activeConversation?.uuid === conv.uuid;
+
       // Wait for Alpine to render the x-if="activeConversation" template
       // so that #messages-container exists in the DOM
       await this.$nextTick();
+      if (!isOpen()) return;
 
       const shown = await this.loadMessages({ message });
+      // Kept even when it was left at once: nothing else lists it.
+      if (!isOpen()) {
+        if (conv.is_temporary) await this._keepConversation(conv);
+        return;
+      }
       if (message) this._revealMessage(shown);
 
       // Restore bot typing indicator if there's an active AI task. The
@@ -446,12 +447,12 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       }
 
       if (conv.is_temporary) await this._keepConversation(conv);
+      if (!isOpen()) return;
       await this.markAsRead(conv.uuid);
-      await this.loadPinnedMessages(conv.uuid);
-
       conv.unread_count = 0;
-      // Another one opened meanwhile has its own scroll and focus to settle.
-      if (this.activeConversation?.uuid !== conv.uuid) return;
+      if (!isOpen()) return;
+      await this.loadPinnedMessages(conv.uuid);
+      if (!isOpen()) return;
 
       // Double $nextTick: first lets Alpine render, second lets the browser layout
       this.$nextTick(() => {
@@ -893,6 +894,9 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       if (needsActive.includes(action)) {
         if (!this.activeConversation || this.activeConversation.uuid !== uuid) {
           await this.selectConversationById(uuid);
+          // It could not be opened, or another one was while it loaded: the
+          // action was asked for this one only.
+          if (this.activeConversation?.uuid !== uuid) return;
         }
       }
 

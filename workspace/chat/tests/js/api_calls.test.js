@@ -112,7 +112,8 @@ function conversations(answer) {
     activeConversation: conversation(),
     conversations: [conversation()],
     refreshConversationList: () => {},
-    $refs: { addMemberDialog: { close: () => { app.closed = true; } } },
+    $refs: { addMemberDialog: { showModal: () => {}, close: () => { app.closed = true; } } },
+    $nextTick: () => {},
   });
   return { app, requests, alerts };
 }
@@ -212,6 +213,7 @@ test('people are added one request each, and whoever is refused stays selected',
       ? refused(400, { user: ['This item does not exist or is out of your reach.'] })
       : { ok: true, json: async () => ({ role: 'member', notification_level: null, user: { id: user } }) };
   });
+  await app.addMembersToConversation();
   app.addMemberSelected = [{ id: 3 }, { id: 4 }];
 
   await app.confirmAddMembers();
@@ -265,6 +267,7 @@ test('leaving is taking oneself off the members', async () => {
     currentUserId: 7,
     activeConversation: { uuid: 'c9', kind: 'group', members: [], groups: [] },
     conversations: [{ uuid: 'c9' }],
+    conversationName: () => 'Design',
     closeConversation: () => {},
     refreshConversationList: () => {},
   });

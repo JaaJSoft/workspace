@@ -17,6 +17,7 @@ function makeApp(responses, extraGlobals = {}) {
   const requests = [];
   // The month calendar asks for its marked days on its own (journal_calendar.test.js).
   const calendarRequests = [];
+  const errors = [];
   const ctx = loadScripts(NOTES_SCRIPTS, {
     ...extraGlobals,
     fetch: (url, init) => {
@@ -34,6 +35,8 @@ function makeApp(responses, extraGlobals = {}) {
     viewerPanelMixin: () => ({}),
     userTzDayKey: () => TODAY,
     getCSRFToken: () => '',
+    AppAlert: { error: (message) => { errors.push(message); } },
+    apiErrorFrom: async (response, fallback) => fallback,
   });
   const app = ctx.notesApp({});
   app.notePrefs = { defaultFolderUuid: null, journalFolderUuid: JOURNAL, journalCalendar: true };
@@ -41,7 +44,7 @@ function makeApp(responses, extraGlobals = {}) {
   app.updateUrl = () => {};
   app.selected = [];
   app.selectNote = async (note) => { app.selected.push(note.name); };
-  return { app, requests, calendarRequests };
+  return { app, requests, calendarRequests, errors };
 }
 
 function page(names, hasMore) {
@@ -104,13 +107,23 @@ test('the lookup ignores the filters the list is narrowed by', async () => {
   assert.deepEqual(app.selected, [TODAY + '.md']);
 });
 
-test('a failed lookup creates nothing', async () => {
-  const { app, requests } = makeApp([page(['2026-11-23'], true), failed()]);
+test('a failed lookup creates nothing and says so', async () => {
+  const { app, requests, errors } = makeApp([page(['2026-11-23'], true), failed()]);
 
   await app.openJournal();
 
   assert.deepEqual(requests.map((r) => r[0]), ['GET', 'GET']);
   assert.deepEqual(app.selected, []);
+  assert.deepEqual(errors, ['The notes could not be loaded.']);
+});
+
+test('a journal whose list and lookup both fail says so once, in the list', async () => {
+  const { app, errors } = makeApp([failed(), failed()]);
+
+  await app.openJournal();
+
+  assert.equal(app.notesListFailed(), true);
+  assert.deepEqual(errors, []);
 });
 
 test('a journal left during the lookup creates and selects nothing', async () => {

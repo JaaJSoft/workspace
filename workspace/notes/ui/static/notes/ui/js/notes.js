@@ -166,6 +166,7 @@ window.notesApp = function notesApp(config) {
         showGraphTagDropdown: false,
         graphTagSearch: '',
         graphLoading: false,
+        graphError: '',
 
         // Folder arrays (flat lists, lazy-loaded children)
         sidebarFolders: [],
@@ -177,13 +178,15 @@ window.notesApp = function notesApp(config) {
         notePrefs: { ...window._notesPrefsCache },
 
         // Context menu
-        ctxMenu: { open: false, x: 0, y: 0, type: null, data: null, actions: null },
+        ctxMenu: { open: false, x: 0, y: 0, type: null, data: null, actions: null, canMove: false },
 
         // Note list
         notes: [],
         loadingNotes: false,
         loadingMoreNotes: false,
         hasMoreNotes: false,
+        // Why the last page asked for did not load, '' when it did.
+        notesError: '',
         // Bumped by every fresh load; an in-flight page whose generation no
         // longer matches belongs to a view the user has already left.
         _notesGeneration: 0,
@@ -235,7 +238,7 @@ window.notesApp = function notesApp(config) {
                 window.addEventListener('create-folder', function(e) {
                     window.fileActions.createFolder(e.detail.name, null)
                         .then(function() { self.refreshSidebar(); })
-                        .catch(function() {});
+                        .catch(function(err) { window.AppAlert.error(err.message); });
                 });
                 window.addEventListener('rename-item', function(e) {
                     window.fileActions.renameItem(e.detail.uuid, e.detail.name)
@@ -249,7 +252,7 @@ window.notesApp = function notesApp(config) {
                             }
                             if (self.activeView === 'journal') self.calLoadMonth();
                         })
-                        .catch(function() {});
+                        .catch(function(err) { window.AppAlert.error(err.message); });
                 });
                 window.addEventListener('create-group-folder', function(e) {
                     window.fileActions.createGroupFolder(e.detail.groupId, e.detail.groupName)
@@ -539,6 +542,7 @@ window.notesApp = function notesApp(config) {
         async loadNotes(url, options) {
             const append = !!(options && options.append);
             const generation = append ? this._notesGeneration : ++this._notesGeneration;
+            this.notesError = '';
             if (append) {
                 this.loadingMoreNotes = true;
             } else {
@@ -548,9 +552,11 @@ window.notesApp = function notesApp(config) {
             }
             try {
                 const page = await this._fetchNotesPage(url);
-                if (generation !== this._notesGeneration || !page) return;
+                if (generation !== this._notesGeneration) return;
                 this.hasMoreNotes = page.hasMore;
                 this.notes = append ? this._mergeNotes(this.notes, page.notes) : page.notes;
+            } catch (error) {
+                if (generation === this._notesGeneration) this.notesError = error.message;
             } finally {
                 if (generation === this._notesGeneration) {
                     this.loadingNotes = false;
@@ -559,11 +565,20 @@ window.notesApp = function notesApp(config) {
             }
         },
 
-        // { notes, hasMore }, or null when the page did not load.
+        // The list itself is missing, not only its next page: whatever rows
+        // it holds were added since, and say nothing of the others.
+        notesListFailed() {
+            return !!this.notesError && !this.hasMoreNotes;
+        },
+
+        // { notes, hasMore }. Rejects with the sentence to show when the page
+        // did not load.
         async _fetchNotesPage(url) {
-            const resp = await fetch(url);
-            if (!resp.ok) return null;
-            const notes = await resp.json();
+            const resp = await fetch(url).catch(() => null);
+            const notes = resp && resp.ok ? await resp.json().catch(() => null) : null;
+            if (!notes) {
+                throw new Error(await window.apiErrorFrom(resp, gettext('The notes could not be loaded.')));
+            }
             // The endpoint answers a bare array, so the header is the only
             // thing that knows whether a further page exists.
             return { notes, hasMore: resp.headers.get('X-Has-More') === 'true' };
@@ -611,7 +626,11 @@ window.notesApp = function notesApp(config) {
                 notesRoot: this.notePrefs.defaultFolderUuid || null,
                 scope: this.graphScope,
                 onNodeClick: (uuid) => this.openNoteFromGraph(uuid),
-                onLoading: (loading) => { this.graphLoading = loading; },
+                onLoading: (loading) => {
+                    this.graphLoading = loading;
+                    if (loading) this.graphError = '';
+                },
+                onError: (message) => { this.graphError = message; },
             });
         },
 
@@ -623,6 +642,11 @@ window.notesApp = function notesApp(config) {
             this.showGraphTagDropdown = false;
             this.graphTagSearch = '';
             this.graphLoading = false;
+            this.graphError = '';
+        },
+
+        retryGraph() {
+            if (window.notesGraph) window.notesGraph.reload();
         },
 
         setGraphScope(scope) {
@@ -725,9 +749,16 @@ window.notesApp = function notesApp(config) {
             if (!todayNote) {
                 // Not on the page shown, which filters and stops after one
                 // page: only the folder itself can tell that the note is missing.
-                const lookup = await this._fetchNotesPage('/api/v1/files?type=markdown&parent='
-                    + journalUuid + '&name=' + encodeURIComponent(todayName));
-                if (!lookup || left()) return;
+                let lookup;
+                try {
+                    lookup = await this._fetchNotesPage('/api/v1/files?type=markdown&parent='
+                        + journalUuid + '&name=' + encodeURIComponent(todayName));
+                } catch (error) {
+                    // The list already says so when it failed too.
+                    if (!left() && !this.notesError) window.AppAlert.error(error.message);
+                    return;
+                }
+                if (left()) return;
                 todayNote = lookup.notes[0];
             }
 
@@ -895,25 +926,26 @@ window.notesApp = function notesApp(config) {
             }
         },
 
-        async renameNote(newName) {
-            if (!this.selectedNote || !newName) return;
+        async renameNote(title) {
+            const note = this.selectedNote;
+            if (!note || !title) return;
             if (!this.canDoOnSelected('rename')) return;
-            if (!newName.endsWith('.md')) newName += '.md';
-            if (newName === this.selectedNote.name) return;
+            const newName = title.endsWith('.md') ? title : title + '.md';
+            if (newName === note.name) return;
 
-            const resp = await fetch('/api/v1/files/' + this.selectedNote.uuid, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': getCSRFToken(),
-                },
-                body: JSON.stringify({ name: newName }),
-            });
-
-            if (resp.ok) {
-                this.selectedNote.name = newName;
-                if (this.activeView === 'journal') this.calLoadMonth();
+            try {
+                await window.fileActions.renameItem(note.uuid, newName);
+            } catch (error) {
+                window.AppAlert.error(error.message);
+                // The field is only rewritten when the note's name changes, and
+                // it did not. Another note's title, or one typed since, stays.
+                const input = this.$refs.noteTitle;
+                const sameNote = this.selectedNote && this.selectedNote.uuid === note.uuid;
+                if (sameNote && input && input.value === title) input.value = this.noteName(note);
+                return;
             }
+            note.name = newName;
+            if (this.activeView === 'journal') this.calLoadMonth();
         },
 
         async deleteNote() {
@@ -961,7 +993,10 @@ window.notesApp = function notesApp(config) {
             }
             this.togglingFavorite = true;
             const isFav = note.is_favorite;
-            const done = await window.fileActions.setFavorite([note.uuid], !isFav).catch(function() { return []; });
+            const done = await window.fileActions.setFavorite([note.uuid], !isFav).catch(function(error) {
+                window.AppAlert.error(error.message || gettext('Failed to update favorites'));
+                return [];
+            });
             if (done.length) {
                 note.is_favorite = !isFav;
                 if (this.activeView === 'favorites' && isFav) {
@@ -995,7 +1030,7 @@ window.notesApp = function notesApp(config) {
 
         openCtxMenu(e, type, data) {
             e.preventDefault();
-            this.ctxMenu = { open: true, x: e.clientX, y: e.clientY, type: type, data: data, actions: null };
+            this.ctxMenu = { open: true, x: e.clientX, y: e.clientY, type: type, data: data, actions: null, canMove: false };
 
             // Fetch dynamic actions for folder and note types
             if (type === 'folder' || type === 'group_folder') {
@@ -1028,6 +1063,9 @@ window.notesApp = function notesApp(config) {
                 this.ctxMenu.actions = allActions.filter(function(a) {
                     return relevant.indexOf(a.id) !== -1;
                 });
+                // A row of its own in the menu: a note is moved through the
+                // folder picker here, not cut and pasted.
+                this.ctxMenu.canMove = allActions.some(function(a) { return a.id === 'cut'; });
             } catch (e) {
                 this.ctxMenu.actions = [];
             }
@@ -1080,9 +1118,14 @@ window.notesApp = function notesApp(config) {
                         }
                     });
                 });
-            } else if (action.id === 'move') {
-                this.moveNote(uuid, name);
+            } else if (action.id === 'move' && m.canMove) {
+                return this.moveNote(uuid, name);
             }
+        },
+
+        async moveSelectedNote() {
+            if (!this.selectedNote || !this.canDoOnSelected('cut')) return;
+            await this.moveNote(this.selectedNote.uuid, this.selectedNote.name);
         },
 
         async moveNote(uuid, name) {
@@ -1172,18 +1215,13 @@ window.notesApp = function notesApp(config) {
             });
             if (!name) return;
 
-            const body = { name: name, node_type: 'folder', parent: parentFolder.uuid };
-            const resp = await fetch('/api/v1/files', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': getCSRFToken(),
-                },
-                body: JSON.stringify(body),
-            });
-            if (!resp.ok) return;
-
-            const created = await resp.json();
+            let created;
+            try {
+                created = await window.fileActions.createFolder(name, parentFolder.uuid);
+            } catch (error) {
+                window.AppAlert.error(error.message);
+                return;
+            }
             created.depth = (parentFolder.depth || 0) + 1;
             created.has_children = false;
 
@@ -1484,10 +1522,14 @@ window.notesApp = function notesApp(config) {
             let notes = [];
             let hasMore = true;
             while (hasMore && notes.length < Math.max(this.notes.length, NOTES_PAGE_SIZE)) {
-                const page = await this._fetchNotesPage(this._buildNotesUrl(notes.length));
+                let page;
+                try {
+                    page = await this._fetchNotesPage(this._buildNotesUrl(notes.length));
+                } catch {
+                    // Keep the list as it was rather than show it short or empty.
+                    return;
+                }
                 if (generation !== this._notesGeneration) return;
-                // Keep the list as it was rather than show it short or empty.
-                if (!page) return;
                 const before = notes.length;
                 notes = this._mergeNotes(notes, page.notes);
                 hasMore = page.hasMore;
@@ -1497,6 +1539,7 @@ window.notesApp = function notesApp(config) {
             }
             this.notes = notes;
             this.hasMoreNotes = hasMore;
+            this.notesError = '';
         },
 
         toggleFilter(name) {
@@ -1538,6 +1581,7 @@ window.notesApp = function notesApp(config) {
             return names.slice(0, 2).join(', ') + ' +' + (names.length - 2);
         },
 
+        // The note created, or null once the page said why there is none.
         async _createMdFile(name, parentUuid) {
             // No bytes: a file created without any is an empty one.
             const body = { name: name, node_type: 'file', mime_type: 'text/markdown' };
@@ -1547,14 +1591,15 @@ window.notesApp = function notesApp(config) {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
                 body: JSON.stringify(body),
-            });
+            }).catch(() => null);
 
-            if (resp.ok) {
-                const note = await resp.json();
-                note.tags = [];
-                return note;
+            if (!resp || !resp.ok) {
+                window.AppAlert.error(await window.apiErrorFrom(resp, gettext('Failed to create the note')));
+                return null;
             }
-            return null;
+            const note = await resp.json();
+            note.tags = [];
+            return note;
         },
 
         noteName(note) {

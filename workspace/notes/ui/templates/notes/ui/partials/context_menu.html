@@ -47,7 +47,7 @@ here. Tags have no context menu: the tag manager dialog holds their actions.
       <template x-for="(action, idx) in (ctxMenu.actions || [])" :key="action.id">
         {% include "ui/partials/context_menu_item.html" with li_class_expr="idx > 0 && action.category !== ctxMenu.actions[idx-1].category ? 'mt-0.5 pt-0.5 border-t border-base-300' : ''" icon_expr="action.icon" label_expr="action.label" click="ctxNoteAction(action)" class_expr="action.css_class || ''" only %}
       </template>
-      <template x-if="ctxMenu.actions !== null">
+      <template x-if="ctxMenu.canMove">
         {% include "ui/partials/context_menu_item.html" with li_class="mt-0.5 pt-0.5 border-t border-base-300" icon="folder-input" label=_("Move to folder") click="ctxNoteAction({id: 'move'})" only %}
       </template>
       <template x-if="ctxMenu.actions !== null">

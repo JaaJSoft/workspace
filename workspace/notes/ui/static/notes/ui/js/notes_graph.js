@@ -1,7 +1,7 @@
 // Notes graph view: force-graph integration + pure helpers.
 // Classic script (no top-level import) so it loads via <script src> and the
 // node:vm test loader. The vendored force-graph module is imported dynamically
-// inside openGraph(), from the URL the mount element carries in
+// inside _mount(), from the URL the mount element carries in
 // data-force-graph-url, so loading this file is side-effect-free.
 
 // Base node radius unit; the actual radius scales with the node's degree (see
@@ -110,6 +110,7 @@ let _state = {
   notesRoot: null,
   onNodeClick: null,
   onLoading: null,
+  onError: null,
   hoverId: null,
   neighbors: new Set(),
 };
@@ -247,6 +248,13 @@ function _applyColors() {
   });
 }
 
+// Tells the page why the graph on screen is not the one asked for. `resp` is the
+// refused response, null when none came. Silent once a newer load took over.
+async function _reportFailure(gen, resp) {
+  const message = await window.apiErrorFrom(resp, gettext('The graph could not be loaded.'));
+  if (gen === _openGen && _state.onError) _state.onError(message);
+}
+
 // Fetch the (scope + filters)-filtered graph from the API and render it.
 async function _load() {
   if (!_fg) return;
@@ -279,7 +287,11 @@ async function _load() {
   const url = '/api/v1/files/graph?' + params.join('&');
   try {
     const resp = await fetch(url, { credentials: 'same-origin' });
-    if (gen !== _openGen || !resp.ok || !_fg) return;
+    if (gen !== _openGen || !_fg) return;
+    if (!resp.ok) {
+      await _reportFailure(gen, resp);
+      return;
+    }
     const data = await resp.json();
     if (gen !== _openGen || !_fg) return;
     // Size nodes by degree: count incident edges so hubs render larger.
@@ -296,8 +308,8 @@ async function _load() {
     _applyColors();
   } catch (e) {
     // Transient network/parse failure. setScope/setKind/setSearch call _load()
-    // without awaiting, so a thrown error would be an unhandled rejection; keep
-    // the last good render instead of crashing.
+    // without awaiting, so a thrown error would be an unhandled rejection.
+    await _reportFailure(gen, null);
   } finally {
     // Only the latest load clears the spinner: a stale load (superseded by a
     // newer scope/kind/search change) returns early above, and its gen no longer
@@ -308,7 +320,6 @@ async function _load() {
 
 // Not named open: a top-level declaration in a classic script is window.open.
 async function openGraph(container, opts) {
-  const gen = ++_openGen;
   _state.scope = (opts && opts.scope) || 'mine';
   _state.kind = 'all';
   _state.search = '';
@@ -317,8 +328,15 @@ async function openGraph(container, opts) {
   _state.notesRoot = (opts && opts.notesRoot) || null;
   _state.onNodeClick = (opts && opts.onNodeClick) || null;
   _state.onLoading = (opts && opts.onLoading) || null;
+  _state.onError = (opts && opts.onError) || null;
   _container = container;
+  await _mount();
+}
 
+// Draw the graph of the current filters in _container, importing force-graph first.
+async function _mount() {
+  const gen = ++_openGen;
+  const container = _container;
   // Show the spinner straight away: the dynamic import below is a network fetch
   // on first open and can take a beat. _load()'s finally clears it once data is in.
   _setLoading(true);
@@ -326,9 +344,10 @@ async function openGraph(container, opts) {
   try {
     mod = await import(container.dataset.forceGraphUrl);
   } catch (e) {
-    // Network failure loading force-graph. Clear the spinner (unless a newer
-    // open/destroy already moved on) and bail, instead of leaving it stuck and
+    // Network failure loading force-graph. Say so and clear the spinner (unless
+    // a newer open/destroy already moved on), instead of leaving it stuck and
     // raising an unhandled rejection in the non-awaiting caller (notes.js).
+    await _reportFailure(gen, null);
     if (gen === _openGen) _setLoading(false);
     return;
   }
@@ -440,6 +459,12 @@ function setTags(tags) {
   _load();
 }
 
+// Ask again after a failure, under the filters chosen since.
+function reload() {
+  if (_fg) return _load();
+  return _container ? _mount() : undefined;
+}
+
 // Reset the camera: re-frame all nodes (undo manual pan/zoom).
 function fitView() {
   _frameGraph(400);
@@ -477,9 +502,10 @@ function destroy() {
     notesRoot: null,
     onNodeClick: null,
     onLoading: null,
+    onError: null,
     hoverId: null,
     neighbors: new Set(),
   };
 }
 
-window.notesGraph = { isAttachment, nodeColorKey, fitZoom, linkActive, makeFitLatch, open: openGraph, setScope, setKind, setSearch, setTags, fitView, destroy };
+window.notesGraph = { isAttachment, nodeColorKey, fitZoom, linkActive, makeFitLatch, open: openGraph, setScope, setKind, setSearch, setTags, reload, fitView, destroy };

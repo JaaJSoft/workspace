@@ -561,7 +561,7 @@ class CalendarCollectionView(_CalDavView):
         )
 
         multistatus = Multistatus()
-        if revision == 0:
+        if revision is None:
             masters = list(calendar_masters(calendar))
             gone = []
         else:

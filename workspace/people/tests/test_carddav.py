@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
@@ -14,8 +15,9 @@ from knox.models import AuthToken
 from PIL import Image
 
 from workspace.common.dav.auth import clear_auth_cache
+from workspace.common.tests.deadline import deadline
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
-from workspace.people.models import SOURCE_CARDDAV, Person, PersonList
+from workspace.people.models import SOURCE_CARDDAV, AddressBook, Person, PersonList
 from workspace.people.services.lists import add_members, create_list
 from workspace.people.services.persons import create_person, move_to_scope
 from workspace.people.views.carddav import MAX_RESOURCE_SIZE
@@ -295,6 +297,13 @@ class DiscoveryTests(CardDavTestCase):
         )
         self.assertIn(b"403 Forbidden", response.content)
 
+    def test_proppatch_naming_no_property_answers_a_status(self):
+        response = self.dav(
+            "PROPPATCH", self.book_path, f"<d:propertyupdate {XMLNS}/>".encode()
+        )
+        entry = self.responses(response)[self.book_path]
+        self.assertEqual(entry.findtext(f"{D}propstat/{D}status"), "HTTP/1.1 200 OK")
+
     def test_books_are_not_deleted(self):
         self.assertEqual(self.dav("DELETE", self.book_path).status_code, 403)
 
@@ -432,6 +441,17 @@ class CardTests(CardDavTestCase):
         self.assertEqual(response.status_code, 403)
         self.assertIsNotNone(self.xml(response).find(f"{CR}max-resource-size"))
 
+    def test_a_card_past_the_form_limit_is_stored(self):
+        photo = _jpeg()
+        photo += b"\0" * (settings.DATA_UPLOAD_MAX_MEMORY_SIZE - len(photo))
+        encoded = base64.b64encode(photo).decode()
+        body = _card("sam-1", "Sam", f"PHOTO;ENCODING=b;TYPE=JPEG:{encoded}")
+        self.assertLess(len(body), MAX_RESOURCE_SIZE)
+
+        self.assertEqual(self.put("sam.vcf", body).status_code, 201)
+
+        self.assertTrue(Person.objects.get().has_avatar)
+
     def test_someone_elses_contact_is_out_of_reach(self):
         person = create_person(owner=self.other, display_name="Bob's friend")
         path = f"{self.book_path}{person.uuid}.vcf"
@@ -533,6 +553,20 @@ class ListCardTests(CardDavTestCase):
         self.assertEqual(
             sorted(PersonList.objects.values_list("name", flat=True)),
             ["Friends", "Friends (2)"],
+        )
+
+    def test_groups_sharing_a_name_as_long_as_the_column_get_free_names(self):
+        long_name = "x" * 300
+        for n in range(3):
+            group = FRIENDS.replace("FN:Friends", f"FN:{long_name}").replace(
+                "UID:7D5E2B10-9A8C-4F3E-B2D1-5C6A7B8C9D0E", f"UID:group-{n}"
+            )
+            with deadline(10):
+                response = self.put(f"group-{n}.vcf", group)
+            self.assertEqual(response.status_code, 201)
+        self.assertCountEqual(
+            PersonList.objects.values_list("name", flat=True),
+            ["x" * 255, "x" * 251 + " (2)", "x" * 251 + " (3)"],
         )
 
     def test_a_contact_cannot_become_a_list(self):
@@ -747,6 +781,19 @@ class SyncTests(CardDavTestCase):
             changes,
             {self.zoe_href: "changed", f"{self.book_path}{added.uuid}.vcf": "changed"},
         )
+
+    def test_a_deletion_after_a_sync_at_revision_zero_is_reported(self):
+        # Contacts older than change tracking: no address book row, no stamp.
+        AddressBook.objects.all().delete()
+        everything, token = self._sync()
+        self.assertEqual(len(everything), 2)
+        self.assertEqual(token, "urn:workspace:contacts-sync:0")
+        self.assertEqual(self._sync(token), ({}, token))
+
+        self.zoe.delete()
+
+        changes, _ = self._sync(token)
+        self.assertEqual(changes, {self.zoe_href: "HTTP/1.1 404 Not Found"})
 
     def test_moving_a_contact_to_a_group_book_moves_it_between_books(self):
         group_book = f"/carddav/addressbooks/alice/group-{self.team.pk}/"

@@ -11,7 +11,12 @@ from django.test import Client, TestCase
 from django.test.utils import CaptureQueriesContext
 from knox.models import AuthToken
 
-from workspace.calendar.models import Calendar, CalendarSubscription, Event
+from workspace.calendar.models import (
+    Calendar,
+    CalendarObjectChange,
+    CalendarSubscription,
+    Event,
+)
 from workspace.calendar.models_external import ExternalCalendar
 from workspace.common.dav.auth import clear_auth_cache
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
@@ -221,6 +226,11 @@ class DiscoveryTests(CalDavTestCase):
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.dav("PROPFIND", path, Depth="0").status_code, 404)
+
+    def test_propfind_naming_no_property_answers_a_status(self):
+        response = self.dav("PROPFIND", "/caldav/", _propfind(), Depth="0")
+        entry = self.responses(response)["/caldav/"]
+        self.assertEqual(entry.findtext(f"{D}propstat/{D}status"), "HTTP/1.1 200 OK")
 
     def test_infinite_depth_is_refused(self):
         response = self.dav(
@@ -482,6 +492,20 @@ class ReportTests(CalDavTestCase):
         )
         self.assertEqual(changes.pop(self.single_href), "changed")
         self.assertEqual(list(changes.values()), ["changed"])
+
+    def test_a_deletion_after_a_sync_at_revision_zero_is_reported(self):
+        # Events older than change tracking: nothing ever stamped them.
+        CalendarObjectChange.objects.all().delete()
+        Calendar.objects.update(sync_revision=0)
+        everything, token = self._sync()
+        self.assertEqual(len(everything), 2)
+        self.assertEqual(token, "urn:workspace:calendar-sync:0")
+        self.assertEqual(self._sync(token), ({}, token))
+
+        self.single.delete()
+
+        changes, _ = self._sync(token)
+        self.assertEqual(changes, {self.single_href: "HTTP/1.1 404 Not Found"})
 
     def test_sync_after_more_changes_than_the_parameter_limit(self):
         parameter_limit = 40

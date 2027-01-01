@@ -2,6 +2,7 @@
 
 const assert = require('node:assert');
 const { test } = require('node:test');
+const { frozenDate } = require('../../../common/tests/js/frozen_date');
 const { loadScripts } = require('../../../common/tests/js/loader');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 const { clockGlobals } = require('../../../common/tests/js/clock');
@@ -9,16 +10,16 @@ const { clockGlobals } = require('../../../common/tests/js/clock');
 function makeApp(userTz, extraGlobals = {}) {
   const ctx = loadScripts([
     'workspace/common/static/ui/js/zoned_formatter.js',
+    'workspace/calendar/ui/static/calendar/ui/js/calendar_events.js',
     'workspace/calendar/ui/static/calendar/ui/js/calendar.js',
   ], {
     document: { getElementById: () => null },
 localStorage: { getItem: () => null, setItem: () => {} },
     sidebarPreference: sidebarPreferenceStub(),
     matchMedia: () => ({ matches: false, addEventListener: () => {}, addListener: () => {} }),
-    // The domain mixins live in separate files; the formatting helpers under
-    // test are defined in calendar.js itself, so empty stubs are enough.
+    // The other domain mixins live in separate files the formatting helpers
+    // under test do not read, so empty stubs are enough.
     calendarCalendarsMixin: () => ({}),
-    calendarEventsMixin: () => ({}),
     calendarTasksMixin: () => ({}),
     calendarRecurrenceMixin: () => ({}),
     calendarPollsMixin: () => ({}),
@@ -50,6 +51,19 @@ test('_fmtDate year suffix follows the configured timezone', () => {
   const label = app._fmtDate('2098-12-31T23:30:00Z');
   assert.match(label, /2099/);
   assert.doesNotMatch(label, /2098/);
+});
+
+test('_fmtDate names tomorrow by the calendar, whatever the length of the day', () => {
+  const at = (now) => makeApp('Europe/Paris', { Date: frozenDate(now) }).app;
+  // Saturday March 28, 23:30 in Paris: 24 hours later is already Monday.
+  const spring = at('2026-03-28T22:30:00Z');
+  assert.match(spring._fmtDate('2026-03-29T10:00:00Z'), /^Tomorrow, /);
+  assert.match(spring._fmtDate('2026-03-29'), /^Tomorrow, /);
+  assert.match(spring._fmtDate('2026-03-30T10:00:00Z'), /^Monday, March 30$/);
+  // Sunday October 25, 00:30 in Paris: 24 hours later is still Sunday.
+  const autumn = at('2026-10-24T22:30:00Z');
+  assert.match(autumn._fmtDate('2026-10-25T10:00:00Z'), /^Today, /);
+  assert.match(autumn._fmtDate('2026-10-26T10:00:00Z'), /^Tomorrow, /);
 });
 
 test('_sameDay compares date-only values without timezone shift', () => {

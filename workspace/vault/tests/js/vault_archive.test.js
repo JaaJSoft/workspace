@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { loadScript } = require('../../../common/tests/js/loader');
+const { zoneGlobals } = require('../../../common/tests/js/zone');
 
 const SCRIPT = 'workspace/vault/ui/static/vault/ui/js/vault_archive.js';
 
@@ -147,10 +148,11 @@ test('an encoder that throws still wipes the derived key and the arena', async (
   assert.deepStrictEqual(Array.from(arena), [0, 0, 0, 0]);
 });
 
-test('the filename carries the export date', () => {
-  const ctx = withCrypto();
-  assert.equal(
-    ctx.vaultArchive.archiveFilename(new Date(Date.UTC(2026, 8, 6))),
-    'vault-export-2026-09-06.vaultarchive'
-  );
+test('the filename carries the day of the export where its owner lives', () => {
+  // 09:00 on December 26 in Auckland, 15:00 on December 25 in New York.
+  const exported = new Date('2026-12-25T20:00:00Z');
+  const filename = (zone) =>
+    loadScript(SCRIPT, { vaultCrypto: {}, ...zoneGlobals(zone) }).vaultArchive.archiveFilename(exported);
+  assert.equal(filename('Pacific/Auckland'), 'vault-export-2026-12-26.vaultarchive');
+  assert.equal(filename('America/New_York'), 'vault-export-2026-12-25.vaultarchive');
 });

@@ -82,7 +82,10 @@ class TaskFilter(filters.FilterSet):
     created_by = MultiValueFilter(child=forms.IntegerField(), allow_me=True)
     created_by_username = KeyFilter(field_name="created_by__username")
     completed = BooleanFilter(method="filter_completed")
-    due = filters.DateFromToRangeFilter(field_name="due_date")
+    # Two filters rather than a range, whose bounds are instants: a due date is
+    # a calendar day, the same one in every timezone.
+    due_after = filters.DateFilter(field_name="due_date", lookup_expr="gte")
+    due_before = filters.DateFilter(field_name="due_date", lookup_expr="lte")
 
     class Meta:
         model = Task
@@ -176,11 +179,7 @@ class AllTasksFilter(TaskListFilter):
 
 
 # Query parameters that narrow a task list, as a page reads them.
-TASK_FILTER_PARAMETERS = tuple(
-    parameter
-    for name in TaskFilter.base_filters
-    for parameter in ((f"{name}_after", f"{name}_before") if name == "due" else (name,))
-)
+TASK_FILTER_PARAMETERS = tuple(TaskFilter.base_filters)
 
 
 def task_filters_active(params):

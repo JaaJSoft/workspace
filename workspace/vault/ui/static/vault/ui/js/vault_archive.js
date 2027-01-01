@@ -65,7 +65,7 @@ window.vaultArchive = (function () {
   }
 
   function archiveFilename(date) {
-    return `vault-export-${date.toISOString().slice(0, 10)}.vaultarchive`;
+    return `vault-export-${window.userTzDayKey(date)}.vaultarchive`;
   }
 
   return {

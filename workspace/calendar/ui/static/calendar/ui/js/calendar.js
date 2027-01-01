@@ -465,11 +465,12 @@ window.calendarApp = function calendarApp() {
       if (!value) return '';
       const tz = this._isDateOnly(value) ? 'UTC' : this._tz();
       const d = new Date(value);
-      const today = new Date();
-      const isToday = this._dayKeyIn(d, tz) === this._dayKey(today);
-      const isTomorrow = this._dayKeyIn(d, tz) === this._dayKey(new Date(today.getTime() + 86400000));
+      const day = this._dayKeyIn(d, tz);
+      const today = this._dayKey(new Date());
+      const isToday = day === today;
+      const isTomorrow = day === this._shiftDayLabel(today, 1);
       const opts = { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' };
-      if (this._dayKeyIn(d, tz).slice(0, 4) !== this._dayKey(today).slice(0, 4)) opts.year = 'numeric';
+      if (day.slice(0, 4) !== today.slice(0, 4)) opts.year = 'numeric';
       const datePart = d.toLocaleDateString(this._locale(), opts);
       if (isToday) return interpolate(gettext('Today, %(date)s'), { date: datePart }, true);
       if (isTomorrow) return interpolate(gettext('Tomorrow, %(date)s'), { date: datePart }, true);

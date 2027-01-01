@@ -1109,7 +1109,7 @@ class UploadSessionCreateSerializer(serializers.Serializer):
         return validate_node_name(value)
 
 
-class UploadSessionSerializer(serializers.ModelSerializer):
+class UploadSessionSerializer(ApiModelSerializer):
     offset = serializers.IntegerField(
         source="received",
         help_text="Bytes received so far: where the next chunk starts.",
@@ -1484,7 +1484,7 @@ class FileOperationCreateSerializer(serializers.Serializer):
         return attrs
 
 
-class FileOperationSerializer(serializers.ModelSerializer):
+class FileOperationSerializer(ApiModelSerializer):
     target = serializers.UUIDField(
         source="target_uuid", help_text="Destination folder; null for the root."
     )

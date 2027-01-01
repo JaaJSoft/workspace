@@ -7,8 +7,8 @@ window.vaultFormat = {
     if (!value) return '-';
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '-';
-    const locale = typeof window.getUserLocale === 'function' ? window.getUserLocale() : undefined;
-    return date.toLocaleDateString(locale, {
+    return date.toLocaleDateString(window.getUserLocale(), {
+      timeZone: window.getUserTimeZone(),
       year: 'numeric',
       month: 'short',
       day: 'numeric',

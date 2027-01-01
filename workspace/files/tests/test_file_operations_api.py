@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -11,6 +12,7 @@ from rest_framework.test import APIClient
 from workspace.files.models import File, FileOperation
 from workspace.files.services import operations, trash, tree
 from workspace.files.tasks import run_file_operation
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -182,6 +184,20 @@ class StartOperationTests(OperationApiFixture):
 
 
 class ReadOperationTests(OperationApiFixture):
+    def test_dates_are_in_utc_whatever_the_timezone_of_the_caller(self):
+        set_setting(self.alice, "core", "timezone", "Europe/Paris")
+        instant = datetime(2026, 12, 25, 16, 36, 35, tzinfo=UTC)
+        operation = self.operation_of(self.alice, finished_at=instant)
+        FileOperation.objects.filter(pk=operation.pk).update(created_at=instant)
+        # The middleware only activates the zone of a user it sees.
+        self.client.force_authenticate(None)
+        self.client.force_login(self.alice)
+
+        data = self.client.get(f"{URL}/{operation.pk}").json()
+
+        self.assertEqual(data["created_at"], "2026-12-25T16:36:35Z")
+        self.assertEqual(data["finished_at"], "2026-12-25T16:36:35Z")
+
     def test_the_list_holds_the_callers_operations_most_recent_first(self):
         older = self.operation_of(self.alice)
         newer = self.operation_of(self.alice)

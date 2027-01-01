@@ -113,6 +113,6 @@ window.vaultExportInterchange = (function () {
 
   return {
     toBitwarden: toBitwarden,
-    interchangeFilename: (date) => `vault-export-${date.toISOString().slice(0, 10)}.json`,
+    interchangeFilename: (date) => `vault-export-${window.userTzDayKey(date)}.json`,
   };
 })();

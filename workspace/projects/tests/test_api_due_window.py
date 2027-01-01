@@ -3,12 +3,14 @@ reads it: open tasks due between two days, across projects."""
 
 from datetime import date
 
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.tasks import create_task
+from workspace.users.services.settings import set_setting
 
 from .base import ProjectTestMixin
 
@@ -102,7 +104,41 @@ class DueWindowTests(ProjectTestMixin, APITestCase):
                 with self.subTest(parameter=parameter, value=value):
                     response = self._get(**{parameter: value})
                     self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-                    self.assertEqual(list(response.data), ["due"])
+                    self.assertEqual(list(response.data), [parameter])
+
+    def _titles_in_zone(self, zone, **window):
+        # force_login, not force_authenticate: the middleware only activates
+        # the zone of a user it sees.
+        set_setting(self.member, "core", "timezone", zone)
+        self.addCleanup(cache.clear)
+        self.client.force_login(self.member)
+        response = self.client.get(URL, window)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return [task["title"] for task in response.data]
+
+    def test_a_window_of_one_day_holds_that_day_in_every_timezone(self):
+        self._task("Day before", date(2026, 8, 4))
+        self._task("The day", date(2026, 8, 5))
+        self._task("Day after", date(2026, 8, 6))
+        for zone in ("Europe/Paris", "America/New_York", "Asia/Tokyo"):
+            with self.subTest(zone=zone):
+                self.assertEqual(
+                    self._titles_in_zone(
+                        zone, due_after="2026-08-05", due_before="2026-08-05"
+                    ),
+                    ["The day"],
+                )
+
+    def test_the_first_and_last_days_there_are_bound_a_window(self):
+        self._task("Some day", date(2026, 8, 5))
+        for zone in ("Asia/Tokyo", "America/New_York"):
+            with self.subTest(zone=zone):
+                self.assertEqual(
+                    self._titles_in_zone(
+                        zone, due_after="0001-01-01", due_before="9999-12-31"
+                    ),
+                    ["Some day"],
+                )
 
     def test_anonymous_request_is_rejected(self):
         response = self.client.get(URL, {"due_after": "2026-08-01"})

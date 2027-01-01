@@ -1,6 +1,5 @@
 from django.db import transaction
 from django.db.models import Max
-from django.utils import timezone
 from django.utils.translation import gettext
 
 from ..events import (
@@ -10,12 +9,11 @@ from ..events import (
     StatusUpdated,
     TaskUpdated,
 )
-from ..models import Project, Task, TaskEvent, TaskStatus
+from ..models import Project, TaskStatus
 from .announcements import announce, announce_each
-from .events import move_event_type, task_event
 from .members import ProjectRuleError
 from .rows import write_columns
-from .tasks import completion_stamp
+from .tasks import append_to_column, follow_up_moves
 
 
 class LastCategoryStatusError(ProjectRuleError):
@@ -98,9 +96,10 @@ def delete_status(status, *, move_to=None, actor=None):
     - *move_to* is required while tasks remain, must belong to the same
       project and differ from the deleted column.
 
-    Moved tasks land at the end of the target column, completed_at follows
-    the target category, and one MOVED/COMPLETED event is written per task
-    with the deleted column's name snapshotted while it still exists.
+    Its tasks move as ``move_tasks`` moves them: to the end of the target
+    column, into the running sprint when that puts them on the board of a
+    scrum project, with their history, their due reminders and their watchers
+    dealt with.
     """
     project = status.project
     with transaction.atomic():
@@ -117,45 +116,29 @@ def delete_status(status, *, move_to=None, actor=None):
             )
 
         tasks = list(
-            status.tasks.select_for_update().order_by("position", "created_at")
+            project.tasks.select_for_update()
+            .filter(status=status)
+            .order_by("position", "created_at")
         )
+        moved = []
         if tasks:
             if move_to is None:
                 raise StatusTargetError(
                     gettext("Target column required while tasks remain.")
                 )
-            if move_to.pk == status.pk or move_to.project_id != project.pk:
+            # The row as locked: *move_to* may have been deleted since it was
+            # read, and its name goes into the history.
+            target = next((s for s in statuses if s.pk == move_to.pk), None)
+            if target is None or target.pk == status.pk:
                 raise StatusTargetError(
                     gettext("Target column must be a different column of this project.")
                 )
-            last = project.tasks.filter(status=move_to).aggregate(last=Max("position"))[
-                "last"
-            ]
-            next_position = 0 if last is None else last + 1
-            now = timezone.now()
-            for i, task in enumerate(tasks):
-                task.status = move_to
-                task.position = next_position + i
-                task.completed_at = completion_stamp(move_to, task.completed_at, now)
-                # bulk_update bypasses save(), so auto_now would leave
-                # updated_at stale; stamp it by hand.
-                task.updated_at = now
-            Task.objects.bulk_update(
-                tasks, ["status", "position", "completed_at", "updated_at"]
-            )
-            TaskEvent.objects.bulk_create(
-                task_event(
-                    task,
-                    type=move_event_type(move_to),
-                    actor=actor,
-                    from_status=status,
-                    to_status=move_to,
-                )
-                for task in tasks
-            )
+            moved = append_to_column(project, target, tasks, actor=actor)
         # Its identifier is taken off the instance by the deletion.
         uuid = status.pk
         status.delete()
         # The tasks it held are in the column that took them.
         announce_each(TaskUpdated, project, [task.pk for task in tasks], actor=actor)
         announce(StatusDeleted, project, actor=actor, uuid=uuid)
+    if moved:
+        follow_up_moves(moved, target, actor)

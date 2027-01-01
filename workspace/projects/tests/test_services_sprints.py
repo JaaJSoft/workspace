@@ -5,7 +5,8 @@ from django.test import TestCase
 from django.utils import timezone
 
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
-from workspace.projects.models import Project, Sprint, TaskEvent
+from workspace.notifications.models import Notification
+from workspace.projects.models import Project, Sprint, TaskEvent, TaskStatus
 from workspace.projects.services.members import add_member
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.sprints import (
@@ -16,12 +17,14 @@ from workspace.projects.services.sprints import (
     complete_sprint,
     start_sprint,
 )
+from workspace.projects.services.statuses import create_status
 from workspace.projects.services.tasks import (
     change_task_status,
     create_task,
     move_tasks,
     reorder_tasks,
 )
+from workspace.projects.services.watchers import set_watch_state
 
 from .base import ProjectTestMixin
 
@@ -78,6 +81,22 @@ class StartSprintTests(SprintServiceTestCase):
         with self.assertRaises(ActiveSprintError):
             start_sprint(sprint)
 
+    def test_starting_ahead_of_the_plan_starts_the_sprint_today(self):
+        sprint = self.scrum.sprints.create(
+            name="Sprint 1", start_date=timezone.localdate() + timedelta(days=3)
+        )
+        start_sprint(sprint)
+        sprint.refresh_from_db()
+        self.assertEqual(sprint.start_date, timezone.localdate())
+
+    def test_start_never_defaults_past_the_end_date(self):
+        yesterday = timezone.localdate() - timedelta(days=1)
+        sprint = self.scrum.sprints.create(name="Sprint 1", end_date=yesterday)
+        start_sprint(sprint)
+        sprint.refresh_from_db()
+        self.assertEqual(sprint.start_date, yesterday)
+        self.assertEqual(sprint.end_date, yesterday)
+
 
 class CompleteSprintTests(SprintServiceTestCase):
     def test_complete_stamps_end_date_and_closes(self):
@@ -100,6 +119,56 @@ class CompleteSprintTests(SprintServiceTestCase):
         existing.refresh_from_db()
         self.assertEqual(in_sprint.status_id, self.backlog.pk)
         self.assertGreater(in_sprint.position, existing.position)
+
+    def test_complete_keeps_the_dates_ordered(self):
+        sprint = self.scrum.sprints.create(
+            name="Sprint 1",
+            state=Sprint.State.ACTIVE,
+            start_date=timezone.localdate() + timedelta(days=3),
+        )
+        complete_sprint(sprint)
+        sprint.refresh_from_db()
+        self.assertEqual(sprint.start_date, timezone.localdate())
+        self.assertEqual(sprint.end_date, timezone.localdate())
+
+    def test_complete_leaves_tasks_in_the_backlog_column_they_are_in(self):
+        icebox = create_status(
+            self.scrum, name="Icebox", category=TaskStatus.Category.BACKLOG
+        )
+        sprint = self.scrum.sprints.create(name="Sprint 1", state=Sprint.State.ACTIVE)
+        task = create_task(
+            self.scrum, self.admin, title="parked", sprint=sprint, status=icebox
+        )
+        complete_sprint(sprint, actor=self.admin)
+        task.refresh_from_db()
+        self.assertEqual(task.status, icebox)
+        self.assertIsNone(task.sprint)
+        self.assertFalse(task.events.filter(type=TaskEvent.Type.MOVED).exists())
+
+    def test_complete_tells_the_watchers_of_the_tasks_it_moves(self):
+        sprint = self.scrum.sprints.create(name="Sprint 1", state=Sprint.State.ACTIVE)
+        moved = create_task(
+            self.scrum, self.admin, title="open", sprint=sprint, status=self.doing
+        )
+        finished = create_task(
+            self.scrum, self.admin, title="done", sprint=sprint, status=self.done
+        )
+        for task in (moved, finished):
+            set_watch_state(task, self.member, muted=False)
+        complete_sprint(sprint, actor=self.admin)
+        told = Notification.objects.get(recipient=self.member, stream="status")
+        self.assertEqual(told.task, moved)
+        self.assertIn(self.backlog.name, told.title)
+
+    def test_carrying_tasks_over_tells_no_watcher_they_moved(self):
+        sprint = self.scrum.sprints.create(name="Sprint 1", state=Sprint.State.ACTIVE)
+        following = self.scrum.sprints.create(name="Sprint 2")
+        task = create_task(
+            self.scrum, self.admin, title="open", sprint=sprint, status=self.doing
+        )
+        set_watch_state(task, self.member, muted=False)
+        complete_sprint(sprint, move_to=following, actor=self.admin)
+        self.assertFalse(Notification.objects.filter(stream="status").exists())
 
     def test_complete_refuses_target_from_another_project(self):
         sprint = self.scrum.sprints.create(name="Sprint 1", state=Sprint.State.ACTIVE)

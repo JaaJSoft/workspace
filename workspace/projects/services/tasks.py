@@ -19,6 +19,14 @@ from .rows import write_columns
 from .watchers import auto_watch, notify_status_changed
 
 
+class ColumnGoneError(ProjectRuleError):
+    """The column tasks were sent to was deleted by another writer.
+
+    A view whose request named the column answers it like an unknown one
+    (``gone_column_refused``).
+    """
+
+
 def due_move_settles(due_date):
     """Whether moving a deadline to *due_date* makes its reminder moot.
 
@@ -150,9 +158,12 @@ def lock_column(status):
 
     Every writer takes a column's lock before any task row's, keeping the
     lock order deadlock-free: a transaction that writes a task and then
-    moves it takes this first.
+    moves it takes this first. Raises ``ColumnGoneError`` when the column
+    was deleted since *status* was read.
     """
-    TaskStatus.objects.select_for_update().get(pk=status.pk)
+    stored = TaskStatus.objects.select_for_update().filter(pk=status.pk).first()
+    if stored is None:
+        raise ColumnGoneError(gettext("This column no longer exists."))
 
 
 def _locked_tail_position(project, status):
@@ -257,6 +268,7 @@ _UPDATE_EVENT_FIELDS = (
     "title",
     "description",
     "priority",
+    "start_date",
     "due_date",
     "assignees",
     "labels",
@@ -470,11 +482,7 @@ def _move_to_column(task, status, *, actor=None, keep_sprint=False, unless_done=
             record_task_event(
                 task, actor=actor, **_sprint_join(left_sprint, joined_sprint)
             )
-    if status.category == TaskStatus.Category.DONE:
-        settle_task_notifications([task])
-    # After the settle: settling would immediately mark the fresh
-    # status notification read on the done path.
-    notify_status_changed([(task, old_status)], actor)
+    follow_up_moves([(task, old_status)], status, actor)
     return old_status
 
 
@@ -499,6 +507,53 @@ def delete_task(task, actor=None):
         announce(TaskDeleted, project, actor=actor, uuid=uuid)
 
 
+def follow_up_moves(moved, status, actor):
+    """Settle and send the notifications of tasks that entered *status*.
+
+    *moved* is ``[(task, old status)]``. Called once the write is over.
+    """
+    if moved and status.category == TaskStatus.Category.DONE:
+        settle_task_notifications([task for task, _ in moved])
+    # After the settle: settling would immediately mark the fresh
+    # status notification read on the done path.
+    notify_status_changed(moved, actor)
+
+
+def append_to_column(project, status, tasks, *, actor):
+    """Write *tasks*, coming from other columns, at the end of *status*.
+
+    Keeps ``completed_at`` and the sprint in line with the column they enter
+    and records their history. Returns ``[(task, old status)]``, which the
+    caller hands to ``follow_up_moves`` after its transaction. That
+    transaction already holds the column's lock, then the tasks'.
+    """
+    if not tasks:
+        return []
+    default_sprint, leavable = _board_sprint_join(project, status)
+    now = timezone.now()
+    moved = []
+    joined_sprint = []
+    for position, task in enumerate(tasks, start=next_position(project, status)):
+        moved.append((task, task.status_id))
+        task.status = status
+        task.position = position
+        task.completed_at = completion_stamp(status, task.completed_at, now)
+        if task.sprint_id in leavable:
+            joined_sprint.append((task, leavable[task.sprint_id]))
+            task.sprint = default_sprint
+        # bulk_update bypasses save(), so auto_now would leave
+        # updated_at stale; stamp it by hand.
+        task.updated_at = now
+    Task.objects.bulk_update(
+        tasks, ["status", "position", "completed_at", "sprint", "updated_at"]
+    )
+    moved = with_old_statuses(project, moved)
+    TaskEvent.objects.bulk_create(
+        _move_events(moved, joined_sprint, status, default_sprint, actor)
+    )
+    return moved
+
+
 def move_tasks(project, status, task_uuids, *, actor=None):
     """Move the listed tasks to the end of *status*, in their current order.
 
@@ -509,41 +564,18 @@ def move_tasks(project, status, task_uuids, *, actor=None):
     Returns the moved tasks.
     """
     with transaction.atomic():
-        position = _locked_tail_position(project, status)
-        default_sprint, leavable = _board_sprint_join(project, status)
+        lock_column(status)
         tasks = sorted(
             project.tasks.select_for_update().filter(uuid__in=task_uuids),
             key=lambda t: (t.position, t.created_at),
         )
-        now = timezone.now()
-        moved = []
-        joined_sprint = []
-        for task in tasks:
-            if task.status_id == status.pk:
-                continue
-            moved.append((task, task.status_id))
-            task.status = status
-            task.position = position
-            position += 1
-            task.completed_at = completion_stamp(status, task.completed_at, now)
-            if task.sprint_id in leavable:
-                joined_sprint.append((task, leavable[task.sprint_id]))
-                task.sprint = default_sprint
-            # bulk_update bypasses save(), so auto_now would leave
-            # updated_at stale; stamp it by hand.
-            task.updated_at = now
-        if moved:
-            Task.objects.bulk_update(
-                [task for task, _ in moved],
-                ["status", "position", "completed_at", "sprint", "updated_at"],
-            )
-            moved = with_old_statuses(project, moved)
-            TaskEvent.objects.bulk_create(
-                _move_events(moved, joined_sprint, status, default_sprint, actor)
-            )
-    if moved and status.category == TaskStatus.Category.DONE:
-        settle_task_notifications([task for task, _ in moved])
-    notify_status_changed(moved, actor)
+        moved = append_to_column(
+            project,
+            status,
+            [task for task in tasks if task.status_id != status.pk],
+            actor=actor,
+        )
+    follow_up_moves(moved, status, actor)
     announce_each(TaskUpdated, project, [task.pk for task, _ in moved], actor=actor)
     return [task for task, _ in moved]
 
@@ -573,11 +605,13 @@ def reorder_tasks(project, status, ordered_uuids, *, actor=None):
         # Status rows first (same lock order as _locked_tail_position): the
         # task-row locks below don't serialize writers when the column is
         # empty, since there are then no rows to lock.
-        list(
+        columns = list(
             TaskStatus.objects.select_for_update()
             .filter(pk__in=column_ids)
             .order_by("pk")
         )
+        if status not in columns:
+            raise ColumnGoneError(gettext("This column no longer exists."))
         # One locking query for both the column and the listed tasks: two
         # separate SELECT FOR UPDATE passes would leave a window between
         # them where a concurrent reorder locks the other half first.
@@ -637,9 +671,7 @@ def reorder_tasks(project, status, ordered_uuids, *, actor=None):
             TaskEvent.objects.bulk_create(
                 _move_events(moved, joined_sprint, status, default_sprint, actor)
             )
-    if moved and status.category == TaskStatus.Category.DONE:
-        settle_task_notifications([task for task, _ in moved])
-    notify_status_changed(moved, actor)
+    follow_up_moves(moved, status, actor)
     if to_update:
         announce(TaskReordered, project, actor=actor, status=status.pk)
     # A task dropped in from another column changed more than its place.

@@ -388,7 +388,7 @@ mark it done or start working on it. Statuses are per-project: use the names \
 returned by list_projects for the task's project. Find the task's UUID with \
 list_my_tasks or search_tasks first."""
         user = ctx.deps.user
-        from .services.tasks import change_task_status
+        from .services.tasks import ColumnGoneError, change_task_status
 
         task = _get_task(user, args.task_uuid)
         if task is None:
@@ -416,7 +416,13 @@ list_my_tasks or search_tasks first."""
         if target.pk == task.status_id:
             return f'Task {task.reference} is already in "{target.name}".'
 
-        old_status = change_task_status(task, target, actor=user)
+        try:
+            old_status = change_task_status(task, target, actor=user)
+        except ColumnGoneError:
+            raise ToolError(
+                f'the status "{target.name}" of project "{task.project.name}" '
+                "was just deleted."
+            ) from None
         if old_status is None:
             return f'Task {task.reference} is already in "{target.name}".'
         logger.info(

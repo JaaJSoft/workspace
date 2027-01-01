@@ -1,24 +1,43 @@
 """What every view of the module starts from: the project a request is about,
 the caller's role in it, and the gates on what they may do there."""
 
+from contextlib import contextmanager
 from operator import attrgetter
 
 from django.http import Http404
 from django.utils.translation import gettext as _
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import SAFE_METHODS
 
 from workspace.common.exceptions import Conflict
+from workspace.common.serializers import UNREACHABLE
 from workspace.common.views import taken_value_refused
 
 from ..actions import ProjectActionRegistry
 from ..models import Project, ProjectMember, Task
 from ..queries import get_project_role
 from ..services.members import ProjectRuleError
+from ..services.tasks import ColumnGoneError
 
 
 def succeeded(response):
     return response.status_code < 400
+
+
+@contextmanager
+def gone_column_refused(within=None):
+    """Refuse a column deleted since the request that names it was validated
+    in the words an unknown one gets, under the ``status`` that named it.
+
+    *within* is the field of the body holding ``status``, for a batch.
+    """
+    try:
+        yield
+    except ColumnGoneError:
+        refusal = {"status": [UNREACHABLE]}
+        raise ValidationError(
+            refusal if within is None else {within: refusal}
+        ) from None
 
 
 class RuleErrorsMixin:

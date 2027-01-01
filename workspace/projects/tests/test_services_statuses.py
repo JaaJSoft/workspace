@@ -5,7 +5,9 @@ from django.db import connection
 from django.db.models import QuerySet
 from django.test import TestCase
 
-from workspace.projects.models import Task, TaskEvent, TaskStatus
+from workspace.notifications.models import Notification
+from workspace.projects.models import Project, Sprint, Task, TaskEvent, TaskStatus
+from workspace.projects.services.projects import create_project
 from workspace.projects.services.statuses import (
     LastCategoryStatusError,
     StatusTargetError,
@@ -14,6 +16,7 @@ from workspace.projects.services.statuses import (
     reorder_statuses,
 )
 from workspace.projects.services.tasks import create_task
+from workspace.projects.services.watchers import set_watch_state
 
 from .base import ProjectTestMixin
 
@@ -142,13 +145,52 @@ class DeleteStatusTests(ProjectTestMixin, TestCase):
             delete_status(self.todo, move_to=self.todo)
 
     def test_target_must_belong_to_same_project(self):
-        from workspace.projects.services.projects import create_project
-
         other = create_project(self.admin, name="Other")
         other_todo = other.statuses.get(name="To do")
         create_task(self.project, self.admin, title="A", status=self.todo)
         with self.assertRaises(StatusTargetError):
             delete_status(self.todo, move_to=other_todo)
+
+    def test_target_deleted_since_it_was_read_is_refused(self):
+        review = create_status(
+            self.project, name="Review", category=TaskStatus.Category.ACTIVE
+        )
+        task = create_task(self.project, self.admin, title="A", status=self.todo)
+        TaskStatus.objects.filter(pk=review.pk).delete()
+        with self.assertRaises(StatusTargetError):
+            delete_status(self.todo, move_to=review)
+        task.refresh_from_db()
+        self.assertEqual(task.status, self.todo)
+
+    def test_tells_the_watchers_of_the_tasks_it_moves(self):
+        for target, words in ((self.in_progress, "moved"), (self.done, "completed")):
+            with self.subTest(target.name):
+                Notification.objects.all().delete()
+                column = create_status(
+                    self.project, name="Review", category=TaskStatus.Category.ACTIVE
+                )
+                task = create_task(self.project, self.admin, title="A", status=column)
+                set_watch_state(task, self.member, muted=False)
+                delete_status(column, move_to=target, actor=self.admin)
+                told = Notification.objects.get(recipient=self.member)
+                self.assertEqual(told.task, task)
+                self.assertEqual(told.stream, "status")
+                self.assertIsNone(told.read_at)
+                self.assertIn(words, told.title)
+
+    def test_moving_into_done_settles_the_due_reminders(self):
+        task = create_task(self.project, self.admin, title="A", status=self.todo)
+        reminder = Notification.objects.create(
+            recipient=self.member,
+            origin="projects",
+            icon="i",
+            title="Due today",
+            task=task,
+            stream="reminder",
+        )
+        delete_status(self.todo, move_to=self.done, actor=self.admin)
+        reminder.refresh_from_db()
+        self.assertIsNotNone(reminder.read_at)
 
     def test_moves_tasks_to_end_of_target(self):
         existing = create_task(
@@ -202,3 +244,49 @@ class DeleteStatusTests(ProjectTestMixin, TestCase):
         self.assertEqual(event.from_status, "To do")
         self.assertEqual(event.to_status, "Done")
         self.assertEqual(event.actor, self.admin)
+
+
+class DeleteScrumStatusTests(ProjectTestMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.scrum = create_project(
+            self.admin, name="Rocket", project_type=Project.Type.SCRUM
+        )
+        self.backlog = self.scrum.statuses.get(name="Backlog")
+        self.todo = self.scrum.statuses.get(name="To do")
+        self.icebox = create_status(
+            self.scrum, name="Icebox", category=TaskStatus.Category.BACKLOG
+        )
+        self.running = self.scrum.sprints.create(
+            name="Sprint 1", state=Sprint.State.ACTIVE
+        )
+        self.planned = self.scrum.sprints.create(name="Sprint 2")
+
+    def test_tasks_sent_to_the_board_join_the_running_sprint(self):
+        for left in (None, self.planned):
+            create_task(
+                self.scrum, self.admin, title="A", status=self.icebox, sprint=left
+            )
+        delete_status(self.icebox, move_to=self.todo, actor=self.admin)
+        tasks = self.scrum.tasks.order_by("position")
+        self.assertEqual([t.status for t in tasks], [self.todo] * 2)
+        self.assertEqual([t.sprint for t in tasks], [self.running] * 2)
+        joined = self.scrum.task_events.filter(
+            type=TaskEvent.Type.SPRINT, to_ref=self.running.pk
+        )
+        self.assertCountEqual(
+            joined.values_list("from_ref", flat=True), [None, self.planned.pk]
+        )
+
+    def test_tasks_staying_in_the_backlog_keep_their_sprint(self):
+        task = create_task(
+            self.scrum,
+            self.admin,
+            title="A",
+            status=self.icebox,
+            sprint=self.planned,
+        )
+        delete_status(self.icebox, move_to=self.backlog, actor=self.admin)
+        task.refresh_from_db()
+        self.assertEqual(task.status, self.backlog)
+        self.assertEqual(task.sprint, self.planned)

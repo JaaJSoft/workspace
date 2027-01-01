@@ -658,6 +658,37 @@ test('projectSprints.toggleAdd prefills the add form and clears on reopen', () =
   assert.equal(c.addForm.goal, '');
 });
 
+test('projectSprints.openAdd suggests from the list read on opening the dialog', async () => {
+  const running = {
+    uuid: 's1', name: 'Sprint 1', state: 'active', start_date: '2026-03-01', end_date: '2026-03-15',
+  };
+  const answers = [];
+  const c = settingsWith({
+    userTzDayKey: () => '2026-03-05',
+    fetch: () => new Promise((resolve) => answers.push(resolve)),
+  }).projectSprints({ apiBase: '/x' });
+  c.items = [running];
+
+  // What the board does: it says the dialog opened, then asks for the form.
+  c.load();
+  const opened = c.openAdd();
+  answers[0]({ ok: true, json: async () => [{ ...running, state: 'closed' }] });
+  await opened;
+
+  assert.equal(c.adding, true);
+  assert.equal(c.addForm.start_date, '2026-03-05');
+});
+
+test('projectSprints.openAdd still opens when the list cannot be read', async () => {
+  const c = settingsWith({
+    fetch: () => Promise.reject(new Error('offline')),
+  }).projectSprints({ apiBase: '/x' });
+  c.load();
+  await c.openAdd();
+  assert.equal(c.adding, true);
+  assert.equal(c.addForm.name, 'Sprint 1');
+});
+
 function boardModelWith({ confirmResult = true, fetchImpl, current = 'kanban', writable = true } = {}) {
   const calls = { fetch: [], confirm: [], reloaded: 0 };
   const c = settingsWith({

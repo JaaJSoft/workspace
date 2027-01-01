@@ -13,6 +13,7 @@ from workspace.projects.models import Task, TaskEvent, TaskStatus
 from workspace.projects.services.projects import create_project
 from workspace.projects.services.statuses import create_status
 from workspace.projects.services.tasks import create_task
+from workspace.projects.views import tasks as tasks_views
 from workspace.users.services.settings import set_setting
 
 from .base import ProjectTestMixin
@@ -640,6 +641,15 @@ class TaskUpdateEventTests(TaskApiMixin, APITestCase):
         self.assertEqual(event.actor, self.member)
         self.assertEqual(event.task_title, "Renamed")
 
+    def test_start_date_change_records_one_updated_event(self):
+        self.client.force_authenticate(self.member)
+        for _ in range(2):
+            response = self.client.patch(
+                self.task_url, {"start_date": "2026-08-01"}, format="json"
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self._updated_events().get().actor, self.member)
+
     def test_status_only_change_records_move_not_update(self):
         self.client.force_authenticate(self.member)
         response = self.client.patch(
@@ -943,3 +953,94 @@ class FuzzyInt(int):
         return self.lowest <= other <= self.highest
 
     __hash__ = int.__hash__
+
+
+class ColumnDeletedMeanwhileTests(TaskApiMixin, APITestCase):
+    """A column deleted between the validation of a request and its write
+    answers like one that was never there, and nothing is written."""
+
+    def setUp(self):
+        super().setUp()
+        self.review = create_status(
+            self.project, name="Review", category=TaskStatus.Category.ACTIVE
+        )
+        self.task = create_task(self.project, self.admin, title="A", status=self.todo)
+        self.client.force_authenticate(self.member)
+
+    def _refusals(self, service, send):
+        """What *send* gets for a column deleted as *service* begins, then for
+        one that does not exist."""
+        target = f"workspace.projects.views.tasks.{service}"
+        real = getattr(tasks_views, service)
+
+        def deleted_first(*args, **kwargs):
+            TaskStatus.objects.filter(pk=self.review.pk).delete()
+            return real(*args, **kwargs)
+
+        with mock.patch(target, side_effect=deleted_first) as called:
+            gone = send(str(self.review.pk))
+        called.assert_called_once()
+        return gone, send(str(uuid.uuid4()))
+
+    def _assert_refused_alike(self, service, send):
+        gone, unknown = self._refusals(service, send)
+        self.assertEqual(gone.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(gone.json(), unknown.json())
+        self.assertEqual(self.project.tasks.count(), 1)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.title, "A")
+        self.assertEqual(self.task.status, self.todo)
+
+    def test_create(self):
+        self._assert_refused_alike(
+            "create_task",
+            lambda column: self.client.post(
+                self.tasks_url, {"title": "B", "status": column}, format="json"
+            ),
+        )
+
+    def test_update(self):
+        self._assert_refused_alike(
+            "update_task",
+            lambda column: self.client.patch(
+                f"/api/v1/projects/tasks/{self.task.uuid}",
+                {"title": "B", "status": column},
+                format="json",
+            ),
+        )
+
+    def test_batch_move(self):
+        self._assert_refused_alike(
+            "move_tasks",
+            lambda column: self.client.post(
+                f"{self.tasks_url}/batch",
+                {
+                    "action": "move",
+                    "uuids": [str(self.task.uuid)],
+                    "data": {"status": column},
+                },
+                format="json",
+            ),
+        )
+
+    def test_reorder(self):
+        self._assert_refused_alike(
+            "reorder_tasks",
+            lambda column: self.client.post(
+                f"{self.tasks_url}/reorder",
+                {"status": column, "uuids": [str(self.task.uuid)]},
+                format="json",
+            ),
+        )
+
+    def test_complete_answers_409(self):
+        """The request names no column: the state of the project refuses it."""
+        with mock.patch(
+            "workspace.projects.services.tasks.first_done_status",
+            return_value=self.review,
+        ):
+            TaskStatus.objects.filter(pk=self.review.pk).delete()
+            response = self.client.post(
+                f"/api/v1/projects/tasks/{self.task.uuid}/complete"
+            )
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)

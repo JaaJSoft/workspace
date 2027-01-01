@@ -41,7 +41,7 @@ from ..services.tasks import (
     update_task,
 )
 from ..services.watchers import clear_watch_state, set_watch_state
-from .context import ProjectContextMixin
+from .context import ProjectContextMixin, gone_column_refused
 
 
 def _with_relations(tasks):
@@ -97,7 +97,8 @@ class TaskListView(ProjectContextMixin, ListCreateAPIView):
         self._require_writable()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        task = create_task(self.project, request.user, **serializer.validated_data)
+        with gone_column_refused():
+            task = create_task(self.project, request.user, **serializer.validated_data)
         return Response(self.get_serializer(task).data, status=status.HTTP_201_CREATED)
 
 
@@ -140,9 +141,10 @@ class TaskDetailView(TaskContextMixin, RetrieveUpdateDestroyAPIView):
         return super().partial_update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
-        task = update_task(
-            serializer.instance, serializer.validated_data, actor=self.request.user
-        )
+        with gone_column_refused():
+            task = update_task(
+                serializer.instance, serializer.validated_data, actor=self.request.user
+            )
         # The response describes the row as stored, moves landed by another
         # writer since the task was loaded included.
         try:
@@ -220,12 +222,13 @@ class TaskBatchView(TaskLotMixin, ProjectContextMixin, BatchView):
 
     def perform_move(self, tasks, data):
         self._require_action("move")
-        moved = move_tasks(
-            self.project,
-            data["status"],
-            [task.uuid for task in tasks],
-            actor=self.request.user,
-        )
+        with gone_column_refused(within="data"):
+            moved = move_tasks(
+                self.project,
+                data["status"],
+                [task.uuid for task in tasks],
+                actor=self.request.user,
+            )
         return self._changed(tasks, moved)
 
     def perform_set_sprint(self, tasks, data):
@@ -313,12 +316,13 @@ class TaskReorderView(TaskLotMixin, ProjectContextMixin, ReorderView):
 
     def perform_reorder(self, tasks, data):
         self._require_action("move")
-        reorder_tasks(
-            self.project,
-            data["status"],
-            [task.uuid for task in tasks],
-            actor=self.request.user,
-        )
+        with gone_column_refused():
+            reorder_tasks(
+                self.project,
+                data["status"],
+                [task.uuid for task in tasks],
+                actor=self.request.user,
+            )
 
 
 @extend_schema(tags=["Projects - Tasks"])

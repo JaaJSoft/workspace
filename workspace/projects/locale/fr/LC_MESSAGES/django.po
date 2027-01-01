@@ -2451,6 +2451,10 @@ msgid "Attach an upload or a workspace file."
 msgstr "Joignez un fichier depuis votre appareil ou depuis Workspace."
 
 #: services/tasks.py
+msgid "This column no longer exists."
+msgstr "Cette colonne n’existe plus."
+
+#: services/tasks.py
 msgid "This project has no Done column."
 msgstr "Ce projet n’a pas de colonne Terminé."
 

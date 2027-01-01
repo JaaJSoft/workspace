@@ -8,6 +8,7 @@ from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
 
 from workspace.files.models import File
+from workspace.files.services import ffmpeg
 from workspace.files.tests.videos import requires_ffmpeg
 from workspace.files.ui.viewers import AudioViewer
 from workspace.photos.models import Face, FaceAnalysis, FaceCluster
@@ -111,6 +112,21 @@ class VideoFacesTests(FacesTestMixin, TestCase):
 
         self.assertGreaterEqual(face.timestamp, 3.75)
         self.assertLess(face.timestamp, 6)
+
+    def test_a_video_whose_reading_is_cut_short_keeps_no_face(self):
+        # What was found has no moment: the times come with the end of the read.
+        video = self._video((2, [(ALICE, (40, 50, 100))]))
+        read = ffmpeg.sample_frames
+
+        def cut_short(*args, **kwargs):
+            read(*args, **kwargs)
+            raise ffmpeg.MediaToolError("reading the video took more than 900 s")
+
+        with patch.object(ffmpeg, "sample_frames", cut_short):
+            self.assertEqual(analyze_faces(video), [])
+
+        self.assertFalse(Face.objects.filter(file=video).exists())
+        self.assertEqual(FaceAnalysis.objects.get(file=video).face_count, 0)
 
     def test_a_video_without_anyone_is_recorded_as_analyzed(self):
         video = self._video((2, []))

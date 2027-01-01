@@ -152,6 +152,37 @@ class AnalyzeFacesTests(FacesTestMixin, TestCase):
         self.assertFalse(default_storage.exists(old_crop))
         self.assertFalse(Face.objects.filter(pk=face.pk).exists())
 
+    def _replace_with_nobody(self, photo):
+        photo.content.save("empty.png", ContentFile(faces_png()), save=False)
+        self.assertEqual(analyze_faces(photo), [])
+
+    def test_a_face_gone_from_an_edited_photo_leaves_its_cluster_up_to_date(self):
+        cropped, kept = (
+            upload(self.user, name, faces_png((ALICE, (40, 50, 100))))
+            for name in ("alice-1.png", "alice-2.png")
+        )
+        cluster = FaceCluster.objects.create(owner=self.user)
+        (gone,), (left,) = analyze_faces(cropped), analyze_faces(kept)
+        Face.objects.filter(pk__in=[gone.pk, left.pk]).update(cluster=cluster)
+        FaceCluster.objects.filter(pk=cluster.pk).update(cover=gone, face_count=2)
+
+        self._replace_with_nobody(cropped)
+
+        cluster.refresh_from_db()
+        self.assertEqual(cluster.cover_id, left.pk)
+        self.assertEqual(cluster.face_count, 1)
+        self.assertIsNotNone(cluster.centroid)
+
+    def test_a_cluster_an_edited_photo_emptied_goes(self):
+        photo = upload(self.user, "alice.png", faces_png((ALICE, (40, 50, 100))))
+        (face,) = analyze_faces(photo)
+        cluster = FaceCluster.objects.create(owner=self.user)
+        Face.objects.filter(pk=face.pk).update(cluster=cluster)
+
+        self._replace_with_nobody(photo)
+
+        self.assertFalse(FaceCluster.objects.filter(pk=cluster.pk).exists())
+
 
 @faces_on
 class CandidateTests(FacesTestMixin, TestCase):

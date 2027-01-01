@@ -23,8 +23,15 @@ from workspace.people.services.persons import (
 from workspace.photos.models import Face, FaceCluster
 from workspace.photos.queries import user_face_clusters
 from workspace.photos.search import search_people
-from workspace.photos.services.face_corrections import reject_face, start_cluster
-from workspace.photos.services.face_grouping import cluster_owner
+from workspace.photos.services.face_corrections import (
+    confirm_face,
+    hide_face,
+    merge_clusters,
+    reject_face,
+    start_cluster,
+    unhide_face,
+)
+from workspace.photos.services.face_grouping import assign_faces, cluster_owner
 from workspace.photos.services.face_people import person_cards, person_clusters
 
 from .images import ALICE, CAROL
@@ -289,6 +296,111 @@ class MergeNamedTests(FaceApiTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["person"]["name"], "Bea")
 
+    def _refused_person(self, person):
+        response = self.merge(person=str(person))
+
+        self.assertEqual(
+            (response.status_code, response.json()),
+            (400, {"person": ["None of these groups is named after this person."]}),
+        )
+        self.assertTrue(FaceCluster.objects.filter(pk=self.bob.pk).exists())
+
+    def test_a_name_none_of_them_carries_is_refused_on_its_field(self):
+        zoe = create_person(owner=self.user, display_name="Zoe")
+        FaceCluster.objects.filter(pk=self.bob.pk).update(person=None)
+
+        self._refused_person(zoe.pk)
+
+        FaceCluster.objects.filter(pk=self.alice.pk).update(person=None)
+
+        self._refused_person(zoe.pk)
+
+
+class MergeOutOfReachNamesTests(FaceApiTestCase):
+    """Clusters named after contacts of a group the user has left read as
+    unnamed: a merge never asks about a name it cannot show."""
+
+    def setUp(self):
+        super().setUp()
+        self.group = Group.objects.create(name="Family")
+        self.ann = create_person(group=self.group, display_name="Ann")
+        self.bea = create_person(group=self.group, display_name="Bea")
+
+    def name(self, alice, bob):
+        FaceCluster.objects.filter(pk=self.alice.pk).update(person=alice)
+        FaceCluster.objects.filter(pk=self.bob.pk).update(person=bob)
+
+    def merge(self, **extra):
+        return self.post(
+            f"{CLUSTERS}/{self.alice.pk}/merge",
+            {"clusters": [str(self.bob.pk)], **extra},
+        )
+
+    def assert_merged(self, response, person):
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(FaceCluster.objects.filter(pk=self.bob.pk).exists())
+        self.alice.refresh_from_db()
+        self.assertEqual(self.alice.person_id, person.pk)
+
+    def test_two_names_out_of_reach_merge_under_the_targets(self):
+        self.name(self.ann, self.bea)
+
+        response = self.merge()
+
+        self.assert_merged(response, self.ann)
+        self.assertIsNone(response.json()["person"])
+
+    def test_a_source_name_out_of_reach_carries_over_to_an_unnamed_target(self):
+        self.name(None, self.bea)
+
+        self.assert_merged(self.merge(), self.bea)
+
+    def test_the_name_the_user_sees_wins(self):
+        zoe = create_person(owner=self.user, display_name="Zoe")
+        self.name(self.ann, zoe)
+
+        response = self.merge()
+
+        self.assert_merged(response, zoe)
+        self.assertEqual(response.json()["person"]["name"], "Zoe")
+
+    def test_asking_for_a_name_out_of_reach_answers_like_an_unknown_one(self):
+        self.name(self.ann, self.bea)
+
+        hidden = self.merge(person=str(self.ann.pk))
+        absent = self.merge(person=str(uuid.uuid4()))
+
+        self.assertEqual(hidden.status_code, 400)
+        self.assertEqual(
+            (hidden.status_code, hidden.content), (absent.status_code, absent.content)
+        )
+
+
+class MergeRejectionsTests(FaceApiTestCase):
+    def test_a_face_taken_out_of_a_merged_cluster_never_joins_the_result(self):
+        face = self.face("bob.png")
+        hide_face(face)
+        merge_clusters(self.alice, [self.bob])
+        unhide_face(face)
+
+        # Even against its own look-alikes, which the merged cluster now holds.
+        assign_faces(self.user.pk, [face.pk])
+
+        face.refresh_from_db()
+        self.assertIsNone(face.cluster_id)
+        self.assertEqual(face.rejected_cluster_id, self.alice.pk)
+
+    def test_a_face_the_user_moved_into_the_target_is_not_rejected_from_it(self):
+        face = self.face("bob.png")
+        reject_face(face)
+        confirm_face(face, self.alice)
+
+        merge_clusters(self.alice, [self.bob])
+
+        face.refresh_from_db()
+        self.assertEqual(face.cluster_id, self.alice.pk)
+        self.assertIsNone(face.rejected_cluster_id)
+
 
 class MergeIntoPersonTests(FaceApiTestCase):
     def test_a_target_taking_a_name_never_puts_that_person_twice_in_a_photo(self):
@@ -380,6 +492,23 @@ class MergeCoverTests(FaceApiTestCase):
         self.assertEqual(response.status_code, 200)
         (card,) = person_cards(user_face_clusters(self.user))
         self.assertEqual(card.cover_cluster.pk, self.bob.pk)
+
+    def test_naming_a_cluster_after_its_own_person_changes_no_cover(self):
+        FaceCluster.objects.filter(pk=self.alice.pk).update(
+            person=self.bea, cover_chosen_at=timezone.now()
+        )
+
+        response = self.client.patch(
+            f"{CLUSTERS}/{self.alice.pk}",
+            {"person": str(self.bea.pk)},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        (card,) = person_cards(user_face_clusters(self.user))
+        self.assertEqual(card.cover_cluster.pk, self.alice.pk)
+        self.bob.refresh_from_db()
+        self.assertIsNone(self.bob.cover_chosen_at)
 
     def test_merging_into_a_person_keeps_their_cover(self):
         FaceCluster.objects.filter(pk=self.bob.pk).update(person=None)

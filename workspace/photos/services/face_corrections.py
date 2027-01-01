@@ -27,6 +27,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import Exists, F, Q
 from django.utils import timezone
 
+from workspace.people.queries import user_persons
+
 from ..models import Face, FaceCluster
 from .face_followups import faces_left, faces_settled, names_changed
 from .face_grouping import refresh_clusters
@@ -52,6 +54,11 @@ class PersonsDiffer(CorrectionError):
     def __init__(self, person_ids):
         super().__init__()
         self.person_ids = sorted(person_ids, key=str)
+
+
+class PersonNotAmongThem(CorrectionError):
+    """The name asked for a merged cluster is carried by none of the clusters
+    to merge, as far as their owner can see."""
 
 
 def same_person_faces(face, cluster):
@@ -80,6 +87,30 @@ def _cover_keeper(clusters, person_id):
     return max(chosen, key=lambda c: c.cover_chosen_at) if chosen else named[0]
 
 
+def _kept_name(clusters, person_id):
+    """The contact the merge of *clusters* (the target first) is named after.
+
+    Only the names their owner can see compete or can be asked for with
+    *person_id*. A link to a contact out of their reach reads as no name: it
+    is kept when nothing else names the clusters, the target's first.
+    """
+    linked = list(
+        dict.fromkeys(c.person_id for c in clusters if c.person_id is not None)
+    )
+    visible = set(
+        user_persons(clusters[0].owner)
+        .filter(pk__in=linked)
+        .values_list("pk", flat=True)
+    )
+    if person_id in visible:
+        return person_id
+    if len(visible) > 1:
+        raise PersonsDiffer(visible)
+    if person_id is not None:
+        raise PersonNotAmongThem
+    return next(iter([*visible, *linked]), None)
+
+
 def merge_clusters(target, sources, *, person_id=None):
     """Move every face of *sources* into *target*, then delete *sources*.
 
@@ -93,15 +124,14 @@ def merge_clusters(target, sources, *, person_id=None):
     cover's face wins its photo over the target's.
 
     When the clusters are named after different people, *person_id* says
-    which one the merged cluster keeps; without it the merge is refused.
+    which one the merged cluster keeps; without it the merge is refused. A
+    name their owner can no longer see is no such conflict (see _kept_name).
+
+    A face the user took out of a source is rejected from *target* from then
+    on, which holds the faces they took it from.
     """
     sources = [cluster for cluster in sources if cluster.pk != target.pk]
-    named = {c.person_id for c in (target, *sources) if c.person_id is not None}
-    if person_id is None and len(named) > 1:
-        raise PersonsDiffer(named)
-    if person_id is not None and person_id not in named:
-        raise PersonsDiffer(named)
-    person_id = person_id if person_id is not None else next(iter(named), None)
+    person_id = _kept_name([target, *sources], person_id)
     keeper = _cover_keeper([target, *sources], person_id)
     cover_id = keeper.cover_id
     merged = {target.pk, *(cluster.pk for cluster in sources)}
@@ -145,6 +175,9 @@ def merge_clusters(target, sources, *, person_id=None):
                 face.cluster = target
                 taken.add(face.file_id)
             face.save(update_fields=["cluster", "assignment"])
+        Face.objects.filter(rejected_cluster__in=sources).exclude(
+            cluster=target
+        ).update(rejected_cluster=target)
         FaceCluster.objects.filter(pk__in=[cluster.pk for cluster in sources]).delete()
         changed = []
         if target.person_id != person_id:

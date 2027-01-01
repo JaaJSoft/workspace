@@ -267,6 +267,20 @@ class ClusterCorrectionTests(FaceApiTestCase):
         )
         self.assertEqual(FaceCluster.objects.get(pk=self.alice.pk).cover_id, before)
 
+    def test_a_patch_refused_for_its_cover_changes_nothing(self):
+        cover = str(self.face("bob.png").pk)
+
+        for is_hidden in (True, False):
+            FaceCluster.objects.filter(pk=self.alice.pk).update(hidden=not is_hidden)
+
+            response = self.patch(
+                f"{CLUSTERS}/{self.alice.pk}", {"is_hidden": is_hidden, "cover": cover}
+            )
+
+            self.assertEqual(response.status_code, 400)
+            self.alice.refresh_from_db()
+            self.assertEqual(self.alice.hidden, not is_hidden)
+
     def test_someone_elses_face_as_cover_answers_like_an_unknown_one(self):
         other = User.objects.create_user(username="eve", password="p")
         opt_in(other)

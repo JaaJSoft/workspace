@@ -20,7 +20,7 @@ from workspace.people.models import Person
 from ..actions import FaceActionRegistry
 from ..models import Face, FaceCluster
 from . import face_corrections, face_people
-from .face_corrections import CorrectionError, PhotoAlreadyInCluster
+from .face_corrections import CorrectionError
 from .face_followups import names_changed
 from .face_grouping import photo_clusters, refresh_clusters
 from .undo_tokens import drop_state, save_state, take_state
@@ -205,13 +205,15 @@ def undo(user, token):
 
     Returns the uuids of the faces that went back. A face that can no longer
     go back (its photo gained another face of that person since) stays where
-    it is.
+    it is - or, when another face of the batch went back to that person in the
+    same photo, is folded into it.
     """
     state = take_state(_UNDO_KIND, user, token)
     saved = {row["uuid"]: row for row in state["faces"]}
     faces = list(Face.objects.filter(owner=user, pk__in=list(saved)))
-    touched = {f.cluster_id for f in faces} - {None}
-    restored = []
+    current = {f.pk: f.cluster_id for f in faces}
+    touched = set(current.values()) - {None}
+    restored, refused = [], []
     with transaction.atomic():
         _recreate_clusters(user, state["clusters"])
         # Every face leaves first: two faces of the batch swapping places
@@ -222,16 +224,15 @@ def undo(user, token):
             face.cluster_id = row["cluster"]
             face.assignment = row["assignment"]
             face.rejected_cluster_id = row["rejected_cluster"]
-            try:
-                with transaction.atomic():
-                    if face.cluster_id is not None and _person_in_photo(face):
-                        raise PhotoAlreadyInCluster
-                    face.save(
-                        update_fields=["cluster", "assignment", "rejected_cluster"]
-                    )
-            except IntegrityError, PhotoAlreadyInCluster:
-                continue
-            restored.append(face.pk)
+            if _put(face):
+                restored.append(face.pk)
+            else:
+                refused.append(face)
+        for face in refused:
+            face.refresh_from_db()
+            face.cluster_id = current[face.pk]
+            if not _put(face):
+                face_corrections.fold_face(face, touched=touched)
         _restore_covers(state["clusters"])
         names_changed(user.pk)
     touched |= {row["uuid"] for row in state["clusters"]}
@@ -239,8 +240,21 @@ def undo(user, token):
     return restored
 
 
+def _put(face):
+    """Save *face* in the cluster it carries; False when its photo already
+    shows that person."""
+    try:
+        with transaction.atomic():
+            if face.cluster_id is not None and _person_in_photo(face):
+                return False
+            face.save(update_fields=["cluster", "assignment", "rejected_cluster"])
+    except IntegrityError:
+        return False
+    return True
+
+
 def _person_in_photo(face):
-    return face.cluster_id in {
+    return str(face.cluster_id) in {
         str(pk) for pk in photo_clusters(face.file_id, exclude_face=face.pk)
     }
 

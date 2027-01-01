@@ -2072,6 +2072,10 @@ msgid "These are named after different people: pick the name to keep."
 msgstr "Ces groupes portent des noms différents : choisissez celui à garder."
 
 #: views/faces.py
+msgid "None of these groups is named after this person."
+msgstr "Aucun de ces groupes ne porte le nom de cette personne."
+
+#: views/faces.py
 msgid "The face is in no group."
 msgstr "Le visage n’est dans aucun groupe."
 

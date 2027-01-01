@@ -58,7 +58,7 @@ def link_cluster(cluster, person):
     with transaction.atomic():
         for face in seen:
             fold_face(face, touched=touched)
-        if person is not None:
+        if person is not None and cluster.person_id != person.pk:
             _pin_person_cover(cluster, person)
         cluster.person = person
         cluster.save(update_fields=["person", "updated_at"])

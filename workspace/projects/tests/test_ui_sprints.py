@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
@@ -107,6 +109,34 @@ class ScrumBoardUiTests(ScrumUiTestCase):
         for i in range(6):
             self.scrum.sprints.create(name=f"Sprint {i}", state=Sprint.State.CLOSED)
         self.assertContains(self.client.get(self.board_url), "Search sprints")
+
+    def _hidden_counts(self):
+        response = self.client.get(self.board_url)
+        return {
+            column["status"].name: column["hidden_count"]
+            for column in response.context["columns"]
+        }
+
+    def test_retention_counts_the_hidden_tasks_of_the_shown_sprint_only(self):
+        self.scrum.done_retention_days = 7
+        self.scrum.save(update_fields=["done_retention_days"])
+        done = self.scrum.statuses.get(name="Done")
+        closed = self.scrum.sprints.create(name="Sprint 1", state=Sprint.State.CLOSED)
+        running = self.scrum.sprints.create(name="Sprint 2", state=Sprint.State.ACTIVE)
+        for sprint, count in ((closed, 3), (running, 1)):
+            for _ in range(count):
+                create_task(
+                    self.scrum, self.admin, title="Old", sprint=sprint, status=done
+                )
+        self.scrum.tasks.update(completed_at=timezone.now() - timedelta(days=10))
+        self.client.force_login(self.member)
+        self.assertEqual(self._hidden_counts()["Done"], 1)
+
+        running.tasks.update(completed_at=timezone.now())
+        self.assertEqual(self._hidden_counts()["Done"], 0)
+
+        running.delete()
+        self.assertEqual(self._hidden_counts()["Done"], 0)
 
     def test_kanban_board_has_no_sprint_bar(self):
         self.client.force_login(self.member)

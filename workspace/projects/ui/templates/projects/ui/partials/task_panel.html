@@ -13,7 +13,7 @@
   data-project-revision="{{ project.page_revision }}"
   data-attachments-url="{% url 'project-task-attachments' panel_task.uuid %}"
   data-comment-count="{{ panel_comment_count }}"
-  data-activity-count="{{ panel_events|length }}"
+  data-activity-count="{{ panel_event_count }}"
 >
   {{ panel_task_data|json_script:"task-panel-data" }}
   {{ epics_data|json_script:"panel-epics-data" }}
@@ -949,7 +949,7 @@
             class="w-3.5 h-3.5 shrink-0 text-base-content/50"
           ></i>
           <span>{% translate "Activity" %}</span>
-          {% if panel_events %}<span class="font-mono font-normal text-base-content/50">{{ panel_events|length }}</span>{% endif %}
+          {% if panel_events %}<span class="font-mono font-normal text-base-content/50">{{ panel_event_count }}</span>{% endif %}
         </button>
       </h3>
       <ul class="divide-y divide-base-200" x-show="sectionsOpen.activity">
@@ -958,6 +958,15 @@
         {% empty %}
           <li class="py-2 text-sm text-base-content/50 italic">{% translate "No activity yet." %}</li>
         {% endfor %}
+        {% if panel_event_count > panel_events|length %}
+          <li class="py-2 text-xs text-base-content/50">
+            {% blocktranslate trimmed count counter=panel_events|length %}
+              Only the latest event is shown.
+            {% plural %}
+              Only the latest {{ counter }} events are shown.
+            {% endblocktranslate %}
+          </li>
+        {% endif %}
       </ul>
     </section>
 

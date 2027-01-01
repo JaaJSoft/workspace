@@ -10,7 +10,7 @@ from workspace.projects.services.analytics import (
     weekly_flow,
 )
 from workspace.projects.services.projects import create_project
-from workspace.projects.services.tasks import create_task, delete_task
+from workspace.projects.services.tasks import create_task, delete_task, move_tasks
 
 from .base import ProjectTestMixin
 
@@ -78,6 +78,20 @@ class WeeklyFlowTests(ProjectTestMixin, TestCase):
         delete_task(task, actor=self.admin)
         rows = weekly_flow(self.project, weeks=4)
         self.assertEqual(rows[-1]["created"], 1)
+
+    def test_a_task_created_in_a_done_column_is_created_and_completed(self):
+        done = self.project.statuses.get(name="Done")
+        create_task(self.project, self.admin, title="Already done", status=done)
+        create_task(self.project, self.admin, title="Open")
+        current = weekly_flow(self.project, weeks=4)[-1]
+        self.assertEqual((current["created"], current["completed"]), (2, 1))
+
+    def test_a_task_moved_to_done_completes_once(self):
+        done = self.project.statuses.get(name="Done")
+        task = create_task(self.project, self.admin, title="Work")
+        move_tasks(self.project, done, [task.uuid])
+        current = weekly_flow(self.project, weeks=4)[-1]
+        self.assertEqual((current["created"], current["completed"]), (1, 1))
 
     def test_a_recompleted_task_counts_once_per_completion(self):
         self._event(TaskEvent.Type.COMPLETED)

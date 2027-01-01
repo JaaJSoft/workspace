@@ -8,8 +8,9 @@ from django.utils import timezone
 from django.utils.html import escapejs
 
 from workspace.files.services import tree
-from workspace.projects.models import Label
+from workspace.projects.models import Label, TaskEvent
 from workspace.projects.services.comments import add_comment
+from workspace.projects.services.events import task_event
 from workspace.projects.services.file_links import link_files
 from workspace.projects.services.links import create_link, delete_link
 from workspace.projects.services.projects import create_project
@@ -156,6 +157,30 @@ class TaskPanelViewTests(SettingsCleanupMixin, ProjectTestMixin, TestCase):
         self.assertIn("time_ago", events[0])
         # Panel activity rows hide the redundant per-row View link.
         self.assertNotContains(resp, ">View</a>")
+
+    def _add_events(self, count):
+        TaskEvent.objects.bulk_create(
+            task_event(self.task, type=TaskEvent.Type.UPDATED) for _ in range(count)
+        )
+
+    def test_activity_count_is_the_total_when_the_list_is_cut(self):
+        self._add_events(24)
+        # Hidden from the reader, so absent from the total too.
+        TaskEvent.objects.bulk_create(
+            [task_event(self.task, type=TaskEvent.Type.LINKED)]
+        )
+        self.client.force_login(self.member)
+        resp = self.client.get(self.url)
+        self.assertEqual(len(resp.context["panel_events"]), 20)
+        self.assertContains(resp, 'data-activity-count="25"')
+        self.assertContains(resp, "Only the latest 20 events are shown.")
+
+    def test_a_list_shown_in_full_is_not_marked_as_cut(self):
+        self._add_events(19)
+        self.client.force_login(self.member)
+        resp = self.client.get(self.url)
+        self.assertContains(resp, 'data-activity-count="20"')
+        self.assertNotContains(resp, "Only the latest")
 
     def test_panel_data_includes_assignee_users(self):
         self.task.assignees.add(self.member)

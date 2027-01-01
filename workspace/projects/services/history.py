@@ -416,29 +416,45 @@ def sprint_velocity(project, limit=10, *, log=None):
     Each sprint is read at the instant it was closed: what was attached and
     done then is what the sprint delivered, and a task reopened or deleted
     afterwards does not take that back. Unfinished work leaves the sprint
-    at close, so nothing completed later can be attributed to it. A sprint
-    closed before the close stamp existed is read as it stands today.
+    at close, so nothing completed later can be attributed to it. A task
+    deleted before the close had left the sprint and does not count.
+
+    A sprint closed before the close stamp existed comes before every
+    stamped one and is read as it stands today. Nothing says whether its
+    deleted tasks went before or after the close, so they keep counting.
     """
-    now = timezone.now()
-    sprints = sorted(
-        project.sprints.filter(state=Sprint.State.CLOSED),
-        key=lambda s: (s.closed_at or now, s.end_date or now.date(), s.created_at),
-    )[-limit:]
+    today = timezone.localdate()
+    closed = list(project.sprints.filter(state=Sprint.State.CLOSED))
+    unstamped = sorted(
+        (s for s in closed if s.closed_at is None),
+        key=lambda s: (s.end_date or today, s.created_at),
+    )
+    stamped = sorted(
+        (s for s in closed if s.closed_at is not None),
+        key=lambda s: (s.closed_at, s.created_at),
+    )
+    sprints = (unstamped + stamped)[-limit:]
     use_estimates = bool(project.estimate_unit)
     replay = _log(project, log).replay()
-    rows = []
-    for sprint in sprints:
-        replay.advance(sprint.closed_at or now + timedelta(days=1))
-        completed = sum(
+    completed = {}
+    # The replay only moves forward, so the sprints read as of today come
+    # last here although they are the oldest.
+    for sprint in sorted(sprints, key=lambda s: s.closed_at is None):
+        if sprint.closed_at is None:
+            replay.finish()
+        else:
+            replay.advance(sprint.closed_at)
+        completed[sprint.pk] = sum(
             (
                 _effort(state, use_estimates)
                 for state in replay.states.values()
                 if state.sprint == sprint.pk
                 and state.category == TaskStatus.Category.DONE
+                and not (state.deleted and sprint.closed_at is not None)
             ),
             0,
         )
-        rows.append({"sprint": sprint, "completed": completed})
+    rows = [{"sprint": s, "completed": completed[s.pk]} for s in sprints]
     for index, row in enumerate(rows):
         window = rows[max(0, index - VELOCITY_WINDOW + 1) : index + 1]
         row["average"] = sum(r["completed"] for r in window) / len(window)

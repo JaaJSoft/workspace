@@ -555,15 +555,63 @@ class SprintVelocityTests(ScrumHistoryTestCase):
         self.assertIsNone(sprint.closed_at)
         self.assertEqual(sprint_velocity(self.scrum)[0]["completed"], 1)
 
+    def _complete_with(self, name, done_tasks):
+        sprint = self._sprint(name, days=2, started_days_ago=1)
+        for _ in range(done_tasks):
+            create_task(
+                self.scrum, self.admin, title="a", sprint=sprint, status=self.done
+            )
+        return complete_sprint(sprint, actor=self.admin)
+
     def test_sprints_are_ordered_by_their_close(self):
-        late = self._sprint("Closed second", days=2, started_days_ago=1)
-        complete_sprint(late, actor=self.admin)
-        early = self._closed_sprint("Closed first", [None], end_days_ago=30)
+        first = self._complete_with("Closed first", 1)
+        second = self._complete_with("Closed second", 1)
+        # The end date is a plan: only the close says which one came first.
+        first.end_date = second.end_date + timedelta(days=10)
+        first.save(update_fields=["end_date"])
         self.assertEqual(
             [r["sprint"].name for r in sprint_velocity(self.scrum)],
-            ["Closed second", "Closed first"],
+            ["Closed first", "Closed second"],
         )
-        self.assertIsNotNone(early)
+
+    def test_sprints_closed_before_the_stamp_existed_come_first(self):
+        self._complete_with("New 1", 3)
+        self._complete_with("New 2", 4)
+        self._closed_sprint("Old 2", [None, None], end_days_ago=14)
+        self._closed_sprint("Old 1", [None], end_days_ago=30)
+        rows = sprint_velocity(self.scrum)
+        self.assertEqual(
+            [(r["sprint"].name, r["completed"]) for r in rows],
+            [("Old 1", 1), ("Old 2", 2), ("New 1", 3), ("New 2", 4)],
+        )
+        self.assertEqual(velocity_summary(rows)["last"], 4)
+        self.assertEqual(velocity_summary(rows)["average"], 3)
+
+    def test_limit_drops_the_sprints_closed_before_the_stamp_first(self):
+        self._closed_sprint("Old", [None], end_days_ago=30)
+        self._complete_with("New 1", 1)
+        self._complete_with("New 2", 1)
+        rows = sprint_velocity(self.scrum, limit=2)
+        self.assertEqual([r["sprint"].name for r in rows], ["New 1", "New 2"])
+
+    def test_a_stamped_sprint_is_not_read_as_of_today_after_an_unstamped_one(self):
+        self._closed_sprint("Old", [None], end_days_ago=30)
+        new = self._complete_with("New", 1)
+        move_tasks(self.scrum, self.todo, [new.tasks.get().uuid])
+        self.assertEqual([r["completed"] for r in sprint_velocity(self.scrum)], [1, 1])
+
+    def test_a_done_task_deleted_before_the_close_does_not_count(self):
+        sprint = self._sprint("S1", days=2, started_days_ago=1)
+        _kept, doomed, later = (
+            create_task(
+                self.scrum, self.admin, title=title, sprint=sprint, status=self.done
+            )
+            for title in ("kept", "doomed", "deleted after the close")
+        )
+        delete_task(doomed, actor=self.admin)
+        complete_sprint(sprint, actor=self.admin)
+        delete_task(later, actor=self.admin)
+        self.assertEqual(sprint_velocity(self.scrum)[0]["completed"], 2)
 
     def test_a_task_carried_over_at_close_counts_for_neither_sprint(self):
         first = self._sprint("S1", days=2, started_days_ago=1)

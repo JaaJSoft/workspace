@@ -1,6 +1,6 @@
 from datetime import datetime, time, timedelta
 
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.db.models.functions import TruncWeek
 from django.utils import timezone
 from django.utils.translation import gettext
@@ -25,6 +25,9 @@ def weekly_flow(project, weeks=DEFAULT_WEEKS):
     partial week. Quiet weeks are filled with zeros: dropping them would
     compress the x-axis and misrepresent the trend.
 
+    A task created straight in a done column is completed by its creation:
+    the log holds no separate completion for it.
+
     A task completed, reopened and completed again counts once per
     completion. Deduplicating with Count(task_id, distinct=True) would
     instead drop every deleted task, since TaskEvent.task is SET_NULL.
@@ -39,13 +42,24 @@ def weekly_flow(project, weeks=DEFAULT_WEEKS):
             created_at__gte=starts[0],
         )
         .annotate(week=TruncWeek("created_at", tzinfo=tz))
-        .values("week", "type")
-        .annotate(n=Count("uuid"))
+        .values("week")
+        .annotate(
+            created=Count("uuid", filter=Q(type=TaskEvent.Type.CREATED)),
+            completed=Count(
+                "uuid",
+                filter=Q(type=TaskEvent.Type.COMPLETED)
+                | Q(
+                    type=TaskEvent.Type.CREATED,
+                    to_category=TaskStatus.Category.DONE,
+                ),
+            ),
+        )
     )
     for row in rows:
         bucket = counts.get(_as_date(row["week"]))
         if bucket is not None:
-            bucket[row["type"]] += row["n"]
+            bucket["created"] += row["created"]
+            bucket["completed"] += row["completed"]
     return [{"week_start": start.date(), **counts[start.date()]} for start in starts]
 
 

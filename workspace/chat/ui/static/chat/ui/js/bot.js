@@ -19,6 +19,11 @@ window.chatBotMixin = function chatBotMixin() {
 
     // Draft for the optional "Agent mode" section of the bot picker.
     botGoalDraft: { enabled: false, goal: '', title: '', first_check_at: '', deadline: '' },
+    // Why the picker came back after an assistant was picked.
+    botPickerError: '',
+    // { botId, conversation } whose goal was refused: picking the assistant
+    // again goes on in it rather than leave it behind empty.
+    _goalRetry: null,
 
     // Full editor for an existing goal - the mission brief the agent reads at
     // every check-in, plus the schedule and its working notes.
@@ -65,17 +70,29 @@ window.chatBotMixin = function chatBotMixin() {
 
     async startBotConversation(bot) {
       this.showBotPicker = false;
-      try {
-        const conv = await window.chatAssistants.start(bot);
-        if (!this.conversations.find(c => c.uuid === conv.uuid)) {
-          this.conversations.unshift(conv);
-          this.refreshConversationList();
+      this.botPickerError = '';
+      let conv = this._goalRetry?.botId === bot.id ? this._goalRetry.conversation : null;
+      if (!conv) {
+        try {
+          conv = await window.chatAssistants.start(bot);
+        } catch (e) {
+          console.error('Failed to start bot conversation', e);
+          await this._reopenBotPicker(e.response, gettext('Could not start the conversation.'));
+          return;
         }
-        await this._createDraftGoal(conv);
-        await this.selectConversation(conv);
-      } catch (e) {
-        console.error('Failed to start bot conversation', e);
       }
+      if (!this.conversations.find(c => c.uuid === conv.uuid)) {
+        this.conversations.unshift(conv);
+        this.refreshConversationList();
+      }
+      await this._createDraftGoal(conv, bot);
+      await this.selectConversation(conv);
+    },
+
+    // Brings the picker back with what was typed in it, and why.
+    async _reopenBotPicker(resp, failed) {
+      this.botPickerError = await window.apiErrorFrom(resp, failed);
+      this.showBotPicker = true;
     },
 
     // The datetime-local inputs hold wall-clock times in the user's
@@ -105,13 +122,14 @@ window.chatBotMixin = function chatBotMixin() {
       return payload;
     },
 
-    async _createDraftGoal(conv) {
+    async _createDraftGoal(conv, bot) {
       if (!this.botGoalDraft.enabled || !this.botGoalDraft.goal.trim()) {
         this.resetBotGoalDraft();
         return;
       }
+      let resp = null;
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${conv.uuid}/goals`, {
+        resp = await fetch(`/api/v1/chat/conversations/${conv.uuid}/goals`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -120,15 +138,27 @@ window.chatBotMixin = function chatBotMixin() {
           credentials: 'same-origin',
           body: JSON.stringify(this._goalDraftPayload()),
         });
-        if (!resp.ok) throw new Error(`Goal creation failed (${resp.status})`);
       } catch (e) {
         console.error('Failed to create agent goal', e);
       }
-      this.resetBotGoalDraft();
+      if (resp?.ok) {
+        this.resetBotGoalDraft();
+        return;
+      }
+      this._goalRetry = { botId: bot.id, conversation: conv };
+      await this._reopenBotPicker(resp, gettext('Could not create the goal.'));
     },
 
     resetBotGoalDraft() {
       this.botGoalDraft = { enabled: false, goal: '', title: '', first_check_at: '', deadline: '' };
+      this.botPickerError = '';
+      this._goalRetry = null;
+    },
+
+    // Every way out of the picker other than picking an assistant.
+    closeBotPicker() {
+      this.showBotPicker = false;
+      this.resetBotGoalDraft();
     },
 
     // Bots only answer in a direct conversation, so a group never shows the

@@ -153,6 +153,10 @@
         />
       </div>
 
+      <div x-show="newConvError" x-cloak>
+        <inline-alert type="error"><span x-text="newConvError"></span></inline-alert>
+      </div>
+
       <!-- Actions -->
       <div class="flex justify-end gap-2 pt-1">
         <button

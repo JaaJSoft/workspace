@@ -232,9 +232,7 @@
   <div x-show="notesListFailed()" x-cloak class="empty-state" role="alert">
     <i data-lucide="circle-alert" class="empty-state-icon"></i>
     <p x-text="notesError"></p>
-    <button type="button" class="btn btn-sm" @click="refreshNotes()">
-      {% translate "Retry" %}
-    </button>
+    <button type="button" class="btn btn-sm" @click="refreshNotes()">{% translate "Retry" %}</button>
   </div>
   <!-- Skeleton loading -->
   <template x-if="loadingNotes">

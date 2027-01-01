@@ -1561,6 +1561,15 @@ Outside a check-in, do not use this tool: you are already talking to the user, j
         message = args.message.strip()
         if not message:
             raise ToolError("message is required")
+        # Taken out as it refuses: a second message goes as it is.
+        is_repeat = context.get("is_repeat")
+        if is_repeat and is_repeat(message):
+            del context["is_repeat"]
+            raise ToolError(
+                "it repeats itself, or what you already told the user. When "
+                "nothing is new, send nothing. Otherwise write only what is new. "
+                "Send these exact words again only if they were asked for."
+            )
         context.setdefault("agent_messages", []).append(message)
         return (
             "Message queued — it will be delivered to the user at the end "

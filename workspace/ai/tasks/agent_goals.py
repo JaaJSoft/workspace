@@ -1,6 +1,7 @@
 """Autonomous agent goal Celery tasks (dispatcher + check-in worker)."""
 
 import logging
+from functools import partial
 
 from celery import shared_task
 from django.utils import timezone
@@ -12,6 +13,7 @@ from workspace.ai.services.bot_runs import produced_media, run_bot
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
 from workspace.ai.services.conversation_history import (
     build_conversation_history,
+    repeats_history,
     unprompted_run_note,
 )
 from workspace.ai.services.reasoning import effort_for
@@ -257,13 +259,17 @@ def run_agent_goal_check(self, goal_id: str, claim_token: str):
     try:
         # agent_checkin marks the run for send_user_message, which refuses to
         # queue outside a check-in (in normal chat the reply IS the message).
+        # It is what checks the message: the final text is no message here.
         run = run_bot(
             bot_profile,
             human_user,
             bot_user,
             str(conversation.pk),
             messages,
-            context={"agent_checkin": True},
+            context={
+                "agent_checkin": True,
+                "is_repeat": partial(repeats_history, history.window, bot_user.id),
+            },
             expects_answer=False,
             reasoning_effort=effort,
         )

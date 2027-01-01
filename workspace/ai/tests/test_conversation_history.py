@@ -1,4 +1,5 @@
 import base64
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -964,17 +965,28 @@ class RepeatedMessagesTests(TestCase):
 
         self.assertEqual(self._said(), [f"{self.WALK}\n{self.DINNER}"])
 
-    def test_a_message_that_used_tools_is_kept(self):
-        def round_of(*tool_calls):
-            return [{"tool_calls": list(tool_calls), "thinking": "hm", "results": []}]
+    def test_what_the_tools_of_a_repeated_message_did_is_kept(self):
+        def called(call_id, name, **arguments):
+            function = {"name": name, "arguments": json.dumps(arguments)}
+            return {"id": call_id, "function": function}
 
-        call = {"id": "c1", "function": {"name": "get_weather", "arguments": "{}"}}
+        check_in = [
+            {
+                "tool_calls": [
+                    called("c1", "get_weather"),
+                    called("c2", "send_user_message", message=self.WALK),
+                ],
+                "results": [
+                    {"tool_call_id": "c1", "content": "sunny"},
+                    {"tool_call_id": "c2", "content": "queued"},
+                ],
+            },
+            {"tool_calls": [], "thinking": "hm", "results": []},
+        ]
         self._post(self.bot_user, self.WALK)
-        self._post(self.bot_user, self.WALK, tool_data=round_of(call))
-        # Reasoning alone is no tool.
-        self._post(self.bot_user, self.WALK, tool_data=round_of())
+        self._post(self.bot_user, self.WALK, tool_data=check_in)
 
-        self.assertEqual(self._said(), [self.WALK, "get_weather", self.WALK])
+        self.assertEqual(self._said(), [self.WALK, "get_weather", "sunny"])
 
     def test_a_message_about_to_be_sent_is_held_to_the_same(self):
         self._post(self.bot_user, self.WALK)

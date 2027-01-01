@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 GAP_NOTE_MIN = timedelta(hours=1)
 # Characters of a bot message quoted back on the header of a reply to it.
 QUOTE_LEN = 80
+# The tool a goal check-in speaks through: its argument is the posted message.
+MESSAGE_TOOL = "send_user_message"
 
 
 class ConversationHistory(NamedTuple):
@@ -604,19 +606,24 @@ def _unread_last(newest_first):
     return [*unread, *latest, *earlier[len(unread) :]]
 
 
-def _used_tools(msg):
-    """Whether *msg* took a tool call: reasoning alone leaves a round too."""
-    return isinstance(msg.tool_data, list) and any(
-        td_round.get("tool_calls") for td_round in msg.tool_data
-    )
+def _without_message_calls(td_round):
+    """*td_round* without the calls whose argument is the message itself."""
+    calls = [
+        tc
+        for tc in td_round.get("tool_calls") or []
+        if (tc.get("function") or {}).get("name") != MESSAGE_TOOL
+    ]
+    kept = {tc.get("id") for tc in calls}
+    results = [tr for tr in td_round.get("results", []) if tr["tool_call_id"] in kept]
+    return {**td_round, "tool_calls": calls, "results": results}
 
 
 def _repeated_messages(newest_first, bot_user_id, att_cache):
     """The uuids of the bot's messages that only repeat its earlier ones.
 
     The model is told of each, and not shown its text: reading it again is
-    what makes it write it again. One that used tools or carries a file says
-    more than its text, and is kept.
+    what makes it write it again. What its tools did is still shown. One that
+    carries a file says more than its text, and is kept.
     """
     repeated = set()
     # What the bot wrote so far, and since somebody last wrote to it: the
@@ -628,10 +635,8 @@ def _repeated_messages(newest_first, bot_user_id, att_cache):
                 unanswered = []
             continue
         body = without_loops(msg.body)
-        if (
-            not _used_tools(msg)
-            and not att_cache.get(msg.uuid)
-            and (is_copy(body, own) or says_again(body, unanswered))
+        if not att_cache.get(msg.uuid) and (
+            is_copy(body, own) or says_again(body, unanswered)
         ):
             repeated.add(msg.uuid)
         own.append(body)
@@ -744,8 +749,6 @@ def build_conversation_history(
                 )
             ),
         )
-        if left_out:
-            continue
 
         media_parts, video_descriptions, caption_notes = [], [], []
         if vision:
@@ -763,6 +766,8 @@ def build_conversation_history(
         if is_bot and msg.tool_data:
             budget = _replay_budget(tool_turn_age.get(msg.uuid, 0))
             for td_round in msg.tool_data:
+                if left_out:
+                    td_round = _without_message_calls(td_round)
                 tool_calls = td_round.get("tool_calls")
                 if not tool_calls:
                     # Tool-less rounds only carry thinking for the UI
@@ -780,6 +785,9 @@ def build_conversation_history(
                 results = _replay_results(td_round, budget)
                 replayed_tool_chars += sum(len(result.content) for result in results)
                 send(history, *results)
+
+        if left_out:
+            continue
 
         if video_descriptions:
             # Attach the video metadata as a `user` message (not `system`):

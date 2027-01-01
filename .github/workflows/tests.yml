@@ -419,7 +419,7 @@ jobs:
     # only drives the browser build it was released with. core's
     # test_ci_workflow pins the two together, and the runner to the image.
     container:
-      image: mcr.microsoft.com/playwright/python:v1.66.0-noble
+      image: mcr.microsoft.com/playwright/python:v1.66.1-noble
     name: E2E (${{ matrix.module }}${{ matrix.files && format(', {0}', matrix.files) }})
     timeout-minutes: 15
     strategy:

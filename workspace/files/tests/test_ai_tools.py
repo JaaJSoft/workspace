@@ -1,3 +1,4 @@
+import io
 import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from django.core.files.base import ContentFile
 from django.db import DatabaseError
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from PIL import Image
 from pydantic import ValidationError
 
 from workspace.ai.services.confirmation import APPROVING_OPTION
@@ -23,7 +25,6 @@ from workspace.files.ai_tools import (
 )
 from workspace.files.models import File, FileScan, FileShare
 from workspace.files.services import tree
-from workspace.files.services.content_reading import read_image_content
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.shortcuts import create_shortcut
 from workspace.files.services.trash import trash_item
@@ -227,18 +228,59 @@ class ReadFileToolTests(TestCase):
 
         self.assertEqual(result.content[0].media_type, "image/jpeg")
 
-    def test_an_svg_is_not_read_as_far_as_a_photo_to_convert(self):
-        # It is refused past a megabyte: the rest would be read for nothing.
-        svg = File(
-            name="plan.svg",
-            node_type=File.NodeType.FILE,
-            mime_type="image/svg+xml",
-            content=ContentFile(b"<svg>" + b" " * 200, name="plan.svg"),
-        )
-        with patch("workspace.files.services.content_reading.IMAGE_MAX_BYTES", 100):
-            raw, _ = read_image_content(svg)
+    def test_an_image_too_heavy_to_send_is_handed_over_whole_and_smaller(self):
+        # Cut at the limit, it would show its top only, or fail the request.
+        buffer = io.BytesIO()
+        Image.effect_noise((3000, 1500), 80).save(buffer, format="PNG")
+        payload = buffer.getvalue()
 
-        self.assertEqual(len(raw), 100)
+        with patch("workspace.files.services.content_reading.IMAGE_MAX_BYTES", 1000):
+            (image,) = self._read("scan.png", "image/png", payload).content
+
+        self.assertEqual(image.media_type, "image/jpeg")
+        with Image.open(io.BytesIO(image.data)) as shown:
+            shown.load()
+            self.assertEqual(shown.size, (2048, 1024))
+
+    def test_an_image_under_the_limit_is_handed_over_as_it_is(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (64, 48)).save(buffer, format="PNG")
+
+        (image,) = self._read("dot.png", "image/png", buffer.getvalue()).content
+
+        self.assertEqual(image.data, buffer.getvalue())
+
+    def test_an_image_too_large_to_scale_down_is_refused_as_such(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (64, 48)).save(buffer, format="PNG")
+        png = buffer.getvalue()
+        reading = "workspace.files.services.content_reading"
+        for limit, name, mime, payload in (
+            (f"{reading}.DRAWN_IMAGE_MAX_BYTES", "a.png", "image/png", png),
+            (f"{reading}.DRAWN_IMAGE_MAX_BYTES", "a.dng", "image/x-adobe-dng", png),
+            (
+                "workspace.ai.services.vision.SVG_MAX_BYTES",
+                "a.svg",
+                "image/svg+xml",
+                png,
+            ),
+        ):
+            with (
+                self.subTest(name=name),
+                patch(limit, 10),
+                self.assertRaises(ToolError) as caught,
+            ):
+                self._read(name, mime, payload)
+            self.assertIn("too large", caught.exception.reason)
+
+        # Light enough, with more pixels than may be decoded.
+        with (
+            patch(f"{reading}.IMAGE_MAX_BYTES", 10),
+            patch("workspace.files.services.ai_edits.DOWNLOAD_MAX_PIXELS", 10),
+            self.assertRaises(ToolError) as caught,
+        ):
+            self._read("b.png", "image/png", png)
+        self.assertIn("too large", caught.exception.reason)
 
     def test_an_svg_that_cannot_be_drawn_is_a_failure_of_the_call_alone(self):
         with self.assertRaises(ToolError) as caught:

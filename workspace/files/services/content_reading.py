@@ -17,16 +17,26 @@ def read_text_content(file_obj, *, max_bytes=32_768):
     return file_text(file_obj, max_chars=max_bytes) or None
 
 
-# The most of an image that is read: of one a model is sent as it is, and of
-# one it is sent a smaller picture of, a camera RAW weighing tens of megabytes.
-# An SVG is drawn too, but only when it is far smaller than either.
+# The largest image a model is sent as it is, and the largest one it is sent a
+# smaller picture of: a camera RAW weighs tens of megabytes.
 IMAGE_MAX_BYTES = 10 * 1024 * 1024
 DRAWN_IMAGE_MAX_BYTES = 100 * 1024 * 1024
 
 
+class ImageTooLarge(ValueError):
+    """The image is too large for a model to be shown even a smaller picture."""
+
+
 def read_image_content(file_obj):
-    """Read and return the raw bytes of an image file, for a model."""
-    from workspace.ai.services.vision import is_drawn_for_models
+    """``(bytes, mime type)`` of an image file, for a model, or ``(None, None)``
+    when it is no image that can be read.
+
+    Always a whole picture: one too heavy to be sent as it is comes back scaled
+    down, and one too heavy for that raises ImageTooLarge.
+    """
+    from workspace.ai.services.vision import SVG_MAX_BYTES, is_drawn_for_models
+
+    from .ai_edits import PictureTooLarge, UnreadablePicture, compact_picture
 
     if file_obj.node_type != File.NodeType.FILE:
         return None, None
@@ -35,12 +45,19 @@ def read_image_content(file_obj):
     mime = file_obj.mime_type or ""
     if not mime.startswith("image/"):
         return None, None
-    max_bytes = IMAGE_MAX_BYTES
-    if is_drawn_for_models(mime) and mime != SVG_MIME_TYPE:
-        max_bytes = DRAWN_IMAGE_MAX_BYTES
+    max_bytes = SVG_MAX_BYTES if mime == SVG_MIME_TYPE else DRAWN_IMAGE_MAX_BYTES
     try:
         with file_obj.content.open("rb") as fh:
-            raw = fh.read(max_bytes)
-        return raw, mime
+            if fh.size > max_bytes:
+                raise ImageTooLarge
+            raw = fh.read()
     except OSError:
+        return None, None
+    if is_drawn_for_models(mime) or len(raw) <= IMAGE_MAX_BYTES:
+        return raw, mime
+    try:
+        return compact_picture(raw)
+    except PictureTooLarge:
+        raise ImageTooLarge from None
+    except UnreadablePicture:
         return None, None

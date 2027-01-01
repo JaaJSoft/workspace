@@ -1323,7 +1323,7 @@ IMPORTANT: Always call list_agent_goals first — update the existing goal inste
                 f"{days_ago} day(s) ago"
             )
             if g.outcome:
-                line += f"\n  Outcome: {g.outcome[:300]}"
+                line += f"\n  Outcome: {g.outcome}"
             lines.append(line)
         return lines
 
@@ -1381,15 +1381,15 @@ autonomously."""
                     f"{g.deadline.astimezone(user_tz).strftime('%Y-%m-%d %H:%M')}"
                     f"{overdue}"
                 )
-            line += f"\n  Objective: {g.goal[:200]}"
+            line += f"\n  Objective: {g.goal}"
             if g.success_criteria:
-                line += f"\n  Definition of done: {g.success_criteria[:200]}"
+                line += f"\n  Definition of done: {g.success_criteria}"
             if g.constraints:
-                line += f"\n  Constraints: {g.constraints[:200]}"
+                line += f"\n  Constraints: {g.constraints}"
             if g.reporting:
-                line += f"\n  Report to the user: {g.reporting[:200]}"
+                line += f"\n  Report to the user: {g.reporting}"
             if g.notes:
-                line += f"\n  Notes: {g.notes[:300]}"
+                line += f"\n  Notes: {g.notes}"
             lines.append(line)
 
         return f"Goals ({len(lines)}):\n" + "\n".join(lines) + closed_block
@@ -1405,7 +1405,8 @@ autonomously."""
     ) -> str:
         """Update one of your long-term goals: rewrite your private working notes, set your \
 next check-in time, change the deadline, record what the user asks of the mission (definition \
-of done, constraints, when to report), or pause/resume it. During an autonomous check-in, \
+of done, constraints, when to report), or pause/resume it. A text you give replaces the previous \
+one whole: start from what list_agent_goals returns, and keep what still holds. During an autonomous check-in, \
 ALWAYS call this to save your updated notes and choose your next check-in time."""
         user, bot, conversation_id, context = (
             ctx.deps.user,

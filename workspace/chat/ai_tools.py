@@ -77,7 +77,8 @@ def _format_message(msg, user_tz):
     author = f"[Bot] {name}" if hasattr(msg.author, "bot_profile") else name
 
     body = msg.body
-    if len(body) > READ_MAX_BODY_CHARS:
+    truncated = len(body) > READ_MAX_BODY_CHARS
+    if truncated:
         body = body[:READ_MAX_BODY_CHARS] + "…"
     markers = [f"[attachment: {a.original_name}]" for a in msg.attachments.all()]
     if markers:
@@ -87,6 +88,7 @@ def _format_message(msg, user_tz):
         "timestamp": msg.created_at.astimezone(user_tz).strftime("%Y-%m-%d %H:%M"),
         "author": author,
         "body": body,
+        **({"truncated": True} if truncated else {}),
     }
 
 
@@ -302,18 +304,31 @@ The summary covers the older messages only — read_conversation gives you the r
                 f"could not summarize this conversation — {result['error']}"
             )
 
-        # Nothing was ever summarised because the conversation is short enough
-        # to be read in full: hand back the transcript rather than billing a
-        # model call for a handful of messages.
+        # Nothing was ever summarised because the conversation has few
+        # messages: hand back the transcript rather than billing a model call
+        # for a handful of them. Few is not short, so what the transcript
+        # leaves out is said.
         entries, older_omitted = _read_transcript(
             args.conversation_id, get_user_timezone(user), READ_MAX_MESSAGES
         )
         if not entries:
             return "This conversation has no messages yet."
+        missing = []
+        if older_omitted:
+            missing.append("the oldest messages did not fit and are missing")
+        if any(entry.get("truncated") for entry in entries):
+            missing.append('the messages marked "truncated" are cut')
+        if missing:
+            note = (
+                "No summary exists. These are the most recent messages, not the "
+                f"whole conversation: {', and '.join(missing)}. Say so to the user."
+            )
+        else:
+            note = "Short conversation — here it is in full instead of a summary."
         return json.dumps(
             {
                 "conversation": title,
-                "note": "Short conversation — here it is in full instead of a summary.",
+                "note": note,
                 "messages": entries,
                 "older_messages_omitted": older_omitted,
             },

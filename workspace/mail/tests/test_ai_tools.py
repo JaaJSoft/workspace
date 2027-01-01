@@ -6,7 +6,9 @@ from django.core.cache import cache
 from django.test import TestCase
 
 from workspace.ai.tests.agents import tool_context
+from workspace.ai.tool_registry import ToolError
 from workspace.mail.ai_tools import (
+    READ_MAX_CHARS,
     ListMailAccountScopedParams,
     MailToolProvider,
     ReadEmailParams,
@@ -17,7 +19,7 @@ from workspace.users.services.settings import set_setting
 User = get_user_model()
 
 
-class ReadEmailTimezoneTests(TestCase):
+class ReadEmailTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="tzmail", password="pw")
         self.account = MailAccount.objects.create(
@@ -53,6 +55,45 @@ class ReadEmailTimezoneTests(TestCase):
             tool_context(user=self.user), ReadEmailParams(uuid=str(msg.uuid))
         )
         self.assertIn("Date: 2026-02-01 00:30", result)
+
+    def _read(self, body, **args):
+        msg, _ = MailMessage.objects.update_or_create(
+            account=self.account,
+            folder=self.inbox,
+            imap_uid=2,
+            defaults={"subject": "Contract", "body_text": body},
+        )
+        return MailToolProvider().read_email(
+            tool_context(user=self.user), ReadEmailParams(uuid=msg.uuid, **args)
+        )
+
+    def test_a_body_that_fits_is_returned_whole_without_a_note(self):
+        body = "a" * (READ_MAX_CHARS - 4) + " end"
+
+        result = self._read(body)
+
+        self.assertTrue(result.endswith("\n\n" + body))
+        self.assertNotIn("Truncated", result)
+
+    def test_a_longer_body_says_it_is_cut_and_reads_on_from_the_offset(self):
+        first, rest = "a" * READ_MAX_CHARS, "the clause at the end"
+
+        result = self._read(first + rest)
+
+        self.assertTrue(result.endswith("\n\n" + first))
+        self.assertIn(f"of {len(first + rest)} are shown", result)
+        self.assertIn(f"offset={READ_MAX_CHARS}", result)
+
+        result = self._read(first + rest, offset=READ_MAX_CHARS)
+
+        self.assertTrue(result.endswith("\n\n" + rest))
+        self.assertNotIn("Truncated", result)
+
+    def test_an_offset_past_the_end_is_refused_with_the_length(self):
+        with self.assertRaises(ToolError) as caught:
+            self._read("short", offset=5)
+
+        self.assertIn("5 characters long", caught.exception.reason)
 
 
 class ListFoldersMergeTests(TestCase):

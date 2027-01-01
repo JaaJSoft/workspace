@@ -3,11 +3,13 @@ import json
 import tempfile
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
+from pydantic import ValidationError
 
 from workspace.ai.models import BotProfile
 from workspace.ai.services.confirmation import (
@@ -20,6 +22,7 @@ from workspace.ai.tests.confirmations import answer
 from workspace.ai.tool_registry import ToolError
 from workspace.mail import tasks as mail_tasks
 from workspace.mail.ai_tools import (
+    BODY_MAX_CHARS,
     SEND_ACTION,
     DraftEmailParams,
     MailToolProvider,
@@ -105,6 +108,22 @@ class MailComposeToolsTestCase(TestCase):
         """Call the tool, and run the save it queues as a worker would."""
         with self.captureOnCommitCallbacks(execute=True):
             return tool(tool_context(user=self.user, bot=bot), params)
+
+
+class BodyLengthTests(SimpleTestCase):
+    """A body over the limit is refused, never cut and reported as written."""
+
+    def test_an_over_long_body_is_refused_with_the_limit(self):
+        for params, others in (
+            (DraftEmailParams, {"to": ["alice@example.com"], "subject": "Hi"}),
+            (ReplyToEmailParams, {"uuid": uuid4()}),
+            (SendEmailParams, {"to": ["alice@example.com"]}),
+        ):
+            with self.subTest(params=params.__name__):
+                longest = "x" * BODY_MAX_CHARS
+                self.assertEqual(params(body=longest, **others).body, longest)
+                with self.assertRaisesMessage(ValidationError, str(BODY_MAX_CHARS)):
+                    params(body=longest + "x", **others)
 
 
 class DraftEmailTests(MailComposeToolsTestCase):

@@ -1036,6 +1036,26 @@ class AgentGoalToolTests(TestCase):
         self.assertIn("Budget under 900 euros.", result)
         self.assertIn("Only for visits worth booking.", result)
 
+    def test_list_goals_gives_every_text_whole(self):
+        # update_agent_goal replaces these fields, so a bot that rewrites one
+        # from a cut copy loses the rest for good.
+        fields = ("goal", "success_criteria", "constraints", "reporting", "notes")
+        texts = {
+            field: f"{field} " + "x" * 3000 + f" end of {field}" for field in fields
+        }
+        self._goal(**texts)
+        outcome = "Visited. " + "y" * 3000 + " end of outcome"
+        self._goal(
+            status=AgentGoal.Status.COMPLETED,
+            outcome=outcome,
+            closed_at=timezone.now() - timedelta(days=1),
+        )
+
+        result = self._call("list_agent_goals")
+
+        for text in (*texts.values(), outcome):
+            self.assertIn(text, result)
+
     def test_list_goals_includes_recently_closed_with_date(self):
         self._goal(
             title="Finished goal",

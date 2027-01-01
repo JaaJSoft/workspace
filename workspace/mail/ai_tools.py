@@ -40,6 +40,9 @@ SEND_ACTION = "mail.send"
 # looping on its own output would otherwise APPEND megabytes to Drafts.
 BODY_MAX_CHARS = 20000
 
+# How much of a message's text one read_email call returns.
+READ_MAX_CHARS = 20000
+
 
 def _resolve_account(user, hint):
     """Return ``(account, error)`` for the identity a tool should act as.
@@ -153,6 +156,14 @@ class ReadEmailParams(BaseModel):
     # tool-call boundary, before reaching ``filter(uuid=...)`` which would
     # otherwise raise ValidationError -> 500.
     uuid: uuid_mod.UUID = Field(description="The UUID of the email message to read.")
+    offset: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Where in the body to start reading, in characters. Only for the "
+            "rest of a long email, with the offset the previous call gave."
+        ),
+    )
 
 
 class SearchEmailsParams(BaseModel):
@@ -175,7 +186,9 @@ class DraftEmailParams(BaseModel):
         min_length=1, description="Recipient email addresses, at least one."
     )
     subject: str = Field(description="Subject line of the message.")
-    body: str = Field(description="Plain-text body of the message.")
+    body: str = Field(
+        max_length=BODY_MAX_CHARS, description="Plain-text body of the message."
+    )
     cc: list[str] = Field(default_factory=list, description="Carbon-copy recipients.")
     bcc: list[str] = Field(
         default_factory=list, description="Blind carbon-copy recipients."
@@ -194,10 +207,11 @@ class ReplyToEmailParams(BaseModel):
         description="UUID of the message being answered, as returned by search_emails."
     )
     body: str = Field(
+        max_length=BODY_MAX_CHARS,
         description=(
             "What to say, in plain text. The quoted original is appended "
             "automatically — do not repeat it."
-        )
+        ),
     )
     reply_all: bool = Field(
         default=False,
@@ -210,7 +224,11 @@ class SendEmailParams(BaseModel):
         default_factory=list, description="Recipient email addresses, at least one."
     )
     subject: str = Field(default="", description="Subject line of the message.")
-    body: str = Field(default="", description="Plain-text body of the message.")
+    body: str = Field(
+        default="",
+        max_length=BODY_MAX_CHARS,
+        description="Plain-text body of the message.",
+    )
     cc: list[str] = Field(default_factory=list, description="Carbon-copy recipients.")
     bcc: list[str] = Field(
         default_factory=list, description="Blind carbon-copy recipients."
@@ -277,7 +295,8 @@ class MailToolProvider(ToolProvider):
         concurrent=True,
     )
     def read_email(self, ctx: RunContext[ToolDeps], args: ReadEmailParams) -> str:
-        """Read the full content of an email by its UUID: subject, sender, recipients, date, and body text. \
+        """Read an email by its UUID: subject, sender, recipients, date, and body text. \
+A body too long for one call is cut, and says so with the offset to read on from. \
 Call this after finding an email via search_emails to get its complete content, \
 or when the user asks to read, open, or see the details of a specific email."""
         user = ctx.deps.user
@@ -318,9 +337,24 @@ or when the user asks to read, open, or see the details of a specific email."""
         parts.append(f"Folder: {canonical_folder(msg.folder).display_name}")
         if msg.has_attachments:
             parts.append("Attachments: yes")
-        parts.append("")
         body = msg.body_text or msg.snippet or "(no content)"
-        parts.append(body[:3000])
+        start, end = args.offset, args.offset + READ_MAX_CHARS
+        if start >= len(body):
+            raise ToolError(
+                f"offset {start} is past the end of this email, whose body is "
+                f"{len(body)} characters long."
+            )
+        if end < len(body):
+            parts.append(
+                f"Truncated: characters {start} to {end} of {len(body)} are shown. "
+                f"Call read_email again with offset={end} to read on."
+            )
+        elif start:
+            parts.append(
+                f"End of the body: characters {start} to {len(body)} are shown."
+            )
+        parts.append("")
+        parts.append(body[start:end])
         return "\n".join(parts)
 
     @tool(
@@ -476,7 +510,7 @@ Use reply_to_email instead when answering an existing message, so the reply thre
             account,
             to=to,
             subject=args.subject.strip(),
-            body_text=args.body[:BODY_MAX_CHARS],
+            body_text=args.body,
             cc=cc,
             bcc=bcc,
         )
@@ -504,7 +538,7 @@ Call read_email first when you need the content you are answering."""
             message,
             user,
             reply_all=args.reply_all,
-            body=args.body[:BODY_MAX_CHARS],
+            body=args.body,
         )
         if not reply.to:
             return (
@@ -570,7 +604,7 @@ and a sent email cannot be recalled."""
             return error
 
         subject = args.subject.strip()
-        body = args.body[:BODY_MAX_CHARS]
+        body = args.body
         token, blocked = request_bound_confirmation(
             context,
             (

@@ -416,6 +416,7 @@ A long text is cut and says so. A text file shown whole comes with its version, 
         user = ctx.deps.user
         from workspace.files.queries import can_access
         from workspace.files.services.content_reading import (
+            ImageTooLarge,
             read_image_content,
             read_text_content,
         )
@@ -431,7 +432,12 @@ A long text is cut and says so. A text file shown whole comes with its version, 
         if is_blocked(file_obj):
             raise ToolError("File is quarantined.")
         # Try image first
-        raw, mime = read_image_content(file_obj)
+        try:
+            raw, mime = read_image_content(file_obj)
+        except ImageTooLarge:
+            raise ToolError(
+                f'"{file_obj.name}" is too large an image to show.'
+            ) from None
         # An image no model can be shown (one that cannot be decoded) goes on to
         # the text readers, rather than failing the whole request to the backend.
         image = image_part(raw, mime) if raw is not None else None

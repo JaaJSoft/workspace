@@ -263,6 +263,7 @@ class ReadConversationToolTests(ConversationToolsTestCase):
 
         self.assertEqual(len(payload["messages"][0]["body"]), READ_MAX_BODY_CHARS + 1)
         self.assertTrue(payload["messages"][0]["body"].endswith("…"))
+        self.assertTrue(payload["messages"][0]["truncated"])
 
     def test_limit_is_clamped_to_the_hard_cap(self):
         for i in range(READ_MAX_MESSAGES + 2):
@@ -342,6 +343,32 @@ class SummarizeConversationToolTests(ConversationToolsTestCase):
         self.assertEqual(script.requests, [])
         self.assertIn("Short conversation", payload["note"])
         self.assertEqual([m["body"] for m in payload["messages"]], ["hi", "there"])
+
+    @override_settings(AI_CHAT_CONTEXT_SIZE=30)
+    def test_few_long_messages_are_not_said_to_be_there_in_full(self):
+        for i in range(25):
+            self._message(f"{i:03d}" + "x" * (READ_MAX_BODY_CHARS - 3), i)
+
+        payload = json.loads(self._summarize())
+
+        self.assertTrue(payload["older_messages_omitted"])
+        self.assertLess(len(payload["messages"]), 25)
+        self.assertNotIn("in full", payload["note"])
+        self.assertIn("oldest messages", payload["note"])
+        self.assertNotIn("cut", payload["note"])
+
+    def test_a_cut_message_is_not_said_to_be_there_in_full(self):
+        self._message("x" * (READ_MAX_BODY_CHARS + 1), 0)
+        self._message("short", 1)
+
+        payload = json.loads(self._summarize())
+
+        self.assertFalse(payload["older_messages_omitted"])
+        self.assertNotIn("in full", payload["note"])
+        self.assertIn("cut", payload["note"])
+        self.assertEqual(
+            [m.get("truncated", False) for m in payload["messages"]], [True, False]
+        )
 
     def test_current_summary_is_served_without_a_model_call(self):
         self._fill()

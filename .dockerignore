@@ -70,6 +70,7 @@ docs/
 /files/
 /.staging/
 /.relocations/
+/trash/
 /NUL
 .claude/
 /thumbnails/
@@ -78,4 +79,6 @@ docs/
 /avatars/
 /chat/
 /mail/
+/projects/
+/ai/
 /docs/

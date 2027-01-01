@@ -86,9 +86,21 @@ RUN find .venv -type d -name tests -prune -exec rm -rf {} + \
 # the same pinned hashes and ship with the image (~40 MB for yunet_sface).
 FROM builder AS face-models
 ARG FACE_MODELS=""
+# The certificate authorities the download verifies its server against: the
+# slim base has none.
+RUN if [ -n "$FACE_MODELS" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
 COPY manage.py ./
 COPY workspace/ ./workspace/
-RUN mkdir -p /models     && for backend in $FACE_MODELS; do         SECRET_KEY=build-secret DEBUG=0 PHOTOS_MODEL_DIR=/models         .venv/bin/python manage.py download_face_models --backend "$backend" || exit 1;     done
+# The system checks are about a running instance: with DEBUG off they want the
+# Redis server a build does not have.
+RUN mkdir -p /models \
+    && for backend in $FACE_MODELS; do \
+        SECRET_KEY=build-secret DEBUG=0 PHOTOS_MODEL_DIR=/models \
+        .venv/bin/python manage.py download_face_models --skip-checks --backend "$backend" || exit 1; \
+    done
 
 # Stage 4: Runtime
 # Debian alone: the interpreter comes from the builder stage.

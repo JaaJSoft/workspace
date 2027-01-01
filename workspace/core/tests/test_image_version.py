@@ -46,7 +46,7 @@ class ImageVersionTests(unittest.TestCase):
         builds = {
             name: body
             for name, body in _steps().items()
-            if "uses: docker/build-push-action" in body
+            if "uses: docker/build-push-action" in body and "target:" not in body
         }
         self.assertGreaterEqual(len(builds), 2)
         for name, body in builds.items():

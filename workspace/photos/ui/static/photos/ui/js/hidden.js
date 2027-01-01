@@ -76,8 +76,7 @@ window.photosHiddenMixin = function photosHiddenMixin() {
       } else {
         if (moved.includes(this.propertiesUuid)) this.closePropertiesPanel();
         this._removeTiles(moved);
-        // Emptied: the whole listing, for its empty state.
-        this._refresh(['photos-nav', this._emptied() ? 'photos-content' : 'photos-header']);
+        this._refreshCounts();
       }
       if (moved.length) {
         const count = moved.length;

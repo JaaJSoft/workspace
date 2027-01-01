@@ -10,6 +10,16 @@ const PHOTOS_IMPORT_BY_DATE_BATCH = 500;
 const PHOTOS_PENDING_URL = '/photos/pending';
 const PHOTOS_ANALYSIS_POLL_MS = 4000;
 const PHOTOS_ANALYSIS_MAX_POLLS = 75;
+// What the address carries without naming another listing: the viewer and the
+// properties panel, which open over it, and where the map looks.
+const PHOTOS_VIEW_PARAMS = ['open', 'properties', 'lat', 'lng', 'z', 'from', 'to'];
+
+// The address of the listing on screen, however it is looked at.
+function photosListingAddress() {
+  const url = new URL(window.location.href);
+  PHOTOS_VIEW_PARAMS.forEach((name) => url.searchParams.delete(name));
+  return `${url.pathname}?${url.searchParams}`;
+}
 
 // A file is imported when its name carries an extension of a format the
 // library reads, as the page lists them: the MIME type a browser guesses is
@@ -244,10 +254,10 @@ window.photosImportMixin = function photosImportMixin() {
     async _showImported() {
       clearTimeout(this._analysisTimer);
       await this._refresh(['photos-nav', 'photos-content']);
-      const href = window.location.href;
+      const listing = photosListingAddress();
       let polls = 0;
       const tick = async () => {
-        if (window.location.href !== href) return;
+        if (photosListingAddress() !== listing) return;
         if (!document.querySelector('[data-photos-pending]')) {
           this._refresh(['photos-nav', 'photos-content']);
           return;

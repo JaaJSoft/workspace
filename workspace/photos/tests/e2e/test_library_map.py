@@ -160,6 +160,83 @@ class LibraryMapTests(PlaywrightTestCase):
         expect(self.page.locator(GRID)).to_have_count(3)
         expect(self.page).to_have_url(re.compile(r"from=2023-05&to=2024-07"))
 
+    def _menu_action(self, photo, name):
+        tile = self.page.locator(f"#map-photos [data-uuid='{photo.uuid}']")
+        tile.hover()
+        tile.get_by_role("button", name="More actions").click()
+        self.page.locator("#photos-context-menu").get_by_role(
+            "button", name=name
+        ).click()
+
+    def test_a_photo_trashed_leaves_the_map_and_its_counts(self):
+        set_setting(self.user, "photos", "show_map", True)
+        self._open_map("?lat=46&lng=7&z=4")
+        expect(self.page.locator(LONE)).to_have_count(1)
+        header = self.page.locator("#library-map-page header")
+        expect(header).to_contain_text("4 photos")
+
+        self._menu_action(self.rome, "Move to trash")
+        self.page.locator("#app-dialog-confirm-ok").click()
+
+        expect(header).to_contain_text("3 photos")
+        expect(self.page.locator("[data-testid='map-photos-count']")).to_have_text(
+            "3 photos"
+        )
+        expect(self.page.locator(GROUPS)).to_have_count(1)
+        expect(self.page.locator(LONE)).to_have_count(0)
+        # What the page fetches last must land before the teardown deletes the
+        # user it is rendered for.
+        self.page.wait_for_load_state("networkidle")
+
+    def test_a_trash_refused_part_way_keeps_the_rest_selected(self):
+        set_setting(self.user, "photos", "show_map", True)
+        self._open_map("?lat=46&lng=7&z=4")
+        expect(self.page.locator(GRID)).to_have_count(4)
+        # One operation takes two photos, and the second one is refused.
+        self.page.locator("#file-operations-item-limit").evaluate(
+            "(el) => { el.textContent = '2'; }"
+        )
+        sent = []
+
+        def _refuse_the_second(route):
+            if route.request.method != "POST":
+                return route.fallback()
+            sent.append(route.request.post_data_json)
+            if len(sent) == 1:
+                return route.fallback()
+            return route.fulfill(status=429, json={"detail": "Too many operations."})
+
+        self.page.route("**/api/v1/files/operations", _refuse_the_second)
+        self.page.locator(GRID).first.hover()
+        self.page.locator(GRID).first.locator("[data-select]").click()
+        self.page.keyboard.press("Control+a")
+        self.page.locator("[data-selection-bar]").get_by_role(
+            "button", name="Move to trash"
+        ).click()
+        self.page.locator("#app-dialog-confirm-ok").click()
+
+        expect(self.page.locator("#library-map-page header")).to_contain_text(
+            "2 photos"
+        )
+        expect(self.page.locator(f"{GRID}[data-selected='1']")).to_have_count(2)
+        expect(self.page.locator("[data-selection-count]")).to_have_text("2 selected")
+        # What the page fetches last must land before the teardown deletes the
+        # user it is rendered for.
+        self.page.wait_for_load_state("networkidle")
+
+    def test_hiding_the_map_from_the_panel_brings_the_offer_back(self):
+        set_setting(self.user, "photos", "show_map", True)
+        self._open_map("?lat=46&lng=7&z=4")
+        self._menu_action(self.rome, "Properties")
+
+        self.page.locator("#properties-content").get_by_role(
+            "button", name="Hide the map"
+        ).click()
+
+        expect(self.page.locator("[data-library-map-offer]")).to_be_visible()
+        expect(self.page.locator(MAP)).to_have_count(0)
+        self.assertFalse(get_setting(self.user, "photos", "show_map"))
+
     def test_tile_requests_name_the_instance_and_nothing_more(self):
         # The origin only: the page's path and query carry the map's view.
         set_setting(self.user, "photos", "show_map", True)

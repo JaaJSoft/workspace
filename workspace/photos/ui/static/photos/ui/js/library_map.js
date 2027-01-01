@@ -573,8 +573,9 @@ window.libraryMap = function libraryMap() {
       const next = url.pathname + url.search;
       if (next === gridUrl) return;
       gridUrl = next;
-      // The tiles a selection names leave with the grid.
-      if (typeof this.clearSelection === 'function') this.clearSelection();
+      // The tiles a selection names leave with the grid. Nothing selected is
+      // left alone: clearing would drop what a refresh is about to restore.
+      if (this.selection && this.selection.length) this.clearSelection();
       this.$ajax(next, { target: 'map-photos', focus: false }).catch(() => {});
     },
 

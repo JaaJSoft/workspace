@@ -638,6 +638,115 @@ test('a refused favorite leaves the star alone', async () => {
   assert.equal(errors.length, 1);
 });
 
+// Starred from its tile or from the viewer, a photo of the selection is asked
+// about again: nothing else would, the selection being the same.
+test('starring a selected photo brings the selection bar up to date', async () => {
+  const star = {
+    tile: (app) => app.toggleFavorite('u1', false),
+    viewer: (app, listeners) => listeners['file-favorite-changed']({ detail: { uuid: 'u1', isFavorite: true } }),
+  };
+  for (const [from, act] of Object.entries(star)) {
+    const listeners = {};
+    const asked = [];
+    const app = load({
+      addEventListener: (type, listener) => { listeners[type] ||= listener; },
+      fileActions: {
+        ...favoriteActions([]),
+        fetchActions: async (uuids) => {
+          asked.push(Array.from(uuids));
+          return { u1: [FAVORITE(true), BULK('optimize')] };
+        },
+      },
+      document: { addEventListener() {}, getElementById: () => null, querySelector: () => tile() },
+    }).ctx.photosApp();
+    app.$watch = () => {};
+    app.init();
+    app.selection = ['u1'];
+    app._actionsCache = { u1: [FAVORITE(false), BULK('optimize')] };
+    await app._loadSelectionActions();
+    assert.equal(app.selectionFavoriteAdds(), true, from);
+
+    await act(app, listeners);
+    await flush();
+
+    assert.deepEqual(asked, [['u1']], from);
+    assert.equal(app.selectionFavoriteAdds(), false, from);
+    assert.equal(app.selectionOptimizes(), true, from);
+  }
+});
+
+test('an answer about a photo starred again since is dropped', async () => {
+  const answers = [];
+  const app = load({
+    fileActions: { ...favoriteActions([]), fetchActions: () => new Promise((resolve) => answers.push(resolve)) },
+    document: { getElementById: () => null, querySelector: () => tile() },
+  }).ctx.photosApp();
+  app.selection = ['u1'];
+  app._actionsCache = { u1: [FAVORITE(false)] };
+
+  await app.toggleFavorite('u1', false);
+  await app.toggleFavorite('u1', true);
+  answers[1]({ u1: [FAVORITE(false)] });
+  await flush();
+  answers[0]({ u1: [FAVORITE(true)] });
+  await flush();
+
+  // Deselected and picked again: the cache answers.
+  await app._loadSelectionActions();
+  assert.equal(answers.length, 2);
+  assert.equal(app.selectionFavoriteAdds(), true);
+});
+
+test('starring a photo out of the selection asks nothing about the selection', async () => {
+  const asked = [];
+  const app = load({
+    fileActions: { ...favoriteActions([]), fetchActions: async (uuids) => { asked.push(uuids); return {}; } },
+    document: { getElementById: () => null, querySelector: () => tile() },
+  }).ctx.photosApp();
+  app.selection = ['u2'];
+  app._actionsCache = { u1: [FAVORITE(false)], u2: [FAVORITE(false)] };
+
+  await app.toggleFavorite('u1', false);
+
+  assert.deepEqual(asked, []);
+});
+
+test('marking or optimizing a selected photo from its menu brings the selection bar up to date', async () => {
+  for (const id of ['toggle_sensitive', 'optimize']) {
+    const asked = [];
+    const { ctx } = load({
+      fileActions: {
+        ...optimizeActions([]),
+        setSensitive: async (uuids) => uuids,
+        fetchActions: async (uuids) => {
+          asked.push(Array.from(uuids));
+          return { u1: [SENSITIVE(true)] };
+        },
+      },
+      AppAlert: { success() {} },
+      document: { getElementById: () => null, querySelector: () => null },
+    });
+    withOperations(ctx);
+    const app = ctx.photosApp();
+    app.selection = ['u1'];
+    app._actionsCache = { u1: [SENSITIVE(false)] };
+    app.ctxMenu = { open: true, photo: { uuid: 'u1' }, actions: [] };
+
+    app.runCtxAction({ id, state: { is_sensitive: false } });
+    await flush();
+
+    assert.deepEqual(asked, [['u1']], id);
+    assert.equal(app.selectionSensitiveAdds(), false, id);
+  }
+});
+
+// Records the parts of the page asked for again, in place of fetching them.
+function recordRefreshes(app) {
+  const refreshed = [];
+  app._refresh = (targets) => { refreshed.push(Array.from(targets)); return Promise.resolve(); };
+  return refreshed;
+}
+
 function removableTile(day) {
   const el = tile();
   el.removed = false;
@@ -656,6 +765,7 @@ test('trashing removes the tile, and the day once it is empty', async () => {
   });
   const asked = withOperations(ctx);
   const app = ctx.photosApp();
+  const refreshed = recordRefreshes(app);
   app.showPropertiesPanel = true;
   app.propertiesUuid = 'u1';
 
@@ -665,6 +775,23 @@ test('trashing removes the tile, and the day once it is empty', async () => {
   assert.equal(shown.removed, true);
   assert.equal(day.removed, true);
   assert.equal(app.showPropertiesPanel, false);
+  // The last photo of the listing: its empty state comes with the content.
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
+});
+
+test('trashing one photo of several brings the counts up to date', async () => {
+  const page = grid(['a', 'b']);
+  page.tiles.a.closest = () => null;
+  page.tiles.a.remove = () => { page.tiles.a.removed = true; };
+  const { ctx } = load({ document: page.document, AppDialog: { confirm: () => Promise.resolve(true) } });
+  withOperations(ctx);
+  const app = ctx.photosApp();
+  const refreshed = recordRefreshes(app);
+
+  await app.trashPhoto('a', 'beach.jpg');
+
+  assert.equal(page.tiles.a.removed, true);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
 });
 
 test('trashing asks first, and a cancel sends nothing', async () => {
@@ -2192,6 +2319,157 @@ test('a selection the trash turns down whole says why', async () => {
   assert.deepEqual(alerts, ['Not allowed.']);
 });
 
+// A page of *uuids* whose selection, all of it, is ready to be trashed by
+// operations of two photos at most; `run` answers them in place of Files.
+function trashApp(uuids, run) {
+  const page = grid(uuids);
+  for (const t of Object.values(page.tiles)) {
+    t.closest = () => null;
+    t.remove = () => { t.removed = true; };
+  }
+  const alerts = [];
+  const { ctx } = load({
+    document: {
+      ...page.document,
+      getElementById: (id) => (id === 'file-operations-item-limit'
+        ? { textContent: '2' }
+        : page.document.getElementById(id)),
+    },
+    AppDialog: { confirm: () => Promise.resolve(true) },
+    AppAlert: {
+      success: (m) => alerts.push(['success', m]),
+      warning: (m) => alerts.push(['warning', m]),
+      error: (m) => alerts.push(['error', m]),
+    },
+  });
+  const sent = [];
+  ctx.Alpine = { store: () => ({ run: async (_kind, items) => { sent.push(Array.from(items)); return run(items, sent.length); } }) };
+  const app = ctx.photosApp();
+  const refreshed = recordRefreshes(app);
+  app.selectAll();
+  app.selectionActions = [BULK('delete')];
+  const left = () => uuids.filter((uuid) => !page.tiles[uuid].removed);
+  return { app, sent, alerts, refreshed, left };
+}
+
+const trashed = (items) => ({ status: 'completed', counts: { done: items.length }, errors: [] });
+
+test('a selection past what one operation takes is trashed in several', async () => {
+  const { app, sent, alerts, refreshed, left } = trashApp(['a', 'b', 'c'], trashed);
+
+  await app.trashSelection();
+
+  assert.deepEqual(sent, [['a', 'b'], ['c']]);
+  assert.deepEqual(left(), []);
+  assert.deepEqual(alerts, [['success', 'Moved 3 photos to the trash']]);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
+});
+
+test('a trash refused part way keeps what was not sent selected', async () => {
+  const { app, alerts, refreshed, left } = trashApp(['a', 'b', 'c'], (items, call) => {
+    if (call === 2) throw Object.assign(new Error('refused'), { status: 429, body: { detail: 'Too many.' } });
+    return trashed(items);
+  });
+
+  await app.trashSelection();
+
+  assert.deepEqual(left(), ['c']);
+  assert.deepEqual(Array.from(app.selection), ['c']);
+  assert.deepEqual(alerts, [['warning', 'Moved 2 photos to the trash, 1 failed']]);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
+});
+
+test('what a refused trash kept selected survives the refresh of the whole listing', async () => {
+  // Failures the report does not name have the listing read again.
+  const refusedAfterOne = (items, call) => {
+    if (call === 2) throw Object.assign(new Error('refused'), { status: 429, body: {} });
+    return { status: 'completed', counts: { done: 1, failed: 1 }, errors: [] };
+  };
+  const meanwhile = [
+    ['nothing', () => {}, ['c']],
+    ['another listing', (app) => { app._keptSelection.listing = '/photos?tag=other'; }, []],
+    ['Escape', (app) => app.clearSelection(), []],
+    ['another pick', (app) => { app.selection = ['b']; }, ['b']],
+  ];
+  for (const [what, act, kept] of meanwhile) {
+    const { app } = trashApp(['a', 'b', 'c'], refusedAfterOne);
+    stubMerge(app);
+
+    await app.trashSelection();
+    act(app);
+    app.onMerged({ target: { id: 'photos-content' } });
+
+    assert.deepEqual(Array.from(app.selection), kept, what);
+    assert.equal(app._keptSelection, null, what);
+  }
+});
+
+test('a refusal that only refreshes the header leaves a later refresh nothing to select again', async () => {
+  const { app, refreshed } = trashApp(['a', 'b', 'c'], (items, call) => {
+    if (call === 2) throw Object.assign(new Error('refused'), { status: 429, body: {} });
+    return trashed(items);
+  });
+  stubMerge(app);
+
+  await app.trashSelection();
+  app.onMerged({ target: { id: 'photos-content' } });
+
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
+  assert.deepEqual(Array.from(app.selection), []);
+});
+
+// What a merge of the content does besides the selection.
+function stubMerge(app) {
+  app.syncAlbum = () => {};
+  app._applyTileSizes = () => {};
+  app.stopPickingPeople = () => {};
+}
+
+test('a trash refused whole says why and keeps the selection', async () => {
+  const { app, alerts, refreshed } = trashApp(['a', 'b'], () => {
+    throw Object.assign(new Error('refused'), { status: 429, body: { detail: 'Too many.' } });
+  });
+
+  await app.trashSelection();
+
+  assert.deepEqual(Array.from(app.selection), ['a', 'b']);
+  assert.deepEqual(alerts, [['error', 'Too many.']]);
+  assert.deepEqual(refreshed, []);
+});
+
+test('a trash stopped part way says so and reads the listing again', async () => {
+  // The report does not say which photos went.
+  for (const [status, message] of [
+    ['cancelled', 'Cancelled: 1 photo moved to the trash'],
+    ['failed', 'Interrupted: 1 photo moved to the trash'],
+  ]) {
+    const { app, sent, alerts, refreshed } = trashApp(
+      ['a', 'b', 'c'], () => ({ status, counts: { done: 1 }, errors: [] }),
+    );
+    app.showPropertiesPanel = true;
+    app.propertiesUuid = 'a';
+
+    await app.trashSelection();
+
+    assert.deepEqual(sent, [['a', 'b']], status);
+    assert.deepEqual(alerts, [['warning', message]]);
+    assert.deepEqual(refreshed, [['photos-nav', 'photos-content']], status);
+    assert.equal(app.selection.length, 0, status);
+    assert.equal(app.showPropertiesPanel, false, status);
+  }
+});
+
+test('failures the report does not name bring the listing back', async () => {
+  const { app, alerts, refreshed } = trashApp(
+    ['a', 'b'], () => ({ status: 'completed', counts: { done: 1, failed: 1 }, errors: [] }),
+  );
+
+  await app.trashSelection();
+
+  assert.deepEqual(alerts, [['warning', 'Moved 1 photo to the trash, 1 failed']]);
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
+});
+
 // ── Preferences ──────────────────────────────────────────
 
 function withPrefsData(textContent) {
@@ -2528,6 +2806,21 @@ test('hiding sends the selection as a batch and takes the tiles off the page', a
   assert.equal(app.selection.length, 0);
   assert.deepEqual(alerts, ['Hid 2 photos from your library']);
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
+});
+
+test('on the Map page, hiding brings the markers and counts back with the content', async () => {
+  const page = hiddenPage(['a', 'b']);
+  const { app, refreshed } = loadHidden(page, { [HIDDEN_BATCH]: hiddenEntries('a') }, [], [], {
+    document: {
+      ...page.document,
+      getElementById: (id) => (id === 'library-map-page' ? {} : page.document.getElementById(id)),
+    },
+  });
+
+  await app.setPhotosHidden(['a'], true);
+  await app._refreshing;
+
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-content']]);
 });
 
 test('unhiding on the Hidden view sends the batch alone, and takes the tiles off the page', async () => {

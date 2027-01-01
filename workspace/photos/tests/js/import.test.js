@@ -267,6 +267,7 @@ test('after an import, the poll fetches the analysis badge alone until nothing i
     location: { href: 'https://cloud.example.org/photos?scope=all', search: '?scope=all' },
     setTimeout: (fn) => timers.push(fn),
     clearTimeout: () => {},
+    URL,
   });
   const mixin = ctx.photosImportMixin();
   mixin._refresh = async (targets) => refreshes.push(Array.from(targets));
@@ -287,4 +288,35 @@ test('after an import, the poll fetches the analysis badge alone until nothing i
     { url: '/photos/pending?scope=all', target: 'photos-pending' },
     { url: '/photos/pending?scope=all', target: 'photos-pending' },
   ]);
+});
+
+test('the poll outlives the viewer, the properties panel and a map moved, not a navigation', async () => {
+  for (const [address, followed] of [
+    ['https://cloud.example.org/photos?scope=all&open=u1', true],
+    ['https://cloud.example.org/photos?scope=all&open=u1&properties=u1', true],
+    ['https://cloud.example.org/photos?scope=all&lat=1&lng=2&z=3&from=2024-01&to=2024-02', true],
+    ['https://cloud.example.org/photos?scope=mine', false],
+    ['https://cloud.example.org/photos/albums/al1?scope=all', false],
+  ]) {
+    const timers = [];
+    const swaps = [];
+    const location = { href: 'https://cloud.example.org/photos?scope=all', search: '' };
+    const ctx = loadScript(IMPORT_JS, {
+      document: { getElementById: () => null, querySelector: () => ({}) },
+      location,
+      setTimeout: (fn) => timers.push(fn),
+      clearTimeout: () => {},
+      URL,
+    });
+    const mixin = ctx.photosImportMixin();
+    mixin._refresh = async () => {};
+    mixin.$ajax = async (url) => swaps.push(url);
+    await mixin._showImported();
+
+    location.href = address;
+    await timers.shift()();
+
+    assert.equal(swaps.length, followed ? 1 : 0, address);
+    assert.equal(timers.length, followed ? 1 : 0, address);
+  }
 });

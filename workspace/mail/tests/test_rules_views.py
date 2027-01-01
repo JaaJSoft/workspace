@@ -1,7 +1,9 @@
 import threading
 import uuid
 from unittest import skipUnless
+from unittest.mock import patch
 
+import regex
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase
@@ -875,12 +877,28 @@ class MailRulePatternTests(_Base):
         self.assertFalse(MailRule.objects.exists())
 
     def test_a_pattern_the_engine_fails_on_is_refused_too(self):
-        for pattern in ("(" * 500, r"(?V1)[a&&[\PL\pL]]"):
-            with self.subTest(pattern=pattern[:20]):
-                resp = self._create(pattern)
+        pattern = "(" * 500
 
-                self.assertEqual(resp.status_code, 400)
-                self.assertIn(pattern, str(resp.data["conditions"][0]))
+        resp = self._create(pattern)
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn(pattern, str(resp.data["conditions"][0]))
+
+    def test_a_pattern_that_fails_once_the_case_is_ignored_is_refused(self):
+        # Simulated: a pattern that reaches such a bug of the engine stops
+        # doing so the day it is fixed.
+        def compile_failing_without_case(pattern, flags=0):
+            if flags & regex.IGNORECASE:
+                raise TypeError
+
+        with patch(
+            "workspace.mail.services.rules.schema.regex.compile",
+            side_effect=compile_failing_without_case,
+        ):
+            resp = self._create("urgent")
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("urgent", str(resp.data["conditions"][0]))
 
     def test_a_pattern_too_costly_to_compile_is_refused(self):
         # a{100000} compiles without complaint - in some 20 ms and some 40 MB

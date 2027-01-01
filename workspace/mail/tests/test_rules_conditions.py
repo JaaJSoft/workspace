@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -240,25 +241,32 @@ class RegexConditionTests(_BaseConditionTests):
         with self.assertLogs("workspace.mail.services.rules.conditions"):
             self.assertFalse(evaluate_node(node, self.msg))
 
+    def _assert_only_the_pattern_is_lost(self, pattern):
+        node = parse_conditions(
+            {
+                "type": "any",
+                "conditions": [
+                    {"field": "subject", "op": "matches_regex", "value": pattern},
+                    {"field": "from", "op": "contains", "value": "@"},
+                ],
+            }
+        )
+        with self.assertLogs("workspace.mail.services.rules.conditions"):
+            self.assertTrue(evaluate_node(node, self.msg))
+
     def test_a_pattern_the_engine_fails_on_leaves_the_other_conditions_alone(self):
-        # Accepted when it is compiled with the case, a TypeError without;
-        # and one nested deeper than the engine can go - under the length
-        # bound, so the engine's RecursionError is still what catches it.
-        for pattern in (r"(?V1)[a&&[\PL\pL]]", "(" * 400 + "a" + ")" * 400):
-            node = parse_conditions(
-                {
-                    "type": "any",
-                    "conditions": [
-                        {"field": "subject", "op": "matches_regex", "value": pattern},
-                        {"field": "from", "op": "contains", "value": "@"},
-                    ],
-                }
-            )
-            with (
-                self.subTest(pattern=pattern[:20]),
-                self.assertLogs("workspace.mail.services.rules.conditions"),
-            ):
-                self.assertTrue(evaluate_node(node, self.msg))
+        # Nested deeper than the engine can go, and under the length bound, so
+        # its RecursionError is what the evaluator has to catch.
+        self._assert_only_the_pattern_is_lost("(" * 400 + "a" + ")" * 400)
+
+    def test_a_bug_of_the_engine_leaves_the_other_conditions_alone(self):
+        # Simulated: a pattern that reaches a real one stops doing so the day
+        # the engine is fixed.
+        with patch(
+            "workspace.mail.services.rules.conditions.regex.search",
+            side_effect=TypeError,
+        ):
+            self._assert_only_the_pattern_is_lost("urgent")
 
     def test_the_words_of_an_html_only_body_are_read_as_shown(self):
         self.msg.body_text = ""

@@ -77,6 +77,11 @@ class UnreadBadgesTests(PlaywrightTestCase):
     def _row(self, subject):
         return self.page.locator("[draggable='true']", has_text=subject)
 
+    def _flag_answered(self):
+        # The badges move before the request is sent. Every action that flags
+        # is waited for, or its answer would pass for the next one's.
+        return self.page.expect_response("**/api/v1/mail/messages/batch")
+
     def _expect_unread(self, message, unread):
         flags = self.server.flags("INBOX", message.imap_uid)
         self.assertEqual(r"\Seen" not in flags, unread)
@@ -84,7 +89,7 @@ class UnreadBadgesTests(PlaywrightTestCase):
     def test_a_message_opened_from_a_link_is_marked_read(self):
         message = self.messages[0]
 
-        with self.page.expect_response("**/api/v1/mail/messages/batch"):
+        with self._flag_answered():
             self._goto(f"?message={message.uuid}")
 
         expect(self.page.locator("h2", has_text=message.subject)).to_be_visible()
@@ -94,23 +99,20 @@ class UnreadBadgesTests(PlaywrightTestCase):
     def test_marking_the_open_message_unread_from_its_row_counts_it_once(self):
         message = self.messages[0]
         self._goto(f"?folder={self.inbox.uuid}")
-        self._row(message.subject).click()
+        with self._flag_answered():
+            self._row(message.subject).click()
         self._expect_badge("Inbox", 2)
         toggle = self.page.get_by_role("button", name="Mark unread").first
         expect(toggle).to_be_visible()
 
         self._row(message.subject).click(button="right")
-        self.page.locator("#message-context-menu").get_by_text("Mark unread").click()
+        menu = self.page.locator("#message-context-menu")
+        with self._flag_answered():
+            menu.get_by_text("Mark unread").click()
 
         self._expect_badge("Inbox", 3)
         expect(toggle).to_be_hidden()
-        # Not the answer to the first request, which may still be on its way.
-        with self.page.expect_response(
-            lambda response: (
-                response.url.endswith("/api/v1/mail/messages/batch")
-                and response.request.post_data_json["data"] == {"is_read": True}
-            )
-        ):
+        with self._flag_answered():
             self.page.keyboard.press("u")
         self._expect_badge("Inbox", 2)
         self._expect_unread(message, False)

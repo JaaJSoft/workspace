@@ -16,6 +16,8 @@ kinds of lines are stored as the client sent them and re-emitted verbatim:
 the recurrence lines (``Event.recurrence_rule``) and every VEVENT line this
 model has no column for (``Event.ical_extra``: alarms, attendees, categories,
 X- properties...). Only the properties backed by a column are re-rendered.
+The exception is a date in a zone that only the body defines: the definition
+is not stored, so the date is kept as the UTC instant it names.
 
 Both are read off the raw, unfolded content lines rather than re-serialized
 from icalendar's parse: re-serializing reorders RRULE parts and requotes
@@ -32,13 +34,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import icalendar
 import x_wr_timezone
+from django.db.models import BigIntegerField
+from icalendar.parser import Contentlines
 from icalendar.timezone.tzid import tzid_from_tzinfo
 
 from workspace.common.logging import scrub
 
-from .declared_zones import read_vcalendar
+from .declared_zones import DeclaredZone, read_vcalendar
 from .ics_builder import add_event_times
-from .recurrence_rule import contentline
+from .recurrence_rule import contentline, stored_lines, without_zone
 from .timezones import event_timezone, normalize_all_day, zone_from_tzid
 
 logger = logging.getLogger(__name__)
@@ -63,11 +67,14 @@ _CONSUMED = frozenset(
     }
 )
 _RECURRENCE = frozenset({"RRULE", "RDATE", "EXDATE", "EXRULE"})
+# The dates among the lines stored as the client sent them.
+_DATES = ("RDATE", "EXDATE", "RECURRENCE-ID")
 # Components that only ever sit at the top of a body, never inside another.
 _TOP_LEVEL = frozenset({"VCALENDAR", "VEVENT", "VTODO", "VJOURNAL", "VTIMEZONE"})
 
 _NAME_RE = re.compile(r"[A-Za-z0-9-]+")
-_UNFOLD_RE = re.compile(r"\r?\n[ \t]")
+
+_BYTE_ORDER_MARK = "\ufeff"
 
 # The width of the title and location columns.
 _MAX_TEXT = 255
@@ -75,6 +82,8 @@ _MAX_TEXT = 255
 _MAX_UID = 512
 # The width of Event.external_organizer.
 _MAX_EMAIL = 254
+# The highest value of Event.ical_sequence.
+_MAX_SEQUENCE = BigIntegerField.MAX_BIGINT
 
 # RFC 5545 3.1: content lines SHOULD NOT exceed 75 octets.
 _FOLD_OCTETS = 75
@@ -152,7 +161,7 @@ def _vevent(event, master, tzids, cancelled=()):
     if event.is_cancelled:
         vevent.add("STATUS", "CANCELLED")
 
-    extra = _lines(event.ical_extra)
+    extra = stored_lines(event.ical_extra)
     if event.external_organizer and not any(
         _property_name(line) == "ORGANIZER" for line in extra
     ):
@@ -243,12 +252,8 @@ def _recurrence_lines(rule_text):
     """
     return [
         line if _property_name(line) in _RECURRENCE else f"RRULE:{line}"
-        for line in _lines(rule_text)
+        for line in stored_lines(rule_text)
     ]
-
-
-def _lines(text):
-    return [line for line in (text or "").splitlines() if line.strip()]
 
 
 def _property_name(line):
@@ -378,7 +383,7 @@ def standalone(obj):
         first,
         recurrence_id=None,
         recurrence_line="",
-        extra="\n".join([first.recurrence_line, *_lines(first.extra)]),
+        extra="\n".join([first.recurrence_line, *stored_lines(first.extra)]),
     )
     return ParsedObject(uid=obj.uid, master=master)
 
@@ -388,7 +393,7 @@ def without_components(obj, name):
 
     def strip(event):
         kept, depth = [], 0
-        for line in _lines(event.extra):
+        for line in stored_lines(event.extra):
             prop = _property_name(line)
             value = line.split(":", 1)[1].strip().upper() if ":" in line else ""
             if not depth and prop == "BEGIN" and value == name:
@@ -413,7 +418,11 @@ def standalone_recurrence_id(extra, default_tz=UTC):
     is not one occurrence of somebody else's series.
     """
     line = next(
-        (line for line in _lines(extra) if _property_name(line) == "RECURRENCE-ID"),
+        (
+            line
+            for line in stored_lines(extra)
+            if _property_name(line) == "RECURRENCE-ID"
+        ),
         None,
     )
     if line is None:
@@ -449,8 +458,9 @@ def _read(data, default_tz, strict):
             if strict:
                 raise InvalidObject("The body is not UTF-8.") from exc
             data = data.decode("utf-8", errors="replace")
+    data = data.removeprefix(_BYTE_ORDER_MARK)
 
-    raw_blocks = _raw_vevents(_UNFOLD_RE.sub("", data).splitlines(), strict)
+    raw_blocks = _raw_vevents(_raw_lines(data), strict)
     try:
         calendar = read_vcalendar(data)
     except ValueError, IndexError, KeyError, TypeError:
@@ -477,6 +487,15 @@ def _read(data, default_tz, strict):
             continue
         parsed.append((uid, event))
     return str(calendar.get("METHOD", "")).strip().upper(), parsed, unreadable
+
+
+def _raw_lines(data):
+    """The unfolded content lines of *data*, cut where icalendar cuts them.
+
+    Without the carriage returns left inside one: some readers end a line
+    there, and would find in a line served verbatim those it hides.
+    """
+    return [line.replace("\r", "") for line in Contentlines.from_ical(data)]
 
 
 def _with_declared_zone(calendar):
@@ -578,12 +597,14 @@ def _parse_vevent(vevent, raw, default_tz, strict):
         else:
             end = None
         recurrence_id, _ = _instant(vevent.RECURRENCE_ID, default_tz)
-        sequence = vevent.sequence
+        sequence = min(max(vevent.sequence, 0), _MAX_SEQUENCE)
         cancelled = str(vevent.status or "").upper() == "CANCELLED"
         title = str(vevent.summary or "")
         description = str(vevent.description or "")
         location = str(vevent.location or "")
         organizer = vevent.organizer.email if vevent.organizer else ""
+        if not all_day:
+            raw = _without_declared_zones(vevent, raw)
     except InvalidObject:
         raise
     except ValueError, TypeError, AttributeError:
@@ -632,6 +653,30 @@ def _parse_vevent(vevent, raw, default_tz, strict):
         recurrence_line=rid_line,
     )
     return uid, event
+
+
+def _without_declared_zones(vevent, raw):
+    """*raw* with the dates in a zone only the body defines made UTC instants."""
+    zones = {}
+    for name in _DATES:
+        values = vevent.get(name, [])
+        for prop in values if isinstance(values, list) else [values]:
+            # RECURRENCE-ID is one date, and a property left unread has none.
+            for value in getattr(prop, "dts", [prop]):
+                date = getattr(value, "dt", None)
+                start = date[0] if isinstance(date, tuple) else date
+                zone = getattr(start, "tzinfo", None)
+                if isinstance(zone, DeclaredZone):
+                    zones[prop.params["TZID"]] = zone
+    zones = {tzid: z for tzid, z in zones.items() if zone_from_tzid(tzid) is None}
+    if not zones:
+        return raw
+
+    def rewritten(line):
+        zone = zones.get(_tzid(line)) if _property_name(line) in _DATES else None
+        return without_zone(line, zone) if zone else line
+
+    return [rewritten(line) for line in raw]
 
 
 def _instant(value, default_tz):

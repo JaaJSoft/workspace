@@ -59,7 +59,7 @@ class _Allowance:
         self.left = seconds
 
 
-class _DeclaredZone(tzinfo):
+class DeclaredZone(tzinfo):
     """A zone that raises ValueError once its body took too long to read.
 
     *zone* is None for one that is not worth walking at all.
@@ -99,7 +99,7 @@ class _DeclaredZones(ZONEINFO):
 
     def create_timezone(self, tz):
         zone = super().create_timezone(tz) if _is_ordinary(tz) else None
-        return _DeclaredZone(tz.tz_name, zone, self._allowance)
+        return DeclaredZone(tz.tz_name, zone, self._allowance)
 
 
 def read_vcalendar(text):

@@ -606,8 +606,8 @@ def _unread_last(newest_first):
     return [*unread, *latest, *earlier[len(unread) :]]
 
 
-def _without_message_calls(td_round):
-    """*td_round* without the calls whose argument is the message itself."""
+def _without_message(td_round):
+    """*td_round* without what it says: its text, and the message it sends."""
     calls = [
         tc
         for tc in td_round.get("tool_calls") or []
@@ -615,7 +615,12 @@ def _without_message_calls(td_round):
     ]
     kept = {tc.get("id") for tc in calls}
     results = [tr for tr in td_round.get("results", []) if tr["tool_call_id"] in kept]
-    return {**td_round, "tool_calls": calls, "results": results}
+    return {
+        **td_round,
+        "assistant_content": "",
+        "tool_calls": calls,
+        "results": results,
+    }
 
 
 def _repeated_messages(newest_first, bot_user_id, att_cache):
@@ -767,7 +772,7 @@ def build_conversation_history(
             budget = _replay_budget(tool_turn_age.get(msg.uuid, 0))
             for td_round in msg.tool_data:
                 if left_out:
-                    td_round = _without_message_calls(td_round)
+                    td_round = _without_message(td_round)
                 tool_calls = td_round.get("tool_calls")
                 if not tool_calls:
                     # Tool-less rounds only carry thinking for the UI

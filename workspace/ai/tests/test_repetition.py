@@ -5,6 +5,10 @@ from workspace.ai.services.repetition import is_copy, says_again, without_loops
 WALK = "Shall we go for a walk by the river this evening?"
 DINNER = "I could cook the lasagna you liked last week."
 FILM = "There is that film you wanted to see, at nine."
+SAME_RETURN = 'return "This is the shared default message."'
+FUNCTIONS = "\n\n".join(
+    f"```python\ndef {name}():\n    {SAME_RETURN}\n```" for name in ("a", "b", "c")
+)
 
 
 class SaysAgainTests(SimpleTestCase):
@@ -26,6 +30,10 @@ class SaysAgainTests(SimpleTestCase):
     def test_short_lines_come_back_in_any_text(self):
         self.assertFalse(says_again("Hi!\nHi!\nHi!", ["Hi!"]))
 
+    def test_code_may_hold_the_same_line_twice(self):
+        self.assertFalse(says_again(FUNCTIONS))
+        self.assertFalse(says_again(FUNCTIONS, [FUNCTIONS]))
+
     def test_an_empty_text_repeats_nothing(self):
         self.assertFalse(says_again("", [WALK]))
         self.assertFalse(says_again("\n \n", [""]))
@@ -45,6 +53,15 @@ class WithoutLoopsTests(SimpleTestCase):
         looping = "\n\n".join([WALK, DINNER] * 5)
 
         self.assertEqual(without_loops(looping).split(), f"{WALK} {DINNER}".split())
+
+    def test_the_code_around_a_loop_is_left_whole(self):
+        looping = "\n\n".join([FUNCTIONS, *[WALK, DINNER, "Well?"] * 8])
+
+        read = without_loops(looping)
+
+        self.assertEqual(read.count(WALK), 1)
+        self.assertEqual(read.count("Well?"), 1)
+        self.assertTrue(read.startswith(FUNCTIONS))
 
     def test_a_text_without_a_loop_is_left_as_it_is(self):
         text = f"{WALK}\n\n- a\n- a\n\n{DINNER}  \n"

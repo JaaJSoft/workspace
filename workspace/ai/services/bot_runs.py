@@ -106,6 +106,8 @@ class BotLoop(AbstractCapability[ToolDeps]):
       been running, and what the model said or thought as it asked for it.
       Membership is read per call, not once for the run: a member who
       leaves must stop receiving progress.
+    - A reply sent back for repeating itself is only worded again, without
+      tools: the first one may have drawn an image or sent an email.
     - *is_cancelled* is read as each call gets its turn, so a cancellation
       never starts a tool that writes memories, schedules messages or bills
       an image.
@@ -123,6 +125,7 @@ class BotLoop(AbstractCapability[ToolDeps]):
     concurrency: int
     is_cancelled: object = None
     stop: StopReason = StopReason.ANSWERED
+    rewording: bool = False
     started: object = field(default_factory=timezone.now)
     _rounds: int = 0
     _seen: Counter = field(default_factory=Counter)
@@ -135,7 +138,9 @@ class BotLoop(AbstractCapability[ToolDeps]):
     _slots: asyncio.Semaphore | None = None
 
     async def prepare_tools(self, ctx, tool_defs):
-        return tool_defs if self.stop is StopReason.ANSWERED else []
+        if self.rewording or self.stop is not StopReason.ANSWERED:
+            return []
+        return tool_defs
 
     async def after_model_request(self, ctx, *, request_context, response):
         if response.tool_calls:
@@ -422,11 +427,12 @@ def run_bot(
         if expects_answer and not output and not produced_media(ctx.deps.context):
             raise ModelRetry("Your reply was empty. Answer the user in plain text.")
         if output and is_repeat and not ctx.retry and is_repeat(output):
+            loop.rewording = True
             raise ModelRetry(
                 "Your message was not sent: it repeats itself, or what you already "
                 "wrote in this conversation. Write one that says something new, "
-                "and says it once. Call no tool again for it. Only if these exact "
-                "words were asked for, write them again."
+                "and says it once. Only if these exact words were asked for, write "
+                "them again."
             )
         return output
 

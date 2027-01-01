@@ -189,6 +189,18 @@ class RepeatedReplyTests(BotRunCase):
         self.assertEqual(run.output, "something new")
         self.assertEqual(len(self.script.requests), 2)
 
+    def test_it_is_worded_again_without_tools(self):
+        self.run_bot(
+            reply("", _write("c1")),
+            reply("again"),
+            reply("new"),
+            is_repeat=lambda text: text == "again",
+        )
+
+        self.assertEqual(
+            [bool(tools) for _, tools in self.script.requests], [True, True, False]
+        )
+
     def test_the_second_one_is_taken_as_it_is(self):
         run = self.run_bot(reply("again"), repeat=True, is_repeat=lambda _: True)
 

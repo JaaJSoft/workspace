@@ -972,6 +972,7 @@ class RepeatedMessagesTests(TestCase):
 
         check_in = [
             {
+                "assistant_content": self.WALK,
                 "tool_calls": [
                     called("c1", "get_weather"),
                     called("c2", "send_user_message", message=self.WALK),

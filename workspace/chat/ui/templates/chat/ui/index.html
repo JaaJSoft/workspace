@@ -265,17 +265,17 @@
         {% include "ui/partials/bottom_bar_item.html" with icon="plus" label=new_conversation_short onclick="showNewConversationDialog()" primary=True %}
       {% endif %}
       {% include "ui/partials/bottom_bar_item.html" with icon="sliders-horizontal" label=_("Preferences") onclick="document.getElementById('chat-prefs-dialog').showModal()" %}
-{% endcapture %}
-{% include "ui/partials/bottom_bar.html" with label=_("Chat actions") items=chat_bar_items %}
-{% if ai_enabled %}
-  {% capture as chat_sheet_rows %}
-  {% include "ui/partials/bottom_sheet_row.html" with icon="message-square-plus" label=_("New conversation") description=_("With people or a group") onclick="showNewConversationDialog()" %}
-  {% include "ui/partials/bottom_sheet_row.html" with icon="sparkles" label=_("New AI Chat") description=_("With an AI assistant") onclick="botFilter = ''; showBotPicker = true" tone="secondary" %}
-{% endcapture %}
-{% include "ui/partials/bottom_sheet.html" with id="chat-new-sheet" title=_("Start a conversation") rows=chat_sheet_rows %}
-{% endif %}
-</aside>
-</div>
+      {% endcapture %}
+      {% include "ui/partials/bottom_bar.html" with label=_("Chat actions") items=chat_bar_items %}
+      {% if ai_enabled %}
+        {% capture as chat_sheet_rows %}
+        {% include "ui/partials/bottom_sheet_row.html" with icon="message-square-plus" label=_("New conversation") description=_("With people or a group") onclick="showNewConversationDialog()" %}
+        {% include "ui/partials/bottom_sheet_row.html" with icon="sparkles" label=_("New AI Chat") description=_("With an AI assistant") onclick="botFilter = ''; showBotPicker = true" tone="secondary" %}
+        {% endcapture %}
+        {% include "ui/partials/bottom_sheet.html" with id="chat-new-sheet" title=_("Start a conversation") rows=chat_sheet_rows %}
+      {% endif %}
+    </aside>
+  </div>
 
 {% endblock %}
 

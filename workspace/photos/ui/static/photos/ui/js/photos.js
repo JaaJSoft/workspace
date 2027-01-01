@@ -262,8 +262,9 @@ window.photosApp = function photosApp() {
     // its own state in data-selected.
     selection: [],
     _selectionAnchor: null,
-    // The photos to select again once a refresh of this listing is in:
-    // { listing, uuids } (see _restoreSelection).
+    // Set while the whole listing is read again for a write that leaves its
+    // selection standing: { listing }, then the uuids selected when the new
+    // content came in (see _restoreSelection).
     _keptSelection: null,
     _longPressTimer: null,
     _longPressed: false,
@@ -434,7 +435,9 @@ window.photosApp = function photosApp() {
       const grown = restored || id === 'timeline-grid' || id === 'timeline-newer';
       if (id === 'photos-content') {
         this.contentLoading = false;
+        const kept = this._keptSelection && { ...this._keptSelection, uuids: this.selection };
         this.clearSelection();
+        this._keptSelection = kept;
         this.stopPickingPeople();
         this.stopHoverPreview();
         this.syncHiddenView();
@@ -1166,9 +1169,13 @@ window.photosApp = function photosApp() {
     // is read again, for its empty state; so is the Map page, which has no
     // header: its counts and points come back with the content, at the view
     // its address keeps.
-    _refreshCounts() {
+    _countTargets() {
       const whole = this._emptied() || !!document.getElementById('library-map-page');
-      return this._refresh(['photos-nav', whole ? 'photos-content' : 'photos-header']);
+      return ['photos-nav', whole ? 'photos-content' : 'photos-header'];
+    },
+
+    _refreshCounts() {
+      return this._refresh(this._countTargets());
     },
 
     // ── Selection ───────────────────────────────────────
@@ -1206,8 +1213,9 @@ window.photosApp = function photosApp() {
     // another listing meanwhile.
     _restoreSelection() {
       const kept = this._keptSelection;
+      if (!kept || !kept.uuids) return;
       this._keptSelection = null;
-      if (!kept || kept.listing !== photosListingAddress()) return;
+      if (kept.listing !== photosListingAddress()) return;
       this.selection = kept.uuids;
       this._showSelection();
     },
@@ -1246,6 +1254,7 @@ window.photosApp = function photosApp() {
     clearSelection() {
       this.selection.forEach((uuid) => this._markSelected(uuid, false));
       this.selection = [];
+      this._keptSelection = null;
       this._selectionAnchor = null;
       this.selectionMenu.open = false;
     },
@@ -1637,11 +1646,11 @@ window.photosApp = function photosApp() {
       }
       if (!refusal) this.clearSelection();
       if (!incomplete && !done.length) return;
+      const targets = incomplete ? ['photos-nav', 'photos-content'] : this._countTargets();
       // A refusal keeps what was not sent selected, to try again, even when
       // the whole listing is read again.
-      if (refusal) this._keptSelection = { listing: photosListingAddress(), uuids: this.selection.slice() };
-      if (incomplete) this._refresh(['photos-nav', 'photos-content']);
-      else this._refreshCounts();
+      if (refusal && targets.includes('photos-content')) this._keptSelection = { listing: photosListingAddress() };
+      this._refresh(targets);
     },
 
     startLongPress(tile) {

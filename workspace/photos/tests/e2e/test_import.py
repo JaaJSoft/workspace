@@ -75,6 +75,9 @@ class PhotosImportTests(PlaywrightTestCase):
         expect(self.page).not_to_have_url(re.compile("open="))
         expect(self.page.locator(TILES)).to_have_count(2)
         expect(badge).to_have_count(0)
+        # What the page fetches last must land before the teardown deletes the
+        # user it is rendered for.
+        self.page.wait_for_load_state("networkidle")
 
     def test_dragging_files_over_the_listing_shows_the_drop_zone(self):
         self.page.goto(f"{self.live_server_url}/photos")

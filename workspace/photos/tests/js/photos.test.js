@@ -2385,20 +2385,45 @@ test('what a refused trash kept selected survives the refresh of the whole listi
     if (call === 2) throw Object.assign(new Error('refused'), { status: 429, body: {} });
     return { status: 'completed', counts: { done: 1, failed: 1 }, errors: [] };
   };
-  for (const [moved, kept] of [[false, ['c']], [true, []]]) {
+  const meanwhile = [
+    ['nothing', () => {}, ['c']],
+    ['another listing', (app) => { app._keptSelection.listing = '/photos?tag=other'; }, []],
+    ['Escape', (app) => app.clearSelection(), []],
+    ['another pick', (app) => { app.selection = ['b']; }, ['b']],
+  ];
+  for (const [what, act, kept] of meanwhile) {
     const { app } = trashApp(['a', 'b', 'c'], refusedAfterOne);
-    app.syncAlbum = () => {};
-    app._applyTileSizes = () => {};
-    app.stopPickingPeople = () => {};
+    stubMerge(app);
 
     await app.trashSelection();
-    if (moved) app._keptSelection.listing = '/photos?tag=other';
+    act(app);
     app.onMerged({ target: { id: 'photos-content' } });
 
-    assert.deepEqual(Array.from(app.selection), kept, `moved=${moved}`);
-    assert.equal(app._keptSelection, null);
+    assert.deepEqual(Array.from(app.selection), kept, what);
+    assert.equal(app._keptSelection, null, what);
   }
 });
+
+test('a refusal that only refreshes the header leaves a later refresh nothing to select again', async () => {
+  const { app, refreshed } = trashApp(['a', 'b', 'c'], (items, call) => {
+    if (call === 2) throw Object.assign(new Error('refused'), { status: 429, body: {} });
+    return trashed(items);
+  });
+  stubMerge(app);
+
+  await app.trashSelection();
+  app.onMerged({ target: { id: 'photos-content' } });
+
+  assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
+  assert.deepEqual(Array.from(app.selection), []);
+});
+
+// What a merge of the content does besides the selection.
+function stubMerge(app) {
+  app.syncAlbum = () => {};
+  app._applyTileSizes = () => {};
+  app.stopPickingPeople = () => {};
+}
 
 test('a trash refused whole says why and keeps the selection', async () => {
   const { app, alerts, refreshed } = trashApp(['a', 'b'], () => {

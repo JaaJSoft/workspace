@@ -184,6 +184,9 @@ class LibraryMapTests(PlaywrightTestCase):
         )
         expect(self.page.locator(GROUPS)).to_have_count(1)
         expect(self.page.locator(LONE)).to_have_count(0)
+        # What the page fetches last must land before the teardown deletes the
+        # user it is rendered for.
+        self.page.wait_for_load_state("networkidle")
 
     def test_a_trash_refused_part_way_keeps_the_rest_selected(self):
         set_setting(self.user, "photos", "show_map", True)
@@ -217,6 +220,9 @@ class LibraryMapTests(PlaywrightTestCase):
         )
         expect(self.page.locator(f"{GRID}[data-selected='1']")).to_have_count(2)
         expect(self.page.locator("[data-selection-count]")).to_have_text("2 selected")
+        # What the page fetches last must land before the teardown deletes the
+        # user it is rendered for.
+        self.page.wait_for_load_state("networkidle")
 
     def test_hiding_the_map_from_the_panel_brings_the_offer_back(self):
         set_setting(self.user, "photos", "show_map", True)

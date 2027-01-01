@@ -1,19 +1,22 @@
 """Scheduled bot message Celery tasks (dispatcher + worker)."""
 
 import logging
+from functools import partial
 
 from celery import shared_task
 from django.utils import timezone
 
-from workspace.ai.services.ai_task import close_task, open_task
+from workspace.ai.services.ai_task import close_task, keep_refused_effort, open_task
 from workspace.ai.services.bot_access import run_refusal
 from workspace.ai.services.bot_runs import produced_media, run_bot
 from workspace.ai.services.chat_generations import announce_started
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
 from workspace.ai.services.conversation_history import (
     build_conversation_history,
+    repeats_history,
     unprompted_run_note,
 )
+from workspace.ai.services.reasoning import effort_for
 from workspace.ai.services.responses import handle_generation_error, post_bot_message
 from workspace.common.celery_claim import cas_finalize, dispatch_due
 from workspace.common.logging import scrub
@@ -163,10 +166,15 @@ def generate_scheduled_response(self, schedule_id: str, claim_token: str):
         situation=unprompted_run_note(history.window, bot_user.id),
     )
 
+    effort = effort_for(human_user)
     ai_task = open_task(
         bot_user,
         AITask.TaskType.CHAT,
-        {"schedule_id": schedule_id, "conversation_id": str(conversation.pk)},
+        {
+            "schedule_id": schedule_id,
+            "conversation_id": str(conversation.pk),
+            **({"reasoning_effort": effort} if effort else {}),
+        },
         running=True,
         started_at=started_at,
     )
@@ -182,7 +190,10 @@ def generate_scheduled_response(self, schedule_id: str, claim_token: str):
             str(conversation.pk),
             messages,
             expects_answer=False,
+            reasoning_effort=effort,
+            is_repeat=partial(repeats_history, history.window, bot_user.id),
         )
+        keep_refused_effort(ai_task, run)
 
         if not run.output and not produced_media(run.context):
             close_task(

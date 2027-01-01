@@ -12,7 +12,7 @@ const BOB = { id: 2, username: 'bob' };
 const ok = (body) => ({ ok: true, status: 200, json: async () => body });
 const refused = (status, body = {}) => ({ ok: false, status, json: async () => body });
 
-function boot({ settings = [], respond = () => null } = {}) {
+function boot({ respond = () => null } = {}) {
   const stored = new Map();
   const requests = [];
   const page = new EventTarget();
@@ -35,7 +35,6 @@ function boot({ settings = [], respond = () => null } = {}) {
       const answer = respond(request);
       if (answer) return answer;
       if (url === '/api/v1/ai/bots') return ok([ADA, BOB]);
-      if (url.startsWith('/api/v1/settings')) return ok(settings);
       if (url === '/api/v1/chat/conversations') return ok({ uuid: `c${++started}` });
       return ok({});
     },
@@ -106,32 +105,6 @@ test('a conversation started with nothing to ask is listed in Chat', async () =>
   const { chatAssistants, posted } = boot();
   await chatAssistants.start(ADA);
   assert.deepEqual(posted(), [{ url: '/api/v1/chat/conversations', body: { members: [ADA.id] } }]);
-});
-
-test('the question carries the reasoning effort kept from the composer, but not auto', async () => {
-  const asked = async (reasoningEffort) => {
-    const { chatAssistants, posted } = boot({
-      settings: [
-        { module: 'chat', key: 'sidebar_collapsed', value: true },
-        { module: 'chat', key: 'preferences', value: { reasoningEffort } },
-      ],
-    });
-    await chatAssistants.ask(ADA, 'Hi');
-    return posted().at(-1).body;
-  };
-
-  assert.deepEqual(await asked('high'), { body: 'Hi', reasoning_effort: 'high' });
-  assert.deepEqual(await asked('auto'), { body: 'Hi' });
-});
-
-test('settings that cannot be read do not hold the question back', async () => {
-  const { chatAssistants, posted } = boot({
-    respond: ({ url }) => (url.startsWith('/api/v1/settings') ? refused(500) : null),
-  });
-
-  await chatAssistants.ask(ADA, 'Hi');
-
-  assert.deepEqual(posted().at(-1).body, { body: 'Hi' });
 });
 
 test('asking again after a refused question goes on in the same conversation', async () => {

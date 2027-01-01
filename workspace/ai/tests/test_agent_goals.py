@@ -21,6 +21,7 @@ from workspace.ai.tools import (
     UpdateAgentGoalParams,
 )
 from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.users.services.settings import set_setting
 
 from .agents import call, reply, scripted, tool_context
 
@@ -222,6 +223,19 @@ class RunAgentGoalCheckTests(TestCase):
 
     def _llm_tool_result(self, *tool_calls):
         return reply("", *tool_calls, input_tokens=10, output_tokens=5)
+
+    def test_a_check_in_is_thought_over_as_its_creator_chose(self):
+        from workspace.ai.tasks.agent_goals import run_agent_goal_check
+
+        set_setting(self.user, "chat", "preferences", {"reasoningEffort": "high"})
+        goal = self._goal()
+
+        with scripted(self._llm_result("Nothing to say.")) as script:
+            run_agent_goal_check(str(goal.uuid), goal.next_check_at.isoformat())
+
+        self.assertEqual(script.settings[0]["openai_reasoning_effort"], "high")
+        task = AITask.objects.get(owner=self.bot_user)
+        self.assertEqual(task.input_data["reasoning_effort"], "high")
 
     def test_message_sent_via_tool_is_posted(self):
         # End-to-end through the real tool registry: the model calls

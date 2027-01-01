@@ -376,6 +376,7 @@ def run_bot(
     context=None,
     expects_answer=True,
     reasoning_effort=None,
+    is_repeat=None,
 ) -> BotRun:
     """Run *bot_profile*'s reply to *messages* in *conversation_id*.
 
@@ -385,6 +386,8 @@ def run_bot(
     is discarded). With *expects_answer*, a reply that says nothing and
     leaves no media is sent back to the model once, then fails the run.
     *reasoning_effort* is a ``ReasoningEffort``; None leaves it to the model.
+    *is_repeat* says whether a text only repeats what the bot already wrote:
+    such a reply is sent back once too, and the next one taken as it is.
     """
     deps = ToolDeps(
         user=human_user,
@@ -418,6 +421,13 @@ def run_bot(
     def answered(ctx: RunContext[ToolDeps], output: str | None) -> str | None:
         if expects_answer and not output and not produced_media(ctx.deps.context):
             raise ModelRetry("Your reply was empty. Answer the user in plain text.")
+        if output and is_repeat and not ctx.retry and is_repeat(output):
+            raise ModelRetry(
+                "Your message was not sent: it repeats itself, or what you already "
+                "wrote in this conversation. Write one that says something new, "
+                "and says it once. Call no tool again for it. Only if these exact "
+                "words were asked for, write them again."
+            )
         return output
 
     all_messages, stop, usage = async_to_sync(_iterate)(

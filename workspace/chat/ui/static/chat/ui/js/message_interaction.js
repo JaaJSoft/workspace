@@ -25,7 +25,7 @@ window.messageInteraction = function messageInteraction({ embedded = false } = {
       else tell('chat:answer-optimistic', { tempId, body: optionLabel });
 
       try {
-        const reasoning = window.chatReasoningFields?.() ?? await window.chatAssistants.reasoningFields();
+        const reasoning = window.chatReasoningFields?.() ?? {};
         const resp = await fetch(`/api/v1/chat/messages/${messageUuid}/answer`, {
           method: 'POST',
           headers: {

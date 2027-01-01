@@ -33,8 +33,9 @@ editor. Everything is off until the administrator sets `AI_API_KEY`.
   tools stays done, so it asks first when there were any.
 - **Reasoning effort**: the brain icon of the composer opens a slider, from
   *None* to *Very high*, for how long the model thinks before it answers. It
-  holds for every bot conversation until you change it. Left on *Auto*, the
-  model decides, as it does for scheduled messages and goals.
+  starts on *Medium* and holds for every bot conversation until you change it,
+  the scheduled messages and goals you set up included. On *Auto*, the model
+  decides.
 - **Each reply shows how it was made**: a collapsible timeline of the
   reasoning steps and of every tool used, failed ones included. The info
   icon shows the model, the reasoning effort asked for, the tokens, the time
@@ -213,9 +214,10 @@ which writes each request for the backend it talks to:
   structured output included.
 - The cap counts a model's reasoning too. One that thinks before it answers
   needs an `AI_MAX_TOKENS` with room for both.
-- The effort a user picks in the chat is sent as `reasoning_effort` (`none`,
-  `low`, `medium`, `high` or `xhigh`), with room for the reasoning on top of
-  `AI_MAX_TOKENS`. A model that answers 400 to the level is asked again
+- The effort a user picks in the chat, `medium` until they pick one, is sent
+  as `reasoning_effort` (`none`, `low`, `medium`, `high` or `xhigh`) for all a
+  bot writes, with room for the reasoning on top of `AI_MAX_TOKENS`. On *Auto*
+  nothing is sent. A model that answers 400 to the level is asked again
   without it, and the *Generation details* of the reply say so. A backend that
   ignores the setting says nothing, and neither can the reply.
 - An image a tool returns reaches the model as an image in a message of its
@@ -223,6 +225,10 @@ which writes each request for the backend it talks to:
 - An SVG reaches a model as a PNG of itself, a drawing a bot made as well as
   one a user attached or keeps in Files: backends decode rasters only, and
   fail the whole request on an SVG.
+- A model shown several of its own messages that are alike writes another. A
+  bot's message that only repeats its earlier ones is therefore left out of
+  what the model reads, and a reply that repeats itself or an earlier message
+  is asked for once more before it is posted.
 - A model has to call tools natively. One that writes its calls out as JSON
   in its answer is not understood.
 

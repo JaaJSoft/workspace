@@ -2,7 +2,7 @@ import json
 
 from django import template
 
-from workspace.ai.services.reasoning import ReasoningEffort
+from workspace.ai.services.reasoning import DEFAULT_EFFORT, ReasoningEffort
 from workspace.chat.services.call_labels import call_duration_label
 from workspace.chat.services.interactions import question_to_show
 from workspace.chat.services.person_section import person_conversations
@@ -67,9 +67,14 @@ def chat_module_color():
 
 @register.simple_tag
 def reasoning_efforts():
-    """The levels the composer's slider goes through, in order."""
+    """The levels the composer's slider goes through, in order, and which one
+    it starts on."""
     return [
-        {"value": value, "label": str(label)}
+        {
+            "value": value,
+            "label": str(label),
+            "is_default": value == DEFAULT_EFFORT,
+        }
         for value, label in ReasoningEffort.choices
     ]
 

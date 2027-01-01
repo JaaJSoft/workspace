@@ -1,4 +1,10 @@
 // ── Chat Preferences ──────────────────────────────────────
+// The levels an assistant can be asked to reason at, in order, as
+// {value, label, is_default}.
+window.chatReasoningLevels = JSON.parse(
+    document.getElementById('reasoning-efforts-data')?.textContent || '[]',
+);
+
 window._chatPrefsDefaults = {
     compactConversationList: false,
     compactMessageView: false,
@@ -9,7 +15,7 @@ window._chatPrefsDefaults = {
     // rendered | markdown - how the desktop composer edits the message.
     composerMode: 'rendered',
     // auto, or one of chatReasoningLevels - how long an assistant thinks.
-    reasoningEffort: 'auto',
+    reasoningEffort: window.chatReasoningLevels.find((level) => level.is_default)?.value ?? 'auto',
 };
 // Initial prefs are embedded server-side via |json_script. Reading them
 // synchronously means the first Alpine paint already has the right density
@@ -33,17 +39,12 @@ window.updateChatPref = function updateChatPref(key, value) {
     window.dispatchEvent(new CustomEvent('chat:preferences-changed', { detail: window._chatPrefsCache }));
 };
 
-// The levels an assistant can be asked to reason at, in order, as
-// {value, label}.
-window.chatReasoningLevels = JSON.parse(
-    document.getElementById('reasoning-efforts-data')?.textContent || '[]',
-);
-
-// What a request that has an assistant answer says of its reasoning: nothing
-// on `auto`, which leaves it to the model.
+// What a request that has an assistant answer says of its reasoning. The server
+// knows the preference, but a level picked just before sending may still be on
+// its way there.
 window.chatReasoningFields = function chatReasoningFields() {
     const effort = window._chatPrefsCache.reasoningEffort;
-    return window.chatReasoningLevels.some((level) => level.value === effort)
+    return effort === 'auto' || window.chatReasoningLevels.some((level) => level.value === effort)
         ? { reasoning_effort: effort }
         : {};
 };

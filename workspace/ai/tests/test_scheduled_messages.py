@@ -382,6 +382,57 @@ class GenerateScheduledResponseTests(TestCase):
         self.assertFalse(schedule.is_active)
         self.assertIsNotNone(schedule.last_run_at)
 
+    def _run_due(self, *replies):
+        from workspace.ai.tasks.scheduled import generate_scheduled_response
+
+        schedule = ScheduledMessage.objects.create(
+            conversation=self.conversation,
+            bot=self.bot_user,
+            created_by=self.user,
+            prompt="Say something nice",
+            kind=ScheduledMessage.Kind.ONCE,
+            next_run_at=timezone.now() - timedelta(minutes=1),
+        )
+        with scripted(*replies) as script:
+            generate_scheduled_response(
+                str(schedule.uuid), schedule.next_run_at.isoformat()
+            )
+        task = AITask.objects.get(input_data__schedule_id=str(schedule.uuid))
+        return script, task
+
+    def test_it_is_thought_over_as_its_creator_chose(self):
+        script, task = self._run_due(reply("Hello!"))
+
+        self.assertEqual(script.settings[0]["openai_reasoning_effort"], "medium")
+        self.assertEqual(task.input_data["reasoning_effort"], "medium")
+
+        set_setting(self.user, "chat", "preferences", {"reasoningEffort": "high"})
+        script, _ = self._run_due(reply("Hello!"))
+        self.assertEqual(script.settings[0]["openai_reasoning_effort"], "high")
+
+        set_setting(self.user, "chat", "preferences", {"reasoningEffort": "auto"})
+        script, task = self._run_due(reply("Hello!"))
+        self.assertNotIn("openai_reasoning_effort", script.settings[0])
+        self.assertNotIn("reasoning_effort", task.input_data)
+
+    def test_a_message_like_the_last_unanswered_ones_is_written_again(self):
+        Message.objects.create(
+            conversation=self.conversation,
+            author=self.bot_user,
+            body="(She smiles)\n\nShall we go for a walk by the river?",
+        )
+
+        script, task = self._run_due(
+            reply("(She laughs)\n\nShall we go for a walk by the river?"),
+            reply("The bakery opens at eight, I will bring croissants."),
+        )
+
+        self.assertEqual(len(script.requests), 2)
+        self.assertEqual(
+            task.chat_message.body,
+            "The bakery opens at eight, I will bring croissants.",
+        )
+
     def test_the_task_is_stamped_before_the_history_is_read(self):
         # The stamp says what the run had read: a message sent while the
         # history was being built must not pass for read.

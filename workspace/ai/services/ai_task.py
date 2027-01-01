@@ -228,6 +228,13 @@ def record_prompt_run(ai_task, result):
     ai_task.raw_messages = {"messages": messages_for_storage(result.all_messages())}
 
 
+def keep_refused_effort(ai_task, run):
+    """Record that the model turned down the reasoning effort *run* asked for."""
+    if run.effort_refused:
+        ai_task.input_data = {**ai_task.input_data, "effort_refused": True}
+        ai_task.save(update_fields=["input_data"])
+
+
 def failed_task_count(since):
     """Number of tasks that failed since *since*.
 

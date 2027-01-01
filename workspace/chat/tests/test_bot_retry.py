@@ -222,5 +222,6 @@ class BotRetryQueueTests(APITestCase):
                 "conversation_id": str(self.conv.pk),
                 "message_id": str(self.asked.pk),
                 "replaces": str(self.reply.pk),
+                "reasoning_effort": "medium",
             },
         )

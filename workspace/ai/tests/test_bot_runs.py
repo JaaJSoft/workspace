@@ -180,6 +180,28 @@ class EmptyReplyTests(BotRunCase):
         self.assertEqual(len(self.script.requests), 1)
 
 
+class RepeatedReplyTests(BotRunCase):
+    def test_a_repeated_reply_is_sent_back_to_the_model(self):
+        run = self.run_bot(
+            reply("again"), reply("something new"), is_repeat=lambda t: t == "again"
+        )
+
+        self.assertEqual(run.output, "something new")
+        self.assertEqual(len(self.script.requests), 2)
+
+    def test_the_second_one_is_taken_as_it_is(self):
+        run = self.run_bot(reply("again"), repeat=True, is_repeat=lambda _: True)
+
+        self.assertEqual(run.output, "again")
+        self.assertEqual(len(self.script.requests), 2)
+
+    def test_a_new_reply_is_asked_for_once(self):
+        run = self.run_bot(reply("new"), is_repeat=lambda _: False)
+
+        self.assertEqual(run.output, "new")
+        self.assertEqual(len(self.script.requests), 1)
+
+
 @override_settings(AI_MAX_TOOL_ROUNDS=2, AI_MAX_IDENTICAL_TOOL_CALLS=10)
 class RoundCapTests(BotRunCase):
     def test_a_round_past_the_cap_is_refused_and_the_tools_taken_away(self):

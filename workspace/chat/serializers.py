@@ -7,7 +7,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from workspace.ai.models import AgentGoal, ScheduledMessage
-from workspace.ai.services.reasoning import ReasoningEffort
+from workspace.ai.services.reasoning import AUTO, ReasoningEffort
 from workspace.common.serializers import (
     ApiModelSerializer,
     InstantField,
@@ -432,13 +432,15 @@ class AsksAssistantSerializer(serializers.Serializer):
     """What a request that has the assistant answer may say of the answer."""
 
     reasoning_effort = serializers.ChoiceField(
-        choices=ReasoningEffort.choices,
+        choices=(AUTO, *ReasoningEffort.values),
         required=False,
         allow_null=True,
         default=None,
         help_text=(
-            "How long the assistant thinks before it answers. Left to its "
-            "model without it, or when the model does not take that level."
+            "How long the assistant thinks before it answers. `auto` leaves it "
+            "to its model, as does a level the model does not take. Without "
+            "it, the caller's own choice in Chat holds, `medium` if they made "
+            "none."
         ),
     )
 

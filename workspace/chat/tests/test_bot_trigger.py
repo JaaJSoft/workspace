@@ -10,6 +10,7 @@ from workspace.ai.models import AITask, BotProfile
 from workspace.ai.sse_provider import AIStreamSSEProvider
 from workspace.chat.models import Conversation, ConversationMember, Message
 from workspace.core.sse_registry import read_user_events
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -60,6 +61,7 @@ class BotReplyDispatchTests(APITestCase):
             {
                 "conversation_id": str(self.conversation.uuid),
                 "message_id": resp.json()["uuid"],
+                "reasoning_effort": "medium",
             },
         )
         mock_delay.assert_called_once_with(str(task.uuid))
@@ -71,12 +73,28 @@ class BotReplyDispatchTests(APITestCase):
         task = AITask.objects.get(owner=self.bot)
         self.assertEqual(task.input_data["reasoning_effort"], "xhigh")
 
-    def test_an_effort_left_out_and_a_null_one_are_the_same(self, _delay, _push):
+    def _efforts(self):
+        return [
+            task.input_data.get("reasoning_effort")
+            for task in AITask.objects.filter(owner=self.bot)
+        ]
+
+    def test_an_effort_left_out_or_null_is_the_one_the_sender_keeps(
+        self, _delay, _push
+    ):
+        set_setting(self.user, "chat", "preferences", {"reasoningEffort": "high"})
+
         self._send()
         self._send(reasoning_effort=None)
 
-        for task in AITask.objects.filter(owner=self.bot):
-            self.assertNotIn("reasoning_effort", task.input_data)
+        self.assertEqual(self._efforts(), ["high", "high"])
+
+    def test_auto_leaves_it_to_the_model_whatever_the_sender_keeps(self, _delay, _push):
+        set_setting(self.user, "chat", "preferences", {"reasoningEffort": "high"})
+
+        self._send(reasoning_effort="auto")
+
+        self.assertEqual(self._efforts(), [None])
 
     def test_an_effort_that_does_not_exist_posts_nothing(self, _delay, _push):
         resp = self._send(reasoning_effort="maximum")

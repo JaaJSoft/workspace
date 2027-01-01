@@ -2584,10 +2584,6 @@ msgstr "Original"
 msgid "%(owner)s is editing this file"
 msgstr "%(owner)s modifie ce fichier"
 
-#: ui/templates/files/ui/viewers/lock_banner.html
-msgid "Force unlock"
-msgstr "Forcer le déverrouillage"
-
 #: ui/templates/files/ui/viewers/markdown_viewer.html
 #: ui/templates/files/ui/viewers/text_viewer.html
 msgid "Save (Ctrl+S)"

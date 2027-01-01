@@ -44,6 +44,14 @@ window.viewerPanelMixin = function viewerPanelMixin() {
       return holds;
     },
 
+    // Whether the editor in the panel is read-only under someone else's lock
+    // (lock_banner.html): loading it again is what makes it editable once
+    // they let go.
+    viewerPanelLocked() {
+      const panel = document.getElementById(this._viewerPanelId());
+      return !!(panel && panel.querySelector('[data-viewer-locked]'));
+    },
+
     // Whether the panel may be closed or replaced now. Every path the user
     // takes away from an editor asks it first: clearViewerPanel() disposes
     // what is on screen and cannot ask anything.

@@ -608,6 +608,12 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       this._on(window, 'sse:files.lock.released', (e) => {
         if (!this.viewerPanelHolds().length) reloadCurrent(e);
       });
+      // The release may have gone by while the stream was down.
+      this._on(window, 'sse:reconnect', () => {
+        if (this.open && this.viewerPanelLocked() && !this.viewerPanelHolds().length) {
+          this.openFile(this.fileUuid, this.fileName, this.fileType, false);
+        }
+      });
 
       this._listeners.push(window.attachSwipeNavigation(swipeEl, {
         onPrev: () => this.navigatePrev(),

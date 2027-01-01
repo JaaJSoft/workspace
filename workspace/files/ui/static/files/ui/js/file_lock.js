@@ -115,37 +115,6 @@ window.fileLock = function(fileUuid, getCSRFToken) {
     },
 
     /**
-     * Force unlock then re-acquire.
-     * @param {object} self - Alpine component instance
-     * @param {object} callbacks
-     * @param {function} callbacks.onAcquired - called on successful re-acquire
-     * @param {function} callbacks.onFailed - called if re-acquire fails
-     */
-    forceUnlock: function(self, callbacks) {
-      _fetch('DELETE').then(function() {
-        _hasLock = false;
-        return _fetch('PUT');
-      }).then(function(resp) {
-        if (!_stillOpen(resp)) return;
-        if (resp.ok) {
-          _hasLock = true;
-          self.lockOwner = null;
-          if (callbacks && callbacks.onAcquired) callbacks.onAcquired();
-          startHeartbeat(self, callbacks && callbacks.onLocked);
-        } else {
-          if (callbacks && callbacks.onFailed) callbacks.onFailed();
-          return window.apiErrorFrom(resp, gettext('Failed to acquire lock')).then(function(message) {
-            if (window.AppAlert) window.AppAlert.error(message);
-          });
-        }
-      }).catch(function(e) {
-        console.error('Force unlock failed:', e);
-        if (callbacks && callbacks.onFailed) callbacks.onFailed();
-        if (window.AppAlert) window.AppAlert.error(gettext('Force unlock failed'));
-      });
-    },
-
-    /**
      * Release the lock and stop heartbeat. Call in dispose().
      */
     dispose: function() {

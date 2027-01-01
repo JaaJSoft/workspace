@@ -229,7 +229,15 @@ window.notesApp = function notesApp(config) {
 
             // Catch up on notes changed elsewhere while the stream was down
             // (resumed tab, or a bfcache restore after a mobile back).
-            window.addEventListener('sse:reconnect', () => this.resync());
+            window.addEventListener('sse:reconnect', () => {
+                this.resync();
+                this._reloadLockedNote();
+            });
+            window.addEventListener('sse:files.lock.released', (e) => {
+                if (this.selectedNote && e.detail && e.detail.file === this.selectedNote.uuid) {
+                    this._reloadLockedNote();
+                }
+            });
 
             // Listen for file action dialog events (use named functions to prevent duplicates)
             const self = this;
@@ -534,7 +542,7 @@ window.notesApp = function notesApp(config) {
             }
 
             if (!skipUrl) {
-                this.selectedNote = null;
+                this._deselectNote();
                 this.updateUrl();
             }
         },
@@ -843,10 +851,27 @@ window.notesApp = function notesApp(config) {
             }
         },
 
+        // The editor goes with its note: left mounted behind the list, it
+        // would keep renewing the note's lock. It saves what it still holds.
+        _deselectNote() {
+            this.teardownViewerPanel();
+            this.selectedNote = null;
+        },
+
+        // A note opened under someone's lock only becomes editable by loading
+        // again. An editor holding the lock itself is left alone: loading it
+        // again releases its lock, which announces a release, and so on.
+        _reloadLockedNote() {
+            // While the panel loads, its answer may predate the release.
+            if (!this.selectedNote || !(this.viewerLoading || this.viewerPanelLocked())) return;
+            if (this.viewerPanelHolds().length) return;
+            this.selectNote(this.selectedNote, { history: 'none' });
+        },
+
         // Back on the list: undoes the opening when the list is the entry it
         // was opened from, rewrites this one otherwise.
         closeNote() {
-            this.selectedNote = null;
+            this._deselectNote();
             window.navHistory.returnTo(this._urlForState());
         },
 
@@ -882,7 +907,7 @@ window.notesApp = function notesApp(config) {
             if (gen !== this._restoreGen) return;
 
             if (!fileId) {
-                this.selectedNote = null;
+                this._deselectNote();
             } else if (!this.selectedNote || this.selectedNote.uuid !== fileId) {
                 let note = this.notes.find(function(n) { return n.uuid === fileId; });
                 if (!note && isValidUuid(fileId)) {

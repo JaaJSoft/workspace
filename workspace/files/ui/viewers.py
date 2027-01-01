@@ -382,8 +382,8 @@ def _text_context(viewer, request, decoded) -> dict:
 
     The editors save in UTF-8, over the whole file, so one in another encoding
     is read-only: a save would convert it, for good if the encoding was
-    misjudged. Its lock goes unsaid, since the banner offers to take it and
-    then lets the user type.
+    misjudged. Its lock goes unsaid: the file would stay read-only once the
+    lock is let go.
     """
     context = viewer.get_context(request)
     context["content"] = decoded.text

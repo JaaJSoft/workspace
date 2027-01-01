@@ -500,19 +500,6 @@
         }
       },
 
-      forceUnlock() {
-        const self = this;
-        if (!_lock) return;
-        _lock.forceUnlock(self, {
-          onAcquired: function() {
-            if (_crepe) {
-              _crepe.setReadonly(false);
-              _attachEditHandlers(self, _container);
-            }
-          },
-        });
-      },
-
       save(opts) {
         if (_pendingSave) return _pendingSave;
         const run = this._save(opts);

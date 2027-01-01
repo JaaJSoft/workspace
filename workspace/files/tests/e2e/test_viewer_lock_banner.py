@@ -1,7 +1,8 @@
 """E2E: an editor opened on a file someone else is editing says who.
 
 The text and markdown editors open read-only on a file another user holds
-the lock of, under a banner naming that user with a way to force the lock.
+the lock of, under a banner naming that user, and become editable once the
+lock is let go.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ class ViewerLockBannerTests(PlaywrightTestCase):
         self.editor = self.create_user(username="bob")
         self.login_as(self.owner)
 
-    def _assert_banner_names_the_editor(self, name, mime_type):
+    def _assert_read_only_until_released(self, name, mime_type):
         file_obj = tree.create_file(
             self.owner,
             name,
@@ -44,10 +45,26 @@ class ViewerLockBannerTests(PlaywrightTestCase):
         expect(panel.get_by_text("bob is editing this file")).to_be_visible(
             timeout=20000
         )
-        expect(panel.get_by_role("button", name="Force unlock")).to_be_visible()
+        save = panel.get_by_role("button", name="Save")
+        expect(save).to_have_count(0)
+        # The server refuses to take a live lock over: nothing may offer it.
+        expect(panel.get_by_role("button", name="Force unlock")).to_have_count(0)
+
+        File.objects.filter(pk=file_obj.pk).update(
+            locked_by=None, locked_at=None, lock_expires_at=None
+        )
+        # What the event stream, stubbed here, dispatches on the page.
+        self.page.evaluate(
+            """(file) => window.dispatchEvent(
+                new CustomEvent('sse:files.lock.released', { detail: { file } }))""",
+            str(file_obj.uuid),
+        )
+
+        expect(save).to_be_visible(timeout=20000)
+        expect(panel.get_by_text("bob is editing this file")).to_be_hidden()
 
     def test_text_editor(self):
-        self._assert_banner_names_the_editor("draft.txt", "text/plain")
+        self._assert_read_only_until_released("draft.txt", "text/plain")
 
     def test_markdown_editor(self):
-        self._assert_banner_names_the_editor("draft.md", "text/markdown")
+        self._assert_read_only_until_released("draft.md", "text/markdown")

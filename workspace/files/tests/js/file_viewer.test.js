@@ -369,7 +369,13 @@ test('an answer about a file the gallery left behind is dropped', async () => {
 // of items: while one is left the gallery ends with a [data-gallery-more]
 // element whose load() appends it, a new element each time, as a swap does.
 function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/chat/c' } = {}) {
-  const panel = { replaceChildren() {}, querySelector: () => null };
+  const panel = {
+    locked: false,
+    replaceChildren() {},
+    querySelector(selector) {
+      return selector === '[data-viewer-locked]' && this.locked ? {} : null;
+    },
+  };
   const actionCalls = [];
   const history = [];
   const listeners = {};
@@ -484,7 +490,7 @@ function makeModal(options = {}, { items = {}, more = {}, location = 'http://x/c
   modal.init();
   const opener = (detail) => listeners[options.event]({ detail });
   const restore = (href) => { win.href = href; return listeners['nav:restore'](); };
-  return { modal, dialog, loads, loadsMore, actionCalls, history, opener, restore, listeners, lists, row, editor };
+  return { modal, panel, dialog, loads, loadsMore, actionCalls, history, opener, restore, listeners, lists, row, editor };
 }
 
 // Takes the items from `from` to `to` out of a gallery's page and leaves one
@@ -1165,6 +1171,22 @@ test('the dialog the browser closed anyway comes back when the editor keeps its 
 
   assert.equal(modal.open, true);
   assert.equal(dialog.open, true);
+});
+
+test('a stream back up loads a file read-only under a lock again, and no other', () => {
+  const { modal, panel, loads, opener, listeners } = makeModal({ event: 'open' });
+  opener({ uuid: 'a', name: 'a.txt', type: 'text' });
+
+  listeners['sse:reconnect']();
+  assert.equal(loads.length, 1);
+
+  panel.locked = true;
+  listeners['sse:reconnect']();
+  assert.equal(loads.length, 2);
+
+  modal.open = false;
+  listeners['sse:reconnect']();
+  assert.equal(loads.length, 2);
 });
 
 test('news of the file is not loaded over an editor holding unsaved changes', () => {

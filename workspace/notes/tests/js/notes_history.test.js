@@ -17,6 +17,8 @@ const NOTE_B = { uuid: '0190d5a0-0000-7000-8000-00000000000b', name: 'B.md' };
 function makeApp({ url = '/notes', prefs = {}, config = {} } = {}) {
   const writes = [];
   const fetched = [];
+  // The note each teardown found selected.
+  const teardowns = [];
   const known = { [NOTE_A.uuid]: NOTE_A, [NOTE_B.uuid]: NOTE_B };
   let ctx;
   const navigate = (next) => { ctx.location = new URL(next, 'http://testserver'); };
@@ -40,7 +42,7 @@ function makeApp({ url = '/notes', prefs = {}, config = {} } = {}) {
       activeElement: null,
     },
     tagsMixin: () => ({}),
-    viewerPanelMixin: () => ({}),
+    viewerPanelMixin: () => ({ teardownViewerPanel() { teardowns.push(this.selectedNote); } }),
     navHistory: {
       push: (next) => { writes.push(['push', next]); navigate(next); },
       replace: (next) => { writes.push(['replace', next]); navigate(next); },
@@ -58,7 +60,7 @@ function makeApp({ url = '/notes', prefs = {}, config = {} } = {}) {
     this.activeView = view;
     this.activeId = id || null;
   };
-  return { app, ctx, writes, fetched, navigate };
+  return { app, ctx, writes, fetched, teardowns, navigate };
 }
 
 function restoreEvent(stale = false) {
@@ -98,6 +100,19 @@ test('Escape closes the note through the same path as the back arrow', async () 
 
   assert.equal(app.selectedNote, null);
   assert.deepStrictEqual(writes.at(-1), ['returnTo', '/notes']);
+});
+
+test('every way off a note lets its editor go', async () => {
+  const closed = makeApp();
+  await closed.app.selectNote(NOTE_A);
+  closed.app.closeNote();
+  assert.equal(closed.teardowns.length, 1);
+
+  const restored = makeApp();
+  await restored.app.selectNote(NOTE_A);
+  restored.navigate('/notes');
+  await restored.app.onRestore(restoreEvent());
+  assert.equal(restored.teardowns.length, 1);
 });
 
 test('a deep link opens its note without pushing an entry', async () => {

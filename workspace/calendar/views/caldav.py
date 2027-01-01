@@ -575,7 +575,14 @@ class CalendarCollectionView(_CalDavView):
             masters = [
                 present[c.event_uuid] for c in changes if c.event_uuid in present
             ]
-            gone = [c.name for c in changes if c.event_uuid not in present]
+            # A name deleted then used again has a change for each of its rows:
+            # it is reported once, and as gone only when nothing is served there.
+            served = {object_name(master) for master in masters}
+            gone = dict.fromkeys(
+                c.name
+                for c in changes
+                if c.event_uuid not in present and c.name not in served
+            )
         _add_objects(multistatus, path, calendar, masters, mode, requested)
         for name in gone:
             multistatus.add_status(f"{path}{name}", 404)

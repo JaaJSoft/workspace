@@ -744,7 +744,7 @@ class SyncTests(CardDavTestCase):
         self.zoe = create_person(owner=self.user, display_name="Zoe")
         self.zoe_href = f"{self.book_path}{self.zoe.uuid}.vcf"
 
-    def _sync(self, token="", path=None):
+    def _sync_tree(self, token="", path=None):
         response = self.report(
             f'<d:sync-collection xmlns:d="DAV:">'
             f"<d:sync-token>{token}</d:sync-token><d:sync-level>1</d:sync-level>"
@@ -752,12 +752,21 @@ class SyncTests(CardDavTestCase):
             path=path,
         )
         self.assertEqual(response.status_code, 207, response.content)
-        tree = self.xml(response)
-        entries = {
-            r.findtext(f"{D}href"): (r.findtext(f"{D}status") or "changed")
+        return self.xml(response)
+
+    def _statuses(self, tree):
+        return [
+            (r.findtext(f"{D}href"), r.findtext(f"{D}status") or "changed")
             for r in tree.iter(f"{D}response")
-        }
-        return entries, tree.findtext(f"{D}sync-token")
+        ]
+
+    def _sync_statuses(self, token):
+        """Every entry of the answer, a resource reported twice included."""
+        return self._statuses(self._sync_tree(token))
+
+    def _sync(self, token="", path=None):
+        tree = self._sync_tree(token, path)
+        return dict(self._statuses(tree)), tree.findtext(f"{D}sync-token")
 
     def test_sync_collection(self):
         jane = f"{self.book_path}jane.vcf"
@@ -794,6 +803,16 @@ class SyncTests(CardDavTestCase):
 
         changes, _ = self._sync(token)
         self.assertEqual(changes, {self.zoe_href: "HTTP/1.1 404 Not Found"})
+
+    def test_a_name_used_again_is_reported_once(self):
+        jane = f"{self.book_path}jane.vcf"
+        _, token = self._sync()
+        self.dav("DELETE", jane)
+        self.put("jane.vcf", JANE)
+        self.assertEqual(self._sync_statuses(token), [(jane, "changed")])
+
+        self.dav("DELETE", jane)
+        self.assertEqual(self._sync_statuses(token), [(jane, "HTTP/1.1 404 Not Found")])
 
     def test_moving_a_contact_to_a_group_book_moves_it_between_books(self):
         group_book = f"/carddav/addressbooks/alice/group-{self.team.pk}/"

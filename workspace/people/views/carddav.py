@@ -462,7 +462,14 @@ class AddressBookView(_CardDavView):
             cards = [
                 present[c.object_uuid] for c in changes if c.object_uuid in present
             ]
-            gone = [c.name for c in changes if c.object_uuid not in present]
+            # A name deleted then used again has a change for each of its rows:
+            # it is reported once, and as gone only when nothing is served there.
+            served = {object_name(card) for card in cards}
+            gone = dict.fromkeys(
+                c.name
+                for c in changes
+                if c.object_uuid not in present and c.name not in served
+            )
         _add_cards(multistatus, path, book, cards, mode, requested, version)
         for name in gone:
             multistatus.add_status(f"{path}{name}", 404)

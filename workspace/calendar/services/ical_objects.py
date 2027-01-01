@@ -607,7 +607,7 @@ def _parse_vevent(vevent, raw, default_tz, strict):
             raw = _without_declared_zones(vevent, raw)
     except InvalidObject:
         raise
-    except ValueError, TypeError, AttributeError:
+    except ValueError, TypeError, AttributeError, OverflowError:
         raise InvalidObject("An event property could not be read.") from None
 
     if all_day:

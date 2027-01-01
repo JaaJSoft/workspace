@@ -128,6 +128,24 @@ class DeclaredZoneDatesTests(SimpleTestCase):
             with self.subTest(line=line):
                 self.assertEqual(self._rule(line), [expected])
 
+    def test_a_period_across_a_clock_change_keeps_its_length(self):
+        # The clocks of the zone go from 02:00 to 03:00 on 29 March 2026.
+        office = zone("Office").removesuffix("\r\n").split("\r\n")
+        for period, expected in (
+            ("20260329T013000/PT2H", "20260329T003000Z/20260329T023000Z"),
+            ("20260329T013000/20260329T043000", "20260329T003000Z/20260329T023000Z"),
+            # A day is one of the calendar, whatever its hours.
+            ("20260328T090000/P1D", "20260328T080000Z/20260329T070000Z"),
+            ("20260328T090000/P1DT1H", "20260328T080000Z/20260329T080000Z"),
+        ):
+            with self.subTest(period=period):
+                line = f"RDATE;TZID=Office;VALUE=PERIOD:{period}"
+                body = _ics([*SINGLE, line], extra_components=[office])
+
+                rule = parse_object(body).master.rule
+
+                self.assertEqual(rule, f"RDATE;VALUE=PERIOD:{expected}")
+
     def test_dates_in_a_zone_everyone_knows_are_kept_as_written(self):
         for tzid in ("Europe/Paris", "Romance Standard Time"):
             line = f"EXDATE;TZID={tzid}:20260309T090000"
@@ -205,6 +223,19 @@ class FeedInteropTests(FeedTestCase):
             occurrence_starts(self.calendar),
             [datetime(2026, 3, day, 8, tzinfo=UTC) for day in (2, 11, 16, 23)],
         )
+
+    def test_a_date_out_of_range_costs_its_event_alone(self):
+        for name, lines in (
+            ("excluded", [*WEEKLY, f"EXDATE;TZID={CUSTOM}:00010101T000000"]),
+            ("known zone", [*WEEKLY, "EXDATE;TZID=Asia/Tokyo:00010101T000000"]),
+            ("start", ["UID:weekly", "DTSTART;TZID=Asia/Tokyo:00010101T000000"]),
+            ("end", ["UID:weekly", "DTSTART:99991231T000000Z", "DURATION:P9D"]),
+        ):
+            with self.subTest(name):
+                self._sync(_ics(lines, SINGLE, extra_components=[FIXED_ZONE]))
+
+                self.assertTrue(self._masters().filter(ical_uid="single").exists())
+                Event.objects.all().delete()
 
     def test_a_sequence_out_of_range_does_not_cost_the_feed(self):
         self._sync(

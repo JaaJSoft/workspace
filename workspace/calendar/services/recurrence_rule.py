@@ -306,8 +306,14 @@ def _utc_values(body, slots):
         text = _ical_utc(slot)
         if isinstance(value, tuple):
             start, end = value
-            length = end if isinstance(end, timedelta) else end - start
-            text += f"/{_ical_utc(slot + length)}"
+            if isinstance(end, timedelta):
+                # Days are the calendar's, hours are elapsed time, whatever
+                # the clock does meanwhile (RFC 5545 3.3.6).
+                finish = (slot + timedelta(days=end.days)).astimezone(UTC)
+                finish += timedelta(seconds=end.seconds)
+            else:
+                finish = slot + (end - start)
+            text += f"/{_ical_utc(finish)}"
         written.append(text)
     return ",".join(written)
 

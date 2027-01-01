@@ -10,7 +10,12 @@
 {% endcomment %}
 
 {% block photos_content %}
-  <div id="library-map-page" class="h-full flex flex-col">
+  {# On the page, not the offer: the properties panel turns the map off as well as on. #}
+  <div
+    id="library-map-page"
+    class="h-full flex flex-col"
+    @photo-map-preference.window="_refresh(['photos-nav', 'photos-content'])"
+  >
     <header class="shrink-0 border-b border-base-300 bg-base-100">
       <div class="flex items-center gap-3 px-4 py-3">
         {% include "ui/partials/drawer_toggle.html" with drawer_id="photos-drawer" class="lg:hidden" %}
@@ -190,7 +195,6 @@
       <div
         class="flex-1 flex flex-col items-center justify-center text-center gap-3 px-6 py-24"
         x-data="photoMapPreference()"
-        @photo-map-preference.window="_refresh(['photos-nav', 'photos-content'])"
         data-library-map-offer
       >
         <div class="rounded-full bg-module/10 p-5">

@@ -869,6 +869,20 @@ msgstr[2] ""
 "la corbeille de Fichiers."
 
 #: ui/static/photos/ui/js/photos.js
+msgid "Cancelled: %(count)s photo moved to the trash"
+msgid_plural "Cancelled: %(count)s photos moved to the trash"
+msgstr[0] "Annulé : %(count)s photo mise à la corbeille"
+msgstr[1] "Annulé : %(count)s de photos mises à la corbeille"
+msgstr[2] "Annulé : %(count)s photos mises à la corbeille"
+
+#: ui/static/photos/ui/js/photos.js
+msgid "Interrupted: %(count)s photo moved to the trash"
+msgid_plural "Interrupted: %(count)s photos moved to the trash"
+msgstr[0] "Interrompu : %(count)s photo mise à la corbeille"
+msgstr[1] "Interrompu : %(count)s de photos mises à la corbeille"
+msgstr[2] "Interrompu : %(count)s photos mises à la corbeille"
+
+#: ui/static/photos/ui/js/photos.js
 msgid "Moved %(count)s photo to the trash"
 msgid_plural "Moved %(count)s photos to the trash"
 msgstr[0] "%(count)s photo mise à la corbeille"

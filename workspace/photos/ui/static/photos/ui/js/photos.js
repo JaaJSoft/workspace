@@ -300,6 +300,7 @@ window.photosApp = function photosApp() {
         const tile = this._tile(uuid);
         if (tile) tile.dataset.favorite = isFavorite ? '1' : '0';
         this._forgetActions([uuid]);
+        this._renewSelectionActions();
         if (this.propertiesUuid === uuid) this.reloadPropertiesPanel();
       });
       window.addEventListener('shares-changed', () => this.reloadPropertiesPanel());
@@ -874,13 +875,14 @@ window.photosApp = function photosApp() {
           window.fileActions.showRenameDialog(photo.uuid, photo.name);
           break;
         case 'toggle_sensitive':
-          this.markSensitive([photo.uuid], !(action.state && action.state.is_sensitive));
+          this.markSensitive([photo.uuid], !(action.state && action.state.is_sensitive))
+            .then(() => this._renewSelectionActions());
           break;
         case 'delete':
           this.trashPhoto(photo.uuid, photo.name);
           break;
         case 'optimize':
-          this.optimizePhotos([photo.uuid]);
+          this.optimizePhotos([photo.uuid]).then(() => this._renewSelectionActions());
           break;
       }
     },
@@ -904,6 +906,7 @@ window.photosApp = function photosApp() {
     // token its URL carries) and gives it the shape the edit shows at.
     _showTileEdit(uuid, edit, version) {
       this._forgetActions([uuid]);
+      this._renewSelectionActions();
       const tile = this._tile(uuid);
       if (!tile) return;
       const width = Number(tile.dataset.width);
@@ -962,6 +965,7 @@ window.photosApp = function photosApp() {
         const tile = this._tile(uuid);
         if (tile) tile.dataset.favorite = isFavorite ? '0' : '1';
         this._forgetActions([uuid]);
+        this._renewSelectionActions();
       } catch (error) {
         window.AppAlert.error(error.message || gettext('Failed to update favorites'));
       }
@@ -988,11 +992,7 @@ window.photosApp = function photosApp() {
       if (marked.length && this._sensitiveMarkLeaves(sensitive)) {
         if (marked.includes(this.propertiesUuid)) this.closePropertiesPanel();
         this._removeTiles(marked);
-        // Emptied: the whole listing, for its empty state. The Map page has
-        // no header: its counts and points come back with the content, at the
-        // view its address keeps.
-        const onMap = !!document.getElementById('library-map-page');
-        this._refresh(['photos-nav', this._emptied() || onMap ? 'photos-content' : 'photos-header']);
+        this._refreshCounts();
       }
       return !refused;
     },
@@ -1060,6 +1060,7 @@ window.photosApp = function photosApp() {
       }
       if (this.propertiesUuid === uuid) this.closePropertiesPanel();
       this._removeTiles([uuid]);
+      this._refreshCounts();
     },
 
     // The photos left the listing: their tiles go, and the rows the grid
@@ -1149,6 +1150,15 @@ window.photosApp = function photosApp() {
       });
       this._refreshing = (this._refreshing || Promise.resolve()).then(run);
       return this._refreshing;
+    },
+
+    // Photos left the listing: the counts follow. Emptied, the whole listing
+    // is read again, for its empty state; so is the Map page, which has no
+    // header: its counts and points come back with the content, at the view
+    // its address keeps.
+    _refreshCounts() {
+      const whole = this._emptied() || !!document.getElementById('library-map-page');
+      return this._refresh(['photos-nav', whole ? 'photos-content' : 'photos-header']);
     },
 
     // ── Selection ───────────────────────────────────────
@@ -1267,6 +1277,13 @@ window.photosApp = function photosApp() {
 
     _forgetActions(uuids) {
       uuids.forEach((uuid) => { delete this._actionsCache[uuid]; });
+    },
+
+    // After _forgetActions, when the selection stays as it is: nothing else
+    // asks the registry again about a photo it still holds.
+    _renewSelectionActions() {
+      if (this.selection.every((uuid) => uuid in this._actionsCache)) return Promise.resolve();
+      return this._loadSelectionActions();
     },
 
     // ── Selection actions ───────────────────────────────
@@ -1404,7 +1421,11 @@ window.photosApp = function photosApp() {
       this.selectionBusy = true;
       const done = await this.markSensitive(uuids, add);
       this.selectionBusy = false;
-      if (!done) return;
+      if (!done) {
+        // Still selected, to try again: some may have been marked.
+        await this._renewSelectionActions();
+        return;
+      }
       const count = uuids.length;
       window.AppAlert.success(
         interpolate(add
@@ -1552,30 +1573,50 @@ window.photosApp = function photosApp() {
       });
       if (!ok) return;
       this.selectionBusy = true;
-      let done = [];
       let report = null;
       let refusal = null;
       try {
-        report = await window.fileOperations.run('trash', uuids);
-        done = window.operationDoneUuids(report, uuids);
+        // A whole library is more than one operation takes: sent as several.
+        report = await window.fileOperations.runInBatches('trash', uuids);
+        refusal = report.refusal;
       } catch (err) {
         // Nothing went: reported below.
         refusal = err;
       }
       this.selectionBusy = false;
-      if (done.includes(this.propertiesUuid)) this.closePropertiesPanel();
+      const done = report ? report.done : [];
+      const stopped = report ? report.stopped : [];
+      const counts = (report && report.counts) || {};
+      // The report does not say which photos of a stopped operation went, nor
+      // names every failure past the ones it lists: the listing tells.
+      const incomplete = stopped.length > 0
+        || (counts.failed || 0) > ((report && report.errors) || []).length;
+      if (done.includes(this.propertiesUuid) || stopped.includes(this.propertiesUuid)) {
+        this.closePropertiesPanel();
+      }
       this._removeTiles(done);
-      this._reportEach(
-        done.length, uuids.length,
-        interpolate(ngettext(
-          'Moved %(count)s photo to the trash', 'Moved %(count)s photos to the trash', done.length,
-        ), { count: done.length }, true),
-        photosOperationReason(report, refusal) || gettext('Failed to move the photos to the trash'),
-      );
-      this.clearSelection();
-      if (!done.length) return;
-      // Emptied: the whole listing, for its empty state.
-      this._refresh(['photos-nav', this._emptied() ? 'photos-content' : 'photos-header']);
+      const count = counts.done || 0;
+      if (stopped.length) {
+        window.AppAlert.warning(interpolate(report.status === 'cancelled'
+          ? ngettext(
+            'Cancelled: %(count)s photo moved to the trash', 'Cancelled: %(count)s photos moved to the trash', count,
+          )
+          : ngettext(
+            'Interrupted: %(count)s photo moved to the trash', 'Interrupted: %(count)s photos moved to the trash', count,
+          ), { count }, true));
+      } else {
+        this._reportEach(
+          count, uuids.length,
+          interpolate(ngettext(
+            'Moved %(count)s photo to the trash', 'Moved %(count)s photos to the trash', count,
+          ), { count }, true),
+          photosOperationReason(report, refusal) || gettext('Failed to move the photos to the trash'),
+        );
+      }
+      // A refusal keeps what was not sent selected, to try again.
+      if (!refusal) this.clearSelection();
+      if (incomplete) this._refresh(['photos-nav', 'photos-content']);
+      else if (done.length) this._refreshCounts();
     },
 
     startLongPress(tile) {
@@ -1834,8 +1875,7 @@ window.photosApp = function photosApp() {
       window.AppAlert.success(interpolate(ngettext(
         'Removed %(count)s photo from the album', 'Removed %(count)s photos from the album', files.length,
       ), { count: files.length }, true), { duration: 2000 });
-      // Emptied: the whole listing, for its empty state.
-      this._refresh(['photos-nav', this._emptied() ? 'photos-content' : 'photos-header']);
+      this._refreshCounts();
     },
 
     async setAlbumCover(fileUuid) {

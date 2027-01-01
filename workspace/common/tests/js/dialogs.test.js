@@ -24,6 +24,8 @@ function element() {
     addEventListener(type, handler) { this.listeners[type] = handler; },
     removeEventListener(type) { delete this.listeners[type]; },
     showModal() { this.open = true; },
+    close() { this.open = false; },
+    focus() {},
   };
 }
 
@@ -70,4 +72,30 @@ test('closing a dialog of markup leaves nothing of it behind', () => {
   elements['app-dialog-message'].listeners.close();
 
   assert.equal(elements['app-dialog-message-message'].innerHTML, '');
+});
+
+test('a question withdrawn by its signal closes and answers no', async () => {
+  const { AppDialog, elements } = loadDialogs();
+  const asked = new AbortController();
+  const answer = AppDialog.confirm({ message: 'Delete?', signal: asked.signal });
+  assert.equal(elements['app-dialog-confirm'].open, true);
+
+  asked.abort();
+
+  assert.equal(elements['app-dialog-confirm'].open, false);
+  assert.equal(elements['app-dialog-confirm-ok'].listeners.click, undefined);
+  assert.equal(await answer, false);
+});
+
+test('a signal aborted after the answer leaves the next question alone', async () => {
+  const { AppDialog, elements } = loadDialogs();
+  const first = new AbortController();
+  const answer = AppDialog.confirm({ message: 'First?', signal: first.signal });
+  elements['app-dialog-confirm-ok'].listeners.click();
+  assert.equal(await answer, true);
+
+  AppDialog.confirm({ message: 'Second?' });
+  first.abort();
+
+  assert.equal(elements['app-dialog-confirm'].open, true);
 });

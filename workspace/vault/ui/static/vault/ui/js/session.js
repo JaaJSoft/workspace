@@ -415,7 +415,7 @@ window.vaultSession = (function () {
       idleLockMs = value * 60 * 1000;
       // The deadline moves now: a preference that only takes effect at the
       // next unlock is one the user cannot see working.
-      if (unlocked) expiresAt = Date.now() + idleLockMs;
+      this.noteActivity();
     },
 
     secondsUntilLock: function () {
@@ -423,7 +423,14 @@ window.vaultSession = (function () {
       return Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
     },
     noteActivity: function () {
-      if (unlocked) expiresAt = Date.now() + idleLockMs;
+      if (!unlocked) return;
+      // A machine waking from sleep can deliver input before the first tick:
+      // a deadline that has passed locks, it is never moved.
+      if (Date.now() >= expiresAt) {
+        this.lock();
+        return;
+      }
+      expiresAt = Date.now() + idleLockMs;
     },
     tick: function () {
       if (unlocked && Date.now() >= expiresAt) this.lock();
@@ -439,9 +446,12 @@ window.vaultSession = (function () {
       // above means a later re-unlock reuses this same ticker rather than
       // accumulating a second one - so nothing needs cancelling.
       ticker = setInterval(function () { self.tick(); }, 1000);
+      // Captured, so that an overdue lock lands before the page acts on the
+      // input, and an element that stops the event cannot hide it from here.
       ['pointerdown', 'keydown', 'wheel'].forEach(function (name) {
         document.addEventListener(name, function () { self.noteActivity(); }, {
           passive: true,
+          capture: true,
         });
       });
       // A hidden tab is a machine the user has walked away from, and pagehide

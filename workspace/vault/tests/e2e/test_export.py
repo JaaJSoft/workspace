@@ -508,10 +508,9 @@ class ExportWalkTests(VaultBrowserCase):
     def test_the_warning_does_not_depend_on_the_shared_dialog_script(self):
         """The gate is this dialog's own state, so nothing can fail to load it.
 
-        dialogs.js answers true when the script is missing - the right default
-        for a destructive action the user already asked for, and the wrong one
-        for the warning that a file holding every password in the clear is
-        about to be written. Served empty, the script changes nothing here.
+        Without dialogs.js every confirmation of the page is refused, and the
+        export would be refused with them. Served empty, the script changes
+        nothing here: the warning still shows and can still be accepted.
         """
         self.page.route(
             DIALOGS_SCRIPT,

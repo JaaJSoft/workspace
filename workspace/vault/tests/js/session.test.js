@@ -550,6 +550,23 @@ test('the session locks itself once the countdown reaches zero', async () => {
   assert.equal(h.session.isUnlocked(), false);
 });
 
+test('input that arrives once the deadline has passed locks instead of renewing', async () => {
+  // A machine back from sleep delivers a click before the first tick.
+  const h = clockHarness();
+  await h.session.unlock({ password: 'pw', secretText: SECRET, remember: false });
+  h.advance(300001);
+  h.session.noteActivity();
+  assert.equal(h.session.isUnlocked(), false);
+});
+
+test('a delay changed once the deadline has passed locks instead of renewing', async () => {
+  const h = clockHarness();
+  await h.session.unlock({ password: 'pw', secretText: SECRET, remember: false });
+  h.advance(300001);
+  h.session.setIdleTimeout(15);
+  assert.equal(h.session.isUnlocked(), false);
+});
+
 test('the countdown reads zero rather than a negative once locked', () => {
   // A session that never unlocked has expiresAt at its initial 0. Advancing
   // the clock below that (negative is fine - this Date is fully mocked, not

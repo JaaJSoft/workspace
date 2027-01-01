@@ -23,6 +23,7 @@ function build(changes, overrides = {}) {
   const signed = [];
   const sealed = [];
   const ctx = loadScripts([
+    'workspace/vault/ui/static/vault/ui/js/vault_reader.js',
     'workspace/vault/ui/static/vault/ui/js/vault_update.js',
     'workspace/vault/ui/static/vault/ui/js/vault_resign.js',
   ], {
@@ -178,4 +179,25 @@ test('a vault signed under an algorithm marked broken is never re-signed', async
     build({ is_favorite: true }, { vault: Object.assign({}, VAULT, { metadata_sig: 'CQ' }) }),
     (err) => err.name === 'VaultResignBlocked',
   );
+});
+
+test('a vault that could not be read is never signed again', async () => {
+  // Its name was emptied on the way in: sealing that would lose the real one,
+  // and the signature would vouch for whatever was altered.
+  for (const flag of ['tampered', 'unopenable', 'unreadable', 'unsupported']) {
+    let opened = 0;
+    let signed = 0;
+    await assert.rejects(
+      build({ is_favorite: true }, {
+        vault: { ...VAULT, name: '', [flag]: true },
+        session: {
+          openVaultKey: async () => { opened += 1; return new Uint8Array(32); },
+          sign: async () => { signed += 1; return 'signature'; },
+        },
+      }),
+      (err) => err.name === 'VaultResignBlocked',
+      flag,
+    );
+    assert.deepStrictEqual([opened, signed], [0, 0], flag);
+  }
 });

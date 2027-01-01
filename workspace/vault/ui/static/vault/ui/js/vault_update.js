@@ -16,6 +16,9 @@ window.buildVaultUpdateRequest = async function buildVaultUpdateRequest(
   vault,
   changes,
 ) {
+  // A degraded vault carries an empty name: sealing it would lose the real
+  // one, and the new signature would vouch for whatever was altered.
+  if (window.vaultReader.isDegraded(vault)) throw window.vaultResign.Blocked();
   window.vaultResign.assertMayResign(vault);
   const V = window.vaultCrypto;
   const next = Object.assign(

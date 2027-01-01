@@ -21,6 +21,7 @@ import re
 import time
 
 from django.core.cache import cache
+from django.utils import timezone
 from playwright.sync_api import expect
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
@@ -316,6 +317,50 @@ class VaultBrowserTests(VaultBrowserCase):
             clipboard = self.page.evaluate("() => navigator.clipboard.readText()")
         self.assertEqual(clipboard, "")
         self.assertNotIn("octocat", self.page.locator("body").inner_text())
+
+    def test_a_lock_takes_back_a_destructive_question_left_open(self):
+        self._open_vault()
+        self._create_entry("GitHub", "octocat", "hunter2")
+        VaultEntry.objects.update(deleted_at=timezone.now())
+        question = self.page.locator("#app-dialog-confirm")
+
+        def ask():
+            self.page.reload()
+            self._unlock()
+            self.page.locator(SIDEBAR).get_by_role("button", name="Trash").click()
+            self.page.click("tbody tr:has-text('GitHub')")
+            self.page.click(f"{PANEL} button:has-text('Delete permanently')")
+            expect(question).to_be_visible()
+
+        ask()
+        self.page.evaluate("() => window.vaultSession.lock()")
+        expect(question).to_be_hidden()
+        expect(
+            self.page.locator("input[autocomplete='current-password']")
+        ).to_be_visible()
+
+        # Back from sleep past the deadline, Enter reaches the page before the
+        # first tick. One evaluate, so that no tick can come first.
+        ask()
+        self.page.evaluate(
+            """() => {
+                const now = Date.now;
+                Date.now = () => now() + 60 * 60 * 1000;
+                document.getElementById('app-dialog-confirm-ok').dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+                );
+            }"""
+        )
+        expect(question).to_be_hidden()
+        expect(
+            self.page.locator("input[autocomplete='current-password']")
+        ).to_be_visible()
+
+        # A barrier: anything the page sent before this has been answered.
+        self.page.reload()
+        self._unlock()
+        self.page.locator(SIDEBAR).get_by_role("button", name="Trash").click()
+        expect(self.page.locator("tbody tr:has-text('GitHub')")).to_be_visible()
 
     def test_a_forged_signature_removes_the_row_and_raises_the_banner(self):
         self._open_vault()

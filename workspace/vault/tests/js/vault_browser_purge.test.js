@@ -54,6 +54,7 @@ function browser(options = {}) {
       TextEncoder: globalThis.TextEncoder,
       TextDecoder: globalThis.TextDecoder,
       URLSearchParams: globalThis.URLSearchParams,
+      AbortController: globalThis.AbortController,
       document: {
         getElementById: (id) =>
           id === 'vault-uuid' ? { textContent: JSON.stringify(VAULT_UUID) } : null,
@@ -76,6 +77,7 @@ function browser(options = {}) {
   );
 
   const count = options.count === undefined ? 3 : options.count;
+  ctx.AppDialog = { confirm: async () => true };
   const component = ctx.vaultBrowser();
   component.openVault = { uuid: VAULT_UUID, name: 'Personal' };
   component.view = 'trash';

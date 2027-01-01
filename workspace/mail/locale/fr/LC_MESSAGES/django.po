@@ -33,6 +33,26 @@ msgstr[2] "%(count)s non lus"
 msgid "(no subject)"
 msgstr "(sans objet)"
 
+#: ai_tools.py
+msgid "(no text)"
+msgstr "(sans texte)"
+
+#: ai_tools.py
+msgid "Send this email?"
+msgstr "Envoyer cet e-mail ?"
+
+#: ai_tools.py
+msgid "Yes, send it"
+msgstr "Oui, l’envoyer"
+
+#: ai_tools.py
+msgid "No, keep it as a draft"
+msgstr "Non, le garder en brouillon"
+
+#: ai_tools.py
+msgid "No, cancel"
+msgstr "Non, annuler"
+
 #: apps.py
 msgid "Read and send emails from external mail accounts."
 msgstr ""

@@ -15,7 +15,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from workspace.ai.services.confirmation import APPROVING_OPTION
-from workspace.ai.tests.agents import run_tool, tool_context
+from workspace.ai.tests.agents import asked_text, run_tool, tool_context
 from workspace.ai.tests.confirmations import answer
 from workspace.ai.tool_registry import ToolError
 from workspace.files.ai_tools import (
@@ -730,7 +730,7 @@ class UpdateFileTests(FileToolFixtures, TestCase):
     def ask(self, node, text, option_index=APPROVING_OPTION, **deps):
         """The first call, its question then answered with *option_index*."""
         context = {}
-        asked = self.payload(
+        returned = self.call(
             "update_file",
             {
                 "file": str(node.uuid),
@@ -741,6 +741,7 @@ class UpdateFileTests(FileToolFixtures, TestCase):
             conversation_id=self.CONVERSATION,
             **deps,
         )
+        asked = json.loads(asked_text(returned))
         if option_index is not None:
             answer(context, deps.get("user", self.alice), option_index)
         return asked, context

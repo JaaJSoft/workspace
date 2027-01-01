@@ -22,7 +22,7 @@ window.isLaterBotRound = function isLaterBotRound(known, round) {
 window.aiWorkMixin = function aiWorkMixin() {
   return {
     // The tools run for the reply, in call order: the attributes of their
-    // <ai-tool-call>, with `id` and `running`.
+    // <ai-tool-call>, with `id`, `running` and `failed`.
     botSteps: [],
     // The round the reply is on: { round, started (ms), text, thinking },
     // null before its first round of tools. botNow ticks every second
@@ -49,7 +49,7 @@ window.aiWorkMixin = function aiWorkMixin() {
     },
 
     // A call is told twice: its start, naming the tool and what it was called
-    // with, and its end, carrying its id alone. A round runs independent
+    // with, and its end, carrying its id and its outcome. A round runs independent
     // tools together, so the one that ends is not necessarily the last shown.
     startBotStep({ uuid, tool, arguments: calledWith }) {
       // A step can arrive twice: a tab joining a stream already open is
@@ -59,6 +59,7 @@ window.aiWorkMixin = function aiWorkMixin() {
       this.botSteps.push({
         id: uuid,
         running: true,
+        failed: false,
         ...window.aiToolCall.attributesFor(tool, calledWith),
       });
       if (this.botSteps.length > MAX_BOT_STEPS) this.botSteps.shift();
@@ -69,9 +70,14 @@ window.aiWorkMixin = function aiWorkMixin() {
       return this.botSteps.some((step) => step.id === uuid);
     },
 
-    finishBotStep({ uuid }) {
+    // "done", "failed", or "asked": the tool asked the user to confirm and did
+    // nothing, which its label, in the past tense, would say it did.
+    finishBotStep({ uuid, outcome }) {
       const step = this.botSteps.find((each) => each.id === uuid);
-      if (step) step.running = false;
+      if (!step) return;
+      step.running = false;
+      step.failed = outcome === 'failed';
+      if (outcome === 'asked') step.label = step.askedLabel;
     },
 
     // Rounds arrive in order, except the one a stream replays when it opens,

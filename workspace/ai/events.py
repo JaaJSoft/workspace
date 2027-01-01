@@ -2,6 +2,7 @@
 
 from rest_framework import serializers
 
+from workspace.ai.tool_registry import ToolOutcome
 from workspace.chat.services.conversations import member_user_ids
 from workspace.common.serializers import InstantField
 from workspace.core.events import Event
@@ -79,6 +80,10 @@ class ToolCallStarted(_AboutAToolCall):
 
 class ToolCallFinished(_AboutAToolCall):
     type = "ai.tool_call.finished"
+
+    outcome = serializers.ChoiceField(
+        choices=[outcome.value for outcome in ToolOutcome]
+    )
 
 
 class ActiveTasksChanged(Event):

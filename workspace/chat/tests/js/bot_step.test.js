@@ -10,6 +10,9 @@ const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
 // name of its tool, and shown from here.
 const BADGES = {
   web_search: { icon: '🔍', label: 'Searched the web', running_label: 'Searching the web', detail_key: 'query' },
+  send_email: {
+    icon: '📤', label: 'Sent an email', running_label: 'Sending an email', asked_label: 'Asked to send an email', detail_key: 'subject',
+  },
 };
 
 function buildApp() {
@@ -78,9 +81,11 @@ test('a tool call that starts raises the typing indicator and is stored as runni
     [{
       id: 'c1',
       running: true,
+      failed: false,
       icon: '🔍',
       label: 'Searched the web',
       runningLabel: 'Searching the web',
+      askedLabel: 'Searched the web',
       detailKey: 'query',
       arguments: '{"query":"paris"}',
     }],
@@ -102,6 +107,22 @@ test('a completion ends its own row, not the last one', () => {
     [['c1', false], ['c2', true]],
   );
   assert.equal(app.botStepsRunning(), true);
+});
+
+test('a call that only asked to confirm does not read as done', () => {
+  const { app } = buildApp();
+  app.handleSSEToolCallStarted({ uuid: 'c1', conversation: 'conv-1', tool: 'send_email', arguments: '{}' });
+  app.handleSSEToolCallStarted({ uuid: 'c2', conversation: 'conv-1', tool: 'send_email', arguments: '{}' });
+  app.handleSSEToolCallStarted({ uuid: 'c3', conversation: 'conv-1', tool: 'send_email', arguments: '{}' });
+
+  app.handleSSEToolCallFinished({ uuid: 'c1', conversation: 'conv-1', outcome: 'asked' });
+  app.handleSSEToolCallFinished({ uuid: 'c2', conversation: 'conv-1', outcome: 'failed' });
+  app.handleSSEToolCallFinished({ uuid: 'c3', conversation: 'conv-1', outcome: 'done' });
+
+  assert.deepStrictEqual(
+    Array.from(app.botSteps, s => [s.label, s.running, s.failed]),
+    [['Asked to send an email', false, false], ['Sent an email', false, true], ['Sent an email', false, false]],
+  );
 });
 
 test('the rows stay in call order whatever order the calls end in', () => {

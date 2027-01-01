@@ -55,6 +55,7 @@ window.aiToolCall = (function aiToolCallHelpers() {
       icon: badge.icon || UNKNOWN_ICON,
       label: badge.label || tool,
       runningLabel: badge.running_label || badge.label || tool,
+      askedLabel: badge.asked_label || badge.label || tool,
       detailKey: badge.detail_key || '',
       arguments: argumentsText || '',
     };

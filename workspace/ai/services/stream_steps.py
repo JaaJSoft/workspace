@@ -14,6 +14,7 @@ abort the generation they report on.
 import logging
 
 from workspace.ai.events import GenerationProgressed, ToolCallFinished, ToolCallStarted
+from workspace.ai.tool_registry import ToolOutcome
 from workspace.core.events import emit
 
 logger = logging.getLogger(__name__)
@@ -65,8 +66,10 @@ def notify_tool_step(recipient_ids, conversation_id, tool_call):
         logger.exception("Failed to push bot step event")
 
 
-def notify_tool_step_done(recipient_ids, conversation_id, tool_call):
-    """Tell every recipient that *tool_call* has returned.
+def notify_tool_step_done(
+    recipient_ids, conversation_id, tool_call, outcome=ToolOutcome.DONE
+):
+    """Tell every recipient that *tool_call* has returned, and its *outcome*.
 
     Which row reads as running cannot be deduced from the order steps
     arrive in: a round dispatches independent calls together, so several
@@ -82,7 +85,11 @@ def notify_tool_step_done(recipient_ids, conversation_id, tool_call):
     try:
         emit(
             ToolCallFinished,
-            {"uuid": tool_call.tool_call_id, "conversation": conversation_id},
+            {
+                "uuid": tool_call.tool_call_id,
+                "conversation": conversation_id,
+                "outcome": outcome.value,
+            },
             to=recipient_ids,
         )
     except Exception:

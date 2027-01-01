@@ -139,26 +139,22 @@ class ListFoldersMergeTests(TestCase):
         """
         from workspace.mail.ai_tools import _resolve_folder
 
-        folder, error = _resolve_folder(self.account, str(self.corbeille.uuid))
+        folder = _resolve_folder(self.account, str(self.corbeille.uuid))
 
-        self.assertIsNone(error)
         self.assertEqual(folder, self.trash)
 
     def test_alias_name_is_not_a_target(self):
         """Its name was never offered, so it must not resolve either."""
         from workspace.mail.ai_tools import _resolve_folder
 
-        folder, error = _resolve_folder(self.account, "Corbeille")
-
-        self.assertIsNone(folder)
-        self.assertIn("No folder named", error)
+        with self.assertRaisesMessage(ToolError, "No folder named"):
+            _resolve_folder(self.account, "Corbeille")
 
     def test_canonical_name_still_resolves(self):
         from workspace.mail.ai_tools import _resolve_folder
 
-        folder, error = _resolve_folder(self.account, "Trash")
+        folder = _resolve_folder(self.account, "Trash")
 
-        self.assertIsNone(error)
         self.assertEqual(folder, self.trash)
 
     def test_listing_skips_aliases_and_sums_the_group(self):
@@ -207,6 +203,5 @@ class ListFoldersMergeTests(TestCase):
     def test_resolve_folder_does_not_offer_the_alias_as_a_target(self):
         from workspace.mail.ai_tools import _resolve_folder
 
-        folder, error = _resolve_folder(self.account, "Corbeille")
-        self.assertIsNone(folder)
-        self.assertIn("No folder named", error)
+        with self.assertRaisesMessage(ToolError, "No folder named"):
+            _resolve_folder(self.account, "Corbeille")

@@ -25,7 +25,13 @@ from pydantic_ai import RunContext
 from pydantic_ai.messages import ToolReturn
 
 from workspace.ai.services.vision import image_part
-from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
+from workspace.ai.tool_registry import (
+    ToolDeps,
+    ToolError,
+    ToolProvider,
+    asked_first,
+    tool,
+)
 from workspace.files.models import File
 
 logger = logging.getLogger(__name__)
@@ -662,8 +668,11 @@ Only text: this cannot produce a PDF, an office document or an image."""
         badge_icon="✏️",
         badge_label="Rewrote a file",
         badge_running_label="Rewriting a file",
+        badge_asked_label="Asked to rewrite a file",
     )
-    def update_file(self, ctx: RunContext[ToolDeps], args: UpdateFileParams) -> str:
+    def update_file(
+        self, ctx: RunContext[ToolDeps], args: UpdateFileParams
+    ) -> str | ToolReturn:
         """Replace the whole text of an existing text file. \
 Read the file first with read_file: it gives the version to pass here, and the new text is that text with your changes - whatever you leave out is gone. \
 The previous text is lost for good, so this takes two calls: the first, with the file, its version and its new text, writes nothing and asks the user to confirm; \
@@ -709,7 +718,7 @@ One it cuts short, or shows without its markup (HTML, XML), has no version; to a
             )
 
         size = len(args.content.encode())
-        token, blocked = request_bound_confirmation(
+        token = request_bound_confirmation(
             ctx.deps.context,
             (
                 f'Replace the content of "{node.name}"? '
@@ -727,22 +736,22 @@ One it cuts short, or shows without its markup (HTML, XML), has no version; to a
             },
             options=["Yes, replace it", "No, cancel"],
         )
-        if blocked:
-            return blocked
-        return json.dumps(
-            {
-                "status": "awaiting confirmation",
-                "confirmation_token": token,
-                "file": node.name,
-                "current_size": node.size or 0,
-                "new_size": size,
-                "note": (
-                    "Nothing has been written. The user has been asked; call "
-                    "update_file again with confirmation_token only if they "
-                    "agree."
-                ),
-            },
-            ensure_ascii=False,
+        return asked_first(
+            json.dumps(
+                {
+                    "status": "awaiting confirmation",
+                    "confirmation_token": token,
+                    "file": node.name,
+                    "current_size": node.size or 0,
+                    "new_size": size,
+                    "note": (
+                        "Nothing has been written. The user has been asked; call "
+                        "update_file again with confirmation_token only if they "
+                        "agree."
+                    ),
+                },
+                ensure_ascii=False,
+            )
         )
 
     def _update_confirmed(self, user, conversation_id, token):

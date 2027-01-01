@@ -52,17 +52,20 @@
             x-transition:enter-start="opacity-0"
             x-transition:enter-end="opacity-100"
           >
-            {% comment %} One fixed slot for both markers: a running row and a
-                 done row must not shift the text column. x-show sits
-                 on the check's wrapper because Lucide swaps the <i>
+            {% comment %} One fixed slot for every marker: a running row and a
+                 row that ended must not shift the text column. x-show sits
+                 on the icon's wrapper because Lucide swaps the <i>
             for a fresh <svg>, dropping a directive bound to it. {% endcomment %}
             <span class="shrink-0 mt-0.5 w-3 h-3 flex items-center justify-center">
               <span class="ai-step-marker" x-show="step.running"></span>
-              <span x-show="!step.running" class="flex">
+              <span x-show="!step.running && !step.failed" class="flex">
                 <i data-lucide="check" class="w-3 h-3 opacity-40"></i>
               </span>
+              <span x-show="step.failed" class="flex text-error/70">
+                <i data-lucide="x" class="w-3 h-3"></i>
+              </span>
             </span>
-            <ai-tool-call class="flex-1" :icon="step.icon" :label="step.label" :running-label="step.runningLabel" :detail-key="step.detailKey" :arguments="step.arguments" :running="step.running"></ai-tool-call>
+            <ai-tool-call class="flex-1" :icon="step.icon" :label="step.label" :running-label="step.runningLabel" :detail-key="step.detailKey" :arguments="step.arguments" :running="step.running" :error="step.failed"></ai-tool-call>
           </div>
         </template>
       </div>

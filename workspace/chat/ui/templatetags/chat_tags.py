@@ -300,7 +300,7 @@ def render_ai_steps(message):
     'thinking' (model reasoning), 'text' (intermediate assistant text emitted
     between tool rounds), 'tool' (one executed call).
     """
-    from workspace.ai.tool_registry import tool_registry
+    from workspace.ai.tool_registry import ToolOutcome, tool_registry
 
     tool_data = getattr(message, "tool_data", None)
     if not isinstance(tool_data, list):
@@ -344,11 +344,12 @@ def render_ai_steps(message):
             if not isinstance(result, str):
                 result = ""
             reason = _failure_reason(stored, result)
+            asked = stored.get("outcome") == ToolOutcome.ASKED
             steps.append(
                 {
                     "type": "tool",
                     "icon": badge["icon"],
-                    "label": badge["label"],
+                    "label": badge["asked_label"] if asked else badge["label"],
                     "detail_key": badge["detail_key"] or "",
                     "arguments": raw_args,
                     "result": _pretty_result(result) if reason is None else reason,

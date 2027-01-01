@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.utils import timezone
 from pydantic import ValidationError
 
-from workspace.ai.tests.agents import tool_context
+from workspace.ai.tests.agents import asked_text, tool_context
 from workspace.ai.tool_registry import ToolError
 from workspace.calendar.ai_tools import (
     CalendarToolProvider,
@@ -622,7 +622,7 @@ class CalendarWriteToolsTests(TestCase):
 
         self.assertTrue(context["stop_after_round"])
         self.assertIn("whole recurring series", context["question"]["question"])
-        self.assertIn("confirm=true", result)
+        self.assertIn("confirm=true", asked_text(result))
         self.assertEqual(master.title, "Weekly sync")
 
     def test_confirmed_update_of_a_single_occurrence_creates_an_exception(self):
@@ -720,7 +720,7 @@ class CalendarWriteToolsTests(TestCase):
         )
 
         self.assertTrue(context["stop_after_round"])
-        self.assertIn("confirm=true", result)
+        self.assertIn("confirm=true", asked_text(result))
         self.assertEqual(event.members.count(), 0)
 
     def test_scoped_update_requires_an_original_start(self):
@@ -756,7 +756,7 @@ class CalendarWriteToolsTests(TestCase):
         result = self._cancel(context=context, event_id=event.uuid, scope="all")
 
         self.assertTrue(context["stop_after_round"])
-        self.assertIn("confirm=true", result)
+        self.assertIn("confirm=true", asked_text(result))
         self.assertTrue(Event.objects.filter(uuid=event.uuid).exists())
 
     def test_confirmed_cancel_deletes_the_event(self):
@@ -838,7 +838,7 @@ class CalendarWriteToolsTests(TestCase):
         membership.refresh_from_db()
         self.assertTrue(context["stop_after_round"])
         self.assertIn("Accept the invitation", context["question"]["question"])
-        self.assertIn("confirm=true", result)
+        self.assertIn("confirm=true", asked_text(result))
         self.assertEqual(membership.status, EventMember.Status.PENDING)
 
     def test_confirmed_answer_writes_the_membership_status(self):

@@ -101,8 +101,8 @@ class ListFoldersAndLabelsTests(MailTriageToolsTestCase):
 
     def test_no_account_is_reported(self):
         self.account.delete()
-        result = self._call(self.tools.list_folders, ListMailAccountScopedParams())
-        self.assertIn("No active mail account", result)
+        with self.assertRaisesMessage(ToolError, "No active mail account"):
+            self._call(self.tools.list_folders, ListMailAccountScopedParams())
 
 
 class UnreachableMessageTests(MailTriageToolsTestCase):
@@ -240,17 +240,21 @@ class MoveEmailTests(MailTriageToolsTestCase):
     def test_a_failed_imap_move_leaves_the_row_where_it_was(self):
         # Moving the row while the server still holds the message in its old
         # folder makes the next sync soft-delete a message nobody deleted.
-        with patch(
-            "workspace.mail.services.imap_messages.move_message",
-            side_effect=Exception("IMAP COPY failed"),
+        with (
+            patch(
+                "workspace.mail.services.imap_messages.move_message",
+                side_effect=Exception("IMAP COPY failed"),
+            ),
+            self.assertRaises(ToolError) as caught,
         ):
-            result = self._call(
+            self._call(
                 self.tools.move_email,
                 MoveEmailParams(uuid=self.message.uuid, folder="Archive"),
             )
         self.message.refresh_from_db()
         self.assertEqual(self.message.folder, self.inbox)
-        self.assertIn("did not complete the move", result)
+        self.assertIn("did not complete the move", caught.exception.reason)
+        self.assertTrue(caught.exception.retryable)
 
     def test_moving_to_the_current_folder_is_a_no_op(self):
         with patch(

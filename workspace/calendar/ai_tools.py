@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
+from pydantic_ai.messages import ToolReturn
 
 from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
 from workspace.calendar.services.timezones import typed_day_label
@@ -626,9 +627,12 @@ names a calendar, pass it in `calendar`; call list_calendars first if unsure."""
         badge_icon="✏️",
         badge_label="Updated event",
         badge_running_label="Updating event",
+        badge_asked_label="Asked to update event",
         detail_key="title",
     )
-    def update_event(self, ctx: RunContext[ToolDeps], args: UpdateEventParams) -> str:
+    def update_event(
+        self, ctx: RunContext[ToolDeps], args: UpdateEventParams
+    ) -> str | ToolReturn:
         """Change an existing event: its title, time, location, description or \
 guest list. Call this when the user wants to move, rename, re-locate or re-staff \
 something already in their calendar — never re-create the event with create_event, \
@@ -748,8 +752,11 @@ whole series before choosing. Only the owner can edit, and events from an extern
         badge_icon="🗑️",
         badge_label="Cancelled event",
         badge_running_label="Cancelling event",
+        badge_asked_label="Asked to cancel event",
     )
-    def cancel_event(self, ctx: RunContext[ToolDeps], args: CancelEventParams) -> str:
+    def cancel_event(
+        self, ctx: RunContext[ToolDeps], args: CancelEventParams
+    ) -> str | ToolReturn:
         """Cancel an event: remove it from the calendar and tell the guests. \
 Call this when the user says a meeting is off, cancelled, or should be deleted. \
 You must pass `scope`; on a recurring event ask the user whether they mean to skip \
@@ -801,10 +808,11 @@ be cancelled at all."""
         badge_icon="✉️",
         badge_label="Answered invitation",
         badge_running_label="Answering invitation",
+        badge_asked_label="Asked to answer invitation",
     )
     def respond_to_invitation(
         self, ctx: RunContext[ToolDeps], args: RespondToInvitationParams
-    ) -> str:
+    ) -> str | ToolReturn:
         """Accept or decline an invitation the user has received. Call this when \
 the user says yes or no to a meeting someone else organised. The answer leaves the \
 workspace — the organiser is notified, and for an invitation that arrived by email \

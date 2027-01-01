@@ -58,6 +58,17 @@ class ReaderPageTests(TestCase):
             response, f'data-max-bytes="{settings.FILES_EBOOK_READER_MAX_BYTES}"'
         )
 
+    def test_it_carries_a_theme_only_for_a_user_who_has_one(self):
+        self.assertNotContains(
+            self.client.get(READER_URL, {"src": CONTENT_URL}), "data-theme"
+        )
+
+        self.client.force_login(User.objects.create_user(username="themed"))
+
+        self.assertContains(
+            self.client.get(READER_URL, {"src": CONTENT_URL}), 'data-theme="light"'
+        )
+
     def test_only_the_reader_s_own_script_tags_may_run(self):
         # Not 'self': a book may point a <script src> at any URL of the site,
         # and a public link serves an uploaded .js file from one.

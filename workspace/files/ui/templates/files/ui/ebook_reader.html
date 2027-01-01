@@ -7,10 +7,13 @@
   nonce, which is what stops the scripts a book may carry. Nothing inline may
   run here - no Alpine, no inline script - so the page is driven by
   ebook_reader.js alone.
+
+  A visitor has no theme setting: without data-theme the page follows their
+  system, like the share page framing it.
 {% endcomment %}
 <html
   lang="{{ LANGUAGE_CODE }}"
-  data-theme="{{ user_theme|default:'light' }}"
+  {% if user_theme %}data-theme="{{ user_theme }}"{% endif %}
 >
   <head>
     <meta charset="utf-8" />

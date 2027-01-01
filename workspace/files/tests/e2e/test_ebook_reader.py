@@ -188,3 +188,55 @@ class EbookReaderTests(PlaywrightTestCase):
             for frame in self.page.frames
         ]
         self.assertEqual([mark for mark in marks if mark], [])
+
+
+class SharedEbookThemeTests(PlaywrightTestCase):
+    """A public share page follows the visitor's system: so does the book in it."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = self.create_user(username="reader")
+        book = tree.create_file(
+            owner=self.user,
+            name="book.epub",
+            content=ContentFile(epub_bytes(), name="book.epub"),
+        )
+        link = FileShareLink.objects.create(
+            file=book, created_by=self.user, mode=FileShareLink.Mode.READ
+        )
+        self.url = f"{self.live_server_url}/files/shared/{link.token}"
+
+    def _assert_follows(self, scheme):
+        """The reader, and the text of the chapter, are in the page's colours."""
+        self.page.wait_for_function(
+            """(scheme) => {
+                const frame = document.querySelector('iframe[data-ebook-reader]');
+                const reader = frame.contentDocument;
+                const looks = (doc) => doc.defaultView.getComputedStyle(doc.documentElement).colorScheme;
+                return looks(document) === scheme && looks(reader) === scheme;
+            }""",
+            arg=scheme,
+        )
+        [chapter] = [f for f in self.page.frames if f.url.startswith("blob:")]
+        chapter.wait_for_function(
+            "(scheme) => getComputedStyle(document.documentElement).colorScheme === scheme",
+            arg=scheme,
+        )
+
+    def _open_in_the_dark(self):
+        self.page.emulate_media(color_scheme="dark")
+        self.page.goto(self.url)
+        reader = self.page.frame_locator("iframe[data-ebook-reader]")
+        reader.locator("body[data-ready]").wait_for(state="attached", timeout=30_000)
+
+    def test_a_visitor_s_book_follows_their_system(self):
+        self._open_in_the_dark()
+        self._assert_follows("dark")
+
+        self.page.emulate_media(color_scheme="light")
+        self._assert_follows("light")
+
+    def test_a_signed_in_visitor_s_theme_stays_out_of_the_shared_page(self):
+        self.login_as(self.user)
+        self._open_in_the_dark()
+        self._assert_follows("dark")

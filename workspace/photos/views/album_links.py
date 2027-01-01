@@ -85,7 +85,10 @@ class AlbumLinkVerifyView(_PublicView):
 
     @extend_schema(
         summary="Unlock a password-protected album link",
-        description="Sets the cookie that unlocks the link for an hour.",
+        description=(
+            "Sets the cookie that unlocks the link for an hour. "
+            "Five wrong passwords a minute for a link."
+        ),
         responses={204: None},
     )
     def post(self, request, *args, **kwargs):
@@ -96,6 +99,7 @@ class AlbumLinkVerifyView(_PublicView):
         body.is_valid(raise_exception=True)
         if not check_password(body.validated_data["password"], link.password):
             raise PermissionDenied(_("Invalid password."))
+        ShareLinkVerifyThrottle().forgive(request, self)
         response = Response(status=status.HTTP_204_NO_CONTENT)
         grant_access(response, request, link)
         return response

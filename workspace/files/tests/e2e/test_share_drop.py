@@ -61,6 +61,30 @@ class ShareDropLinkTests(PlaywrightTestCase):
             File.objects.filter(parent=self.folder, name="from-outside.txt").exists()
         )
 
+    def test_a_refused_file_is_counted_and_told(self):
+        self.link.max_file_bytes = 10
+        self.link.save(update_fields=["max_file_bytes"])
+        held = []
+        self.page.route("**/upload", held.append)
+        self.page.goto(f"{self.live_server_url}/files/shared/{self.link.token}")
+
+        self.page.set_input_files(
+            "input[type=file]",
+            files=[
+                {"name": name, "mimeType": "text/plain", "buffer": body}
+                for name, body in (("big.txt", b"x" * 11), ("small.txt", b"hello"))
+            ],
+        )
+
+        expect(self.page.get_by_text("Sending 2 of 2")).to_be_visible()
+        expect(self.page.get_by_test_id("drop-done")).to_be_hidden()
+        expect(self.page.get_by_test_id("drop-incomplete")).to_be_hidden()
+        held[0].continue_()
+        expect(self.page.get_by_test_id("drop-incomplete")).to_have_text(
+            "1 file was not sent."
+        )
+        expect(self.page.get_by_test_id("drop-done")).to_be_hidden()
+
 
 class ShareBothLinkTests(PlaywrightTestCase):
     """A read-and-upload link lists the folder above the drop zone; a file

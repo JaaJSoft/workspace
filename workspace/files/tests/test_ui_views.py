@@ -173,15 +173,20 @@ class SharedLinkPageTests(TestCase):
         """<inline-alert> is also emitted by office_viewer_unavailable.html,
         reachable from a plain read link with no upload involved - it must
         not be gated on link.allows_upload, or the custom element never
-        upgrades and its warning silently disappears."""
+        upgrades and its warning silently disappears. Once, at the end of
+        the body: defined from the head, it renders before its children are
+        parsed."""
         resp = self.client.get(f"/files/shared/{self.link.token}")
-        self.assertContains(resp, "ui/js/inline_alert.js")
+        self.assertContains(resp, "ui/js/inline_alert.js", count=1)
+        head, _, _body = resp.content.decode().partition("</head>")
+        self.assertNotIn("ui/js/inline_alert.js", head)
 
     def test_an_expired_link_renders_the_expired_card(self):
         self.link.expires_at = timezone.now() - timedelta(days=1)
         self.link.save(update_fields=["expires_at"])
         resp = self.client.get(f"/files/shared/{self.link.token}")
         self.assertContains(resp, "Link expired")
+        self.assertContains(resp, "<title>Shared - Workspace</title>", html=True)
 
     def test_a_password_protected_link_renders_the_prompt(self):
         self.link.password = make_password("secret")

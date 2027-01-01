@@ -401,6 +401,10 @@ class PublicLinkPasswordTests(LinkTestCase):
 
         self.assertEqual(self.verify("s3cret").status_code, 429)
 
+    def test_a_right_password_uses_up_no_try(self):
+        for _ in range(6):
+            self.assertEqual(self.verify("s3cret").status_code, 204)
+
     def test_a_link_without_password_has_nothing_to_verify(self):
         open_link = create_link(self.album, acting_user=self.owner)
 
@@ -455,6 +459,34 @@ class PublicPageTests(LinkTestCase):
         self.assertIn(f"photo={self.photos[2].uuid}", html)
         self.assertIn(f"photo={self.photos[0].uuid}", html)
         self.assertIn("2 / 3", html)
+
+    def test_the_viewer_follows_the_grid_between_photos_of_one_instant(self):
+        # Built first and written last, as two overlapping uploads can be:
+        # the order of the uuids and that of the upload dates disagree.
+        twins = [make_photo(self.owner, f"twin{i}.jpg", _at(25)) for i in range(2)]
+        undated = [make_photo(self.owner, f"undated{i}.jpg", None) for i in range(2)]
+        now = timezone.now()
+        for pair in (twins, undated):
+            for age, photo in enumerate(pair):
+                File.objects.filter(pk=photo.pk).update(
+                    created_at=now - timedelta(hours=age)
+                )
+        add_items(self.album, [*twins, *undated], added_by=self.owner)
+        entries = self.client.get(self.page).context["entries"]
+        grid = [
+            photo.uuid
+            for entry in entries
+            for photo in entry.get("photos") or [entry.get("file")]
+            if photo
+        ]
+        self.assertEqual(len(grid), 7)
+
+        for position, shown in enumerate(grid, start=1):
+            with self.subTest(position=position):
+                photo = self.client.get(f"{self.page}?photo={shown}").context["photo"]
+                self.assertEqual(
+                    (photo["position"], photo["total"]), (position, len(grid))
+                )
 
     def test_a_swap_renders_the_content_alone_and_is_not_counted(self):
         response = self.client.get(

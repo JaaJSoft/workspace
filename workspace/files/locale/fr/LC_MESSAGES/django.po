@@ -204,6 +204,7 @@ msgid "Restored"
 msgstr "Restauré"
 
 #: models.py ui/templates/files/ui/shared_base.html
+#: ui/templates/files/ui/shared_page.html
 msgid "Shared"
 msgstr "Partagé"
 
@@ -2459,8 +2460,8 @@ msgid "Enter the password to continue"
 msgstr "Saisissez le mot de passe pour continuer"
 
 #: ui/templates/files/ui/shared_base.html
-msgid "Invalid password"
-msgstr "Mot de passe incorrect"
+msgid "Too many tries. Try again in a minute."
+msgstr "Trop d’essais. Réessayez dans une minute."
 
 #: ui/templates/files/ui/shared_base.html
 msgid "An error occurred"

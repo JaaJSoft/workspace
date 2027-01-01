@@ -102,6 +102,9 @@ function makeDeletingApp(folders, prefs, whileAsking = () => {}, confirmed = tru
   );
   const app = ctx.mailApp();
   app.folders = folders;
+  // What the badges read once the messages are gone.
+  app.loadFolders = async () => {};
+  app.fetchLabels = async () => {};
   const deleted = [];
   app._fetch = async (url, opts = {}) => {
     deleted.push(`${opts.method} ${url}`);

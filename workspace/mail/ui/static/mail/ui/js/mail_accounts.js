@@ -89,7 +89,8 @@ window.mailAccountsMixin = function mailAccountsMixin() {
       }
     },
 
-    // `reload` false leaves the list to a caller that syncs several accounts.
+    // `reload` false leaves the list and the labels, which every account
+    // shares, to a caller that syncs several accounts.
     async syncAccount(uuid, { reload = true } = {}) {
       this.syncingAccounts[uuid] = true;
       try {
@@ -109,6 +110,7 @@ window.mailAccountsMixin = function mailAccountsMixin() {
         }
         if (queuedAt) await this._waitForAccountSync(uuid, queuedAt);
         await this.loadFolders(uuid);
+        if (reload) await this.fetchLabels();
         if (reload && (this._listSpansAccounts() || this.selectedFolder?.account.uuid === uuid)) {
           await this.loadMessages();
         }

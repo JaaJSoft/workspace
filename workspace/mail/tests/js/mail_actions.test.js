@@ -65,6 +65,8 @@ function makeApp() {
   const app = ctx.mailApp();
   Object.assign(app, {
     async loadMessages() {},
+    async loadFolders() {},
+    async fetchLabels() {},
     _fetch(url, opts) {
       // Opening a message reads it and its body; everything else is an action.
       if ((opts?.method || 'GET') === 'GET') {

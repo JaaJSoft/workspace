@@ -4,7 +4,13 @@ from django.utils import timezone
 from imapclient.exceptions import IMAPClientError
 
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
-from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.models import (
+    MailAccount,
+    MailFolder,
+    MailLabel,
+    MailMessage,
+    MailMessageLabel,
+)
 from workspace.mail.services.imap_sync import _reconcile_folder, sync_folder_messages
 from workspace.mail.tests.imap_fake import FakeImapServer, fake_imap
 from workspace.notifications.models import Notification
@@ -184,6 +190,18 @@ class ReconcileSoftDeleteTests(ReconcileFolderMixin, TestCase):
         notif.refresh_from_db()
         self.assertIsNotNone(notif.read_at)
 
+    def test_soft_delete_recounts_the_labels_of_the_gone_messages(self):
+        label = MailLabel.objects.create(
+            owner=self.user, name="Important", unread_count=2
+        )
+        for uid in (100, 200):
+            MailMessageLabel.objects.create(message=self._make_msg(uid), label=label)
+
+        _reconcile(self._mock_conn([200]), self.folder)
+
+        label.refresh_from_db()
+        self.assertEqual(label.unread_count, 1)
+
 
 class ReconcileFlagTests(ReconcileFolderMixin, TestCase):
     """Tests for bulk flag synchronization during reconciliation."""
@@ -285,8 +303,6 @@ class ReconcileFlagTests(ReconcileFolderMixin, TestCase):
         """Marking a message read during sync must refresh MailLabel.unread_count
         for any label attached to that message - otherwise the sidebar badge
         stays stale until the next user-side toggle."""
-        from workspace.mail.models import MailLabel, MailMessageLabel
-
         msg = self._make_msg(100, is_read=False)
         label = MailLabel.objects.create(
             owner=self.account.owner,
@@ -304,8 +320,6 @@ class ReconcileFlagTests(ReconcileFolderMixin, TestCase):
     def test_label_unread_count_recomputed_when_marking_unread(self):
         """The reverse direction: server marked a message unread, label
         unread_count should reflect the increment."""
-        from workspace.mail.models import MailLabel, MailMessageLabel
-
         msg = self._make_msg(100, is_read=True)
         label = MailLabel.objects.create(
             owner=self.account.owner,
@@ -497,8 +511,6 @@ class ReconcileBeyondTheParameterLimitTests(ReconcileFolderMixin, TestCase):
         self.assertFalse(messages.filter(deleted_at__isnull=False).exists())
 
     def test_every_message_read_from_another_client(self):
-        from workspace.mail.models import MailLabel, MailMessageLabel
-
         self._fill_folder(is_read=False)
         messages = list(MailMessage.objects.filter(folder=self.folder))
         label = MailLabel.objects.create(

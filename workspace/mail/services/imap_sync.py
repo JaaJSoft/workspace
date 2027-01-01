@@ -12,7 +12,11 @@ from imapclient.exceptions import IMAPClientError
 
 from workspace.common.logging import scrub
 from workspace.mail.services.correspondents import queue_count_after_change
-from workspace.mail.services.counts import refresh_folder_counts
+from workspace.mail.services.counts import (
+    recounting_labels_of_folders,
+    refresh_folder_counts,
+    refresh_labels_for_messages,
+)
 from workspace.mail.services.imap_connection import ConnectionLost, imap_session
 from workspace.mail.services.imap_mailbox import (
     _detect_folder_type,
@@ -122,7 +126,8 @@ def sync_folders(account):
             gone_pks = [existing[name].pk for name in gone]
             for name in gone:
                 promote_alias(existing[name], exclude_ids=gone_pks)
-            MailFolder.objects.filter(account=account, name__in=gone).delete()
+            with recounting_labels_of_folders(gone_pks):
+                MailFolder.objects.filter(account=account, name__in=gone).delete()
 
 
 def remote_state(selected):
@@ -243,7 +248,8 @@ def _read_mailbox(client, account, folder, selected, state, known):
         # whose new UID falls at or below it, for good.
         logger.info("UIDVALIDITY changed for %s, resetting", scrub(folder.name))
         with transaction.atomic():
-            MailMessage.objects.filter(folder=folder).delete()
+            with recounting_labels_of_folders([folder.pk]):
+                MailMessage.objects.filter(folder=folder).delete()
             folder.uid_validity = uid_validity
             folder.last_sync_uid = 0
             folder.failed_uids = {}
@@ -653,6 +659,7 @@ def _reconcile_folder(client, folder, local_uids, remote_uids, changed_since=Non
             )
 
             settle_message_notifications(folder.account.owner, gone_pks)
+            refresh_labels_for_messages(gone_pks)
             queue_count_after_change(folder.account, folder)
 
     # Update flags for remaining messages
@@ -738,8 +745,6 @@ def _reconcile_folder(client, folder, local_uids, remote_uids, changed_since=Non
         base.filter(imap_uid__in=need_unanswered).update(is_answered=False)
 
     if affected_message_ids:
-        from .counts import refresh_labels_for_messages
-
         refresh_labels_for_messages(affected_message_ids)
 
     # A message read from another client was seen there; its notification

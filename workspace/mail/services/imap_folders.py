@@ -6,6 +6,7 @@ from django.db import transaction
 from django.utils import timezone as dj_timezone
 from imapclient.exceptions import IMAPClientError
 
+from workspace.mail.services.counts import recounting_labels_of_folders
 from workspace.mail.services.imap_connection import imap_session
 from workspace.mail.services.imap_mailbox import _display_name, _text, encode_name
 
@@ -92,7 +93,8 @@ def delete_folder(account, folder):
     with imap_session(account) as client:
         client.delete_folder(folder.name)
 
-    folder.delete()
+    with transaction.atomic(), recounting_labels_of_folders([folder.pk]):
+        folder.delete()
 
 
 def rename_folder(account, folder, new_display_name):

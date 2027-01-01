@@ -27,7 +27,6 @@ from ..filters import MessageFilter
 from ..models import MailMessage
 from ..queries import (
     canonical_folder,
-    canonical_folder_id,
     live_messages,
     message_rows,
     user_messages,
@@ -43,7 +42,7 @@ from ..serializers import (
 )
 from ..services import bulk_triage
 from ..services.bodies import rendered_body
-from ..services.triage import move_to_folder, set_flag, trash_message
+from ..services.triage import trash_message, update_message
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +91,8 @@ class MailMessageListView(CacheControlMixin, ListAPIView):
             "`is_read` and `is_starred` are written here whatever the server "
             "answers: the next sync puts back the value of a server that "
             "refused, and only the batch says which messages one refused. "
-            "`folder` moves the message, on the server first."
+            "`folder` moves the message, on the server first: a move it "
+            "refuses changes no flag either."
         ),
     ),
     delete=extend_schema(
@@ -126,24 +126,21 @@ class MailMessageDetailView(RetrieveUpdateDestroyAPIView):
             # A folder of another account answers like one that is not there.
             if target.account_id != message.account_id:
                 raise unreachable("folder")
-        if target is not None and canonical_folder_id(message.folder) != target.pk:
-            try:
-                move_to_folder(message, target)
-            # Ours, not the server's, which may have moved the message already.
-            except DatabaseError:
-                raise
-            except Exception as error:
-                logger.warning(
-                    "IMAP move failed for message %s: %s", message.uuid, scrub(error)
-                )
-                raise BadGateway(_("Failed to move the message")) from None
-        for field in ("is_read", "is_starred"):
-            if field in changes:
-                flag = bulk_triage.FLAGS[field, changes[field]]
-                if not set_flag(message, flag):
-                    logger.warning(
-                        "Failed to sync %s to IMAP for %s", field, message.uuid
-                    )
+        flags = {
+            field: changes[field]
+            for field in ("is_read", "is_starred")
+            if field in changes
+        }
+        try:
+            update_message(message, flags, target)
+        # Ours, not the server's, which may have moved the message already.
+        except DatabaseError:
+            raise
+        except Exception as error:
+            logger.warning(
+                "IMAP move failed for message %s: %s", message.uuid, scrub(error)
+            )
+            raise BadGateway(_("Failed to move the message")) from None
         if "ai_summary" in changes:
             message.ai_summary = changes["ai_summary"]
             message.save(update_fields=["ai_summary", "updated_at"])

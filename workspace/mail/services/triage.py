@@ -16,7 +16,7 @@ below is not something to write twice.
 import logging
 from collections import defaultdict
 
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.utils import timezone
 
 from workspace.common.logging import scrub
@@ -47,6 +47,13 @@ SPAM_REFUSED_FROM = (
     MailFolder.FolderType.DRAFTS,
     MailFolder.FolderType.SENT,
 )
+# The flag a column takes for each value it is given.
+FLAGS = {
+    ("is_read", True): "read",
+    ("is_read", False): "unread",
+    ("is_starred", True): "starred",
+    ("is_starred", False): "unstarred",
+}
 
 
 class SpecialFolders:
@@ -123,6 +130,38 @@ def set_flag(message, flag, refresh=True):
         if refresh and field == "is_read":
             refresh_labels_for_messages([message.pk])
     return synced
+
+
+def _set_columns(message, columns):
+    for field, value in columns.items():
+        if not set_flag(message, FLAGS[field, value]):
+            logger.warning("Failed to sync %s to IMAP for %s", field, message.uuid)
+
+
+def update_message(message, flags, target=None):
+    """Give `message` its `flags`, ``{column: value}``, and file it in `target`
+    when it is not there yet.
+
+    The flags go first, so that the copy carries them: a server that does not
+    say which UID the copy took leaves nothing to flag afterwards. A refused
+    move raises what the IMAP layer raises and takes the flags back, here and
+    on the server.
+    """
+    before = {field: getattr(message, field) for field in flags}
+    _set_columns(message, flags)
+    if target is None or canonical_folder_id(message.folder) == target.pk:
+        return
+    try:
+        move_to_folder(message, target)
+    # Ours, not the server's, which may have moved the message already.
+    except DatabaseError:
+        raise
+    except Exception:
+        _set_columns(
+            message,
+            {field: value for field, value in before.items() if value != flags[field]},
+        )
+        raise
 
 
 def mark_folder_read(folder):

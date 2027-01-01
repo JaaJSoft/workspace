@@ -199,6 +199,29 @@ test('a move refused with nothing to read falls back to the generic sentence', a
   assert.deepEqual(errors(calls), ['Failed to move folder']);
 });
 
+// ----- Rename and delete -----
+
+test('renaming the open folder keeps it the row of the sidebar', async () => {
+  const { app } = makeApp({
+    dialog: { prompt: 'Clients' },
+    answer: () => json({ name: 'Clients', display_name: 'Clients' }),
+  });
+  app.selectedFolder = app.folders[ACCOUNT][1];
+
+  await app._renameFolder(app.selectedFolder);
+
+  assert.equal(app.folders[ACCOUNT][1].display_name, 'Clients');
+  assert.equal(app.folders[ACCOUNT][1], app.selectedFolder, 'one object, so one unread count');
+});
+
+test('deleting a folder counts again the labels its messages had', async () => {
+  const { app, calls } = makeApp({ dialog: { confirm: true }, answer: noContent });
+
+  await app._deleteFolder(ARCHIVE_2024);
+
+  assert.deepEqual(calls.labelLoads, ['labels']);
+});
+
 // ----- Merge and unmerge -----
 
 test('merging a folder sets alias_of on the folder itself', async () => {

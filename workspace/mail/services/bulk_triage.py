@@ -25,6 +25,7 @@ from .counts import (
 from .imap_connection import shared_connections
 from .notifications import settle_message_notifications
 from .triage import (
+    FLAGS,
     SpecialFolders,
     archive_message,
     flag_operations,
@@ -42,13 +43,6 @@ FILINGS = {
     "archive": archive_message,
     "spam": report_spam,
     "not_spam": mark_not_spam,
-}
-# The flag a column takes for each value it is given.
-FLAGS = {
-    ("is_read", True): "read",
-    ("is_read", False): "unread",
-    ("is_starred", True): "starred",
-    ("is_starred", False): "unstarred",
 }
 
 

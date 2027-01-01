@@ -31,7 +31,7 @@ function makeApp(accountSnapshots, {
   syncResponse = response(202),
   before = response(200, { uuid: 'acc-1', updated_at: QUEUED_AT }),
 } = {}) {
-  const calls = { requests: [], polls: 0, folders: 0, messages: 0, spinnerDuringReload: null, dialogs: [] };
+  const calls = { requests: [], polls: 0, folders: 0, labels: 0, messages: 0, spinnerDuringReload: null, dialogs: [] };
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
     'workspace/common/static/ui/js/api_errors.js',
@@ -62,6 +62,7 @@ function makeApp(accountSnapshots, {
       calls.folders++;
       calls.spinnerDuringReload = this.syncingAccounts['acc-1'];
     },
+    async fetchLabels() { calls.labels++; },
     async loadMessages() { calls.messages++; },
   });
   return { app, calls };
@@ -78,6 +79,7 @@ test('syncAccount polls until updated_at moves, then reloads', async () => {
 
   assert.equal(calls.polls, 3);
   assert.equal(calls.folders, 1);
+  assert.equal(calls.labels, 1, 'the sync may have removed labelled messages');
   assert.equal(calls.messages, 1);
   assert.equal(calls.spinnerDuringReload, true);
   assert.equal(app.syncingAccounts['acc-1'], false);

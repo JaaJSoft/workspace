@@ -311,11 +311,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       }
       this.messageDetail = data;
       if (data.ai_summary_html) this.aiSummary = data.ai_summary_html;
-      // Auto-mark as read
-      if (!msg.is_read) {
-        this.toggleRead(this.messageDetail, true);
-        msg.is_read = true;
-      }
+      if (!msg.is_read) this.toggleRead(this.messageDetail, true);
       this.loadingDetail = false;
     },
 
@@ -376,11 +372,9 @@ window.mailMessagesMixin = function mailMessagesMixin() {
      */
     _adjustUnreadCount(msg, delta) {
       const accountId = msg.account?.uuid || this.selectedFolder?.account.uuid;
-      // Folder unread count: the message's own folder when the list spans
-      // several, its merge group's canonical included.
-      const folder = this.selectedFolder && !this.filters.everywhere
-        ? this.selectedFolder
-        : this._resolveFolderUuid(accountId, msg.folder?.uuid);
+      // The message's own folder, its merge group's canonical included: the
+      // open message is not always of the folder listed.
+      const folder = this._resolveFolderUuid(accountId, msg.folder?.uuid);
       if (folder) folder.unread_count = Math.max(0, (folder.unread_count || 0) + delta);
       // Label unread counts
       for (const ml of msg.labels || []) {
@@ -409,29 +403,45 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       }
     },
 
+    // The accounts of these messages, listed or open.
+    _accountIdsOf(msgUuids) {
+      const held = this.messages.filter(m => msgUuids.includes(m.uuid));
+      if (this.messageDetail && msgUuids.includes(this.messageDetail.uuid)) held.push(this.messageDetail);
+      return [...new Set(
+        held.map(m => m.account?.uuid || this.selectedFolder?.account.uuid).filter(Boolean),
+      )];
+    },
+
+    // The badges as the server counts them, once messages changed folder: the
+    // page only counted down the folder they left, and the labels they keep.
+    async _reloadCounts(accountIds) {
+      await Promise.all([this.fetchLabels(), ...accountIds.map(id => this.loadFolders(id))]);
+    },
+
     // ----- Flags -----
+    // Every object the page shows this message from, its row in the list first.
+    _shownCopies(msg) {
+      const shown = [...this.messages, this.messageDetail, this.selectedMessage]
+        .filter(m => m?.uuid === msg.uuid);
+      return [...new Set([...shown, msg])];
+    },
+
     async toggleRead(msg, forceRead) {
       this.actionsInFlight += 1;
       const newVal = forceRead !== undefined ? forceRead : !msg.is_read;
-      const oldVal = msg.is_read;
-      const listMsg = this.messages.find(m => m.uuid === msg.uuid);
-      const ref = listMsg || msg;
-      const changed = oldVal !== newVal;
+      const copies = this._shownCopies(msg);
+      const before = copies.map(m => m.is_read);
+      // Counted from the row: the badges were, and another copy may be older.
+      const changed = before[0] !== newVal;
       // Optimistic UI update
-      if (changed) {
-        ref.is_read = newVal;
-        if (listMsg && msg !== listMsg) msg.is_read = newVal;
-        this._adjustUnreadCount(ref, newVal ? -1 : 1);
-      }
+      for (const copy of copies) copy.is_read = newVal;
+      if (changed) this._adjustUnreadCount(copies[0], newVal ? -1 : 1);
       try {
         await this._flagMessages([msg.uuid], { is_read: newVal });
       } catch (e) {
         // Rollback the optimistic mutation so the UI doesn't lie.
-        if (changed) {
-          ref.is_read = oldVal;
-          if (listMsg && msg !== listMsg) msg.is_read = oldVal;
-          this._adjustUnreadCount(ref, newVal ? 1 : -1);
-        }
+        copies.forEach((copy, i) => { copy.is_read = before[i]; });
+        if (changed) this._adjustUnreadCount(copies[0], newVal ? 1 : -1);
       } finally {
         this.actionsInFlight -= 1;
       }
@@ -440,15 +450,14 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     async toggleStar(msg) {
       this.actionsInFlight += 1;
       const newVal = !msg.is_starred;
-      const listMsg = this.messages.find(m => m.uuid === msg.uuid);
+      const copies = this._shownCopies(msg);
+      const before = copies.map(m => m.is_starred);
       // Optimistic UI update
-      msg.is_starred = newVal;
-      if (listMsg && listMsg !== msg) listMsg.is_starred = newVal;
+      for (const copy of copies) copy.is_starred = newVal;
       try {
         await this._flagMessages([msg.uuid], { is_starred: newVal });
       } catch (e) {
-        msg.is_starred = !newVal;
-        if (listMsg && listMsg !== msg) listMsg.is_starred = !newVal;
+        copies.forEach((copy, i) => { copy.is_starred = before[i]; });
       } finally {
         this.actionsInFlight -= 1;
       }
@@ -504,6 +513,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       if (!await this._confirmDelete(1, permanent ? 1 : 0)) return;
 
       this.actionsInFlight += 1;
+      const accountIds = this._accountIdsOf([msg.uuid]);
       // Optimistic UI update
       this._optimisticRemoveMessages([msg.uuid]);
       try {
@@ -517,6 +527,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       } finally {
         this.actionsInFlight -= 1;
       }
+      await this._reloadCounts(accountIds);
     },
 
     // Deletes the messages of a selection, for good only those the user was
@@ -565,6 +576,8 @@ window.mailMessagesMixin = function mailMessagesMixin() {
         : [];
       if (action === 'delete' && !await this._confirmDelete(affectedMsgs.length, permanentUuids.length)) return;
       this.batchInProgress = true;
+      const accountIds = this._accountIdsOf(msgUuids);
+      let recount = action === 'delete' || action === 'move';
 
       // Optimistic UI update
       if (action === 'delete' || action === 'move') {
@@ -611,11 +624,13 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       } catch (e) {
         // Rolling back optimistic flag/remove changes for an arbitrary batch
         // is fragile; reload from the server to reconcile.
+        recount = true;
         window.AppAlert.error(e.reason || gettext('The action could not be applied.'));
         await this.loadMessages();
       } finally {
         this.batchInProgress = false;
       }
+      if (recount) await this._reloadCounts(accountIds);
     },
 
     // ----- Message context menu -----
@@ -700,6 +715,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     async moveMessages(msgUuids, targetFolder) {
       if (!msgUuids || !msgUuids.length || !targetFolder) return;
       this.batchInProgress = true;
+      const accountIds = this._accountIdsOf(msgUuids);
       // Optimistic UI update
       this._optimisticRemoveMessages(msgUuids);
       try {
@@ -721,6 +737,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       } finally {
         this.batchInProgress = false;
       }
+      await this._reloadCounts(accountIds);
     },
 
     _showMoveDialog(msgUuids) {
@@ -793,15 +810,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     async fileMessages(action, msgUuids) {
       if (!msgUuids || !msgUuids.length) return;
       this.actionsInFlight += 1;
-      const accountIds = new Set(
-        this.messages
-          .filter(m => msgUuids.includes(m.uuid))
-          .map(m => m.account?.uuid || this.selectedFolder?.account.uuid)
-          .filter(Boolean),
-      );
-      if (this.messageDetail && msgUuids.includes(this.messageDetail.uuid)) {
-        accountIds.add(this.messageDetail.account.uuid);
-      }
+      const accountIds = this._accountIdsOf(msgUuids);
       this._optimisticRemoveMessages(msgUuids);
       try {
         // One the server left where it was (refused, or nowhere to go) is
@@ -818,9 +827,8 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       } finally {
         this.actionsInFlight -= 1;
       }
-      // The target folders' counters moved, and a first archive created the
-      // account's Archive folder on the server.
-      await Promise.all([...accountIds].map(id => this.loadFolders(id)));
+      // A first archive also created the account's Archive folder.
+      await this._reloadCounts(accountIds);
     },
 
     // The selected messages `check` ('canArchive', ...) allows, for the

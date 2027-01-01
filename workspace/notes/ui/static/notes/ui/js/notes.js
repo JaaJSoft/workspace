@@ -934,7 +934,7 @@ window.notesApp = function notesApp(config) {
             if (newName === note.name) return;
 
             try {
-                await window.fileActions.renameItem(note.uuid, newName);
+                await window.fileActions.renameItem(note.uuid, newName, { closeDialog: false });
             } catch (error) {
                 window.AppAlert.error(error.message);
                 // The field is only rewritten when the note's name changes, and
@@ -1041,33 +1041,39 @@ window.notesApp = function notesApp(config) {
         },
 
         async _fetchFolderActions(uuid) {
+            // Opening another menu replaces the object: a late answer then
+            // lands on the one it was asked for, off screen.
+            const menu = this.ctxMenu;
             try {
                 const data = await window.fileActions.fetchActions([uuid]);
                 const allActions = data ? data[uuid] || [] : [];
                 // Filter to relevant folder actions for the notes sidebar
                 const relevant = ['rename', 'delete'];
-                this.ctxMenu.actions = allActions.filter(function(a) {
+                menu.actions = allActions.filter(function(a) {
                     return relevant.indexOf(a.id) !== -1;
                 });
             } catch (e) {
-                this.ctxMenu.actions = [];
+                menu.actions = [];
             }
         },
 
         async _fetchNoteActions(uuid) {
+            // Opening another menu replaces the object: a late answer then
+            // lands on the one it was asked for, off screen.
+            const menu = this.ctxMenu;
             try {
                 const data = await window.fileActions.fetchActions([uuid]);
                 const allActions = data ? data[uuid] || [] : [];
                 // Show relevant note actions (favorite, rename, delete)
                 const relevant = ['toggle_favorite', 'rename', 'delete'];
-                this.ctxMenu.actions = allActions.filter(function(a) {
+                menu.actions = allActions.filter(function(a) {
                     return relevant.indexOf(a.id) !== -1;
                 });
                 // A row of its own in the menu: a note is moved through the
                 // folder picker here, not cut and pasted.
-                this.ctxMenu.canMove = allActions.some(function(a) { return a.id === 'cut'; });
+                menu.canMove = allActions.some(function(a) { return a.id === 'cut'; });
             } catch (e) {
-                this.ctxMenu.actions = [];
+                menu.actions = [];
             }
         },
 
@@ -1217,7 +1223,7 @@ window.notesApp = function notesApp(config) {
 
             let created;
             try {
-                created = await window.fileActions.createFolder(name, parentFolder.uuid);
+                created = await window.fileActions.createFolder(name, parentFolder.uuid, { closeDialog: false });
             } catch (error) {
                 window.AppAlert.error(error.message);
                 return;

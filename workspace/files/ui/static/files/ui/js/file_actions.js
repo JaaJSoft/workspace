@@ -210,9 +210,10 @@ window.fileActions = {
 
     /**
      * Create a folder. Resolves with the created file object, rejects on error.
-     * Closes the dialog on success.
+     * Closes the dialog on success, unless the name came from elsewhere
+     * (`closeDialog: false`): the one open by then is for another folder.
      */
-    createFolder: async function(name, parent) {
+    createFolder: async function(name, parent, { closeDialog = true } = {}) {
         const resp = await window.fileActions._send('/api/v1/files', {
             method: 'POST',
             headers: {
@@ -226,7 +227,7 @@ window.fileActions = {
             }),
         });
         if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to create folder')));
-        const dlg = document.getElementById('create-folder-dialog');
+        const dlg = closeDialog && document.getElementById('create-folder-dialog');
         if (dlg) dlg.close();
         return resp.json();
     },
@@ -254,7 +255,8 @@ window.fileActions = {
         return resp.json();
     },
 
-    renameItem: async function(uuid, newName) {
+    // Closes the dialog on success, unless told not to, as createFolder does.
+    renameItem: async function(uuid, newName, { closeDialog = true } = {}) {
         const resp = await window.fileActions._send('/api/v1/files/' + uuid, {
             method: 'PATCH',
             headers: {
@@ -264,7 +266,7 @@ window.fileActions = {
             body: JSON.stringify({ name: newName }),
         });
         if (!resp || !resp.ok) throw new Error(await window.apiErrorFrom(resp, gettext('Failed to rename')));
-        const dlg = document.getElementById('rename-dialog');
+        const dlg = closeDialog && document.getElementById('rename-dialog');
         if (dlg) dlg.close();
         return resp.json();
     },

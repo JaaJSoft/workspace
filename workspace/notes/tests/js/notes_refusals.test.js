@@ -26,6 +26,7 @@ const answered = (body, hasMore = false) => () => Promise.resolve({
 
 function makePage(fetchStub) {
   const errors = [];
+  const dialogs = {};
   const listeners = {};
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
@@ -37,7 +38,7 @@ function makePage(fetchStub) {
     respond: fetchStub,
     sidebarPreference: sidebarPreferenceStub(),
     addEventListener: (type, listener) => { listeners[type] = listener; },
-    document: { getElementById: () => null },
+    document: { getElementById: (id) => dialogs[id] || null },
     tagsMixin: () => ({ loadTags: async () => {} }),
     viewerPanelMixin: () => ({}),
     getCSRFToken: () => '',
@@ -51,7 +52,7 @@ function makePage(fetchStub) {
   const app = ctx.notesApp({});
   app.$nextTick = () => {};
   app.$refs = {};
-  return { ctx, app, errors, listeners };
+  return { ctx, app, errors, listeners, dialogs };
 }
 
 const settle = () => new Promise((resolve) => { setImmediate(resolve); });
@@ -272,4 +273,44 @@ test('the menu of a note offers the move only with the cut action, and never cut
   assert.deepEqual(Array.from(app.ctxMenu.actions, (a) => a.id), ['toggle_favorite']);
   await app.ctxNoteAction({ id: 'move' });
   assert.equal(ctx.picked, true);
+});
+
+test('the late answer of a menu already left does not reach the one on screen', async () => {
+  const { ctx, app } = makePage(answered([]));
+  const event = { preventDefault: () => {}, clientX: 0, clientY: 0 };
+  for (const type of ['note', 'folder']) {
+    const offering = (uuid, ids) => answered({
+      actions: Object.fromEntries(ids.map((id) => [id, { id }])),
+      files: { [uuid]: ids },
+    })();
+    let answerFirst;
+    ctx.respond = () => new Promise((resolve) => { answerFirst = resolve; });
+    app.openCtxMenu(event, type, { uuid: NOTE, name: 'Plan.md' });
+    ctx.respond = () => offering(OTHER, ['rename']);
+    app.openCtxMenu(event, type, { uuid: OTHER, name: 'Shared.md' });
+    await settle();
+
+    answerFirst(await offering(NOTE, ['rename', 'delete', 'cut']));
+    await settle();
+
+    assert.deepEqual(Array.from(app.ctxMenu.actions, (a) => a.id), ['rename'], type);
+    assert.equal(app.ctxMenu.canMove, false, type);
+  }
+});
+
+test('a title or a subfolder saved leaves the dialog opened meanwhile alone', async () => {
+  const { app, dialogs, listeners } = withOpenNote(answered({ uuid: OTHER, name: 'Plan' }), ['rename']);
+  const closed = [];
+  for (const id of ['rename-dialog', 'create-folder-dialog']) dialogs[id] = { close: () => closed.push(id) };
+
+  await app.renameNote('Plan');
+  await app._createSubfolder({ uuid: FOLDER, name: 'Work' });
+  assert.deepEqual(closed, []);
+
+  await app.init();
+  app.refreshSidebar = () => {};
+  listeners['rename-item']({ detail: { uuid: OTHER, name: 'Plan' } });
+  listeners['create-folder']({ detail: { name: 'Plan' } });
+  await settle();
+  assert.deepEqual(closed.sort(), ['create-folder-dialog', 'rename-dialog']);
 });

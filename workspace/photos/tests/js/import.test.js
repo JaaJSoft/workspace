@@ -290,10 +290,11 @@ test('after an import, the poll fetches the analysis badge alone until nothing i
   ]);
 });
 
-test('the poll outlives the viewer and the properties panel, not a navigation', async () => {
+test('the poll outlives the viewer, the properties panel and a map moved, not a navigation', async () => {
   for (const [address, followed] of [
     ['https://cloud.example.org/photos?scope=all&open=u1', true],
     ['https://cloud.example.org/photos?scope=all&open=u1&properties=u1', true],
+    ['https://cloud.example.org/photos?scope=all&lat=1&lng=2&z=3&from=2024-01&to=2024-02', true],
     ['https://cloud.example.org/photos?scope=mine', false],
     ['https://cloud.example.org/photos/albums/al1?scope=all', false],
   ]) {

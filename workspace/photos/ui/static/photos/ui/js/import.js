@@ -10,14 +10,14 @@ const PHOTOS_IMPORT_BY_DATE_BATCH = 500;
 const PHOTOS_PENDING_URL = '/photos/pending';
 const PHOTOS_ANALYSIS_POLL_MS = 4000;
 const PHOTOS_ANALYSIS_MAX_POLLS = 75;
-// What the address carries of the viewer and the properties panel, which open
-// over the listing without leaving it.
-const PHOTOS_OVERLAY_PARAMS = ['open', 'properties'];
+// What the address carries without naming another listing: the viewer and the
+// properties panel, which open over it, and where the map looks.
+const PHOTOS_VIEW_PARAMS = ['open', 'properties', 'lat', 'lng', 'z', 'from', 'to'];
 
-// The address of the listing on screen, whatever is open over it.
+// The address of the listing on screen, however it is looked at.
 function photosListingAddress() {
   const url = new URL(window.location.href);
-  PHOTOS_OVERLAY_PARAMS.forEach((name) => url.searchParams.delete(name));
+  PHOTOS_VIEW_PARAMS.forEach((name) => url.searchParams.delete(name));
   return `${url.pathname}?${url.searchParams}`;
 }
 

@@ -185,6 +185,39 @@ class LibraryMapTests(PlaywrightTestCase):
         expect(self.page.locator(GROUPS)).to_have_count(1)
         expect(self.page.locator(LONE)).to_have_count(0)
 
+    def test_a_trash_refused_part_way_keeps_the_rest_selected(self):
+        set_setting(self.user, "photos", "show_map", True)
+        self._open_map("?lat=46&lng=7&z=4")
+        expect(self.page.locator(GRID)).to_have_count(4)
+        # One operation takes two photos, and the second one is refused.
+        self.page.locator("#file-operations-item-limit").evaluate(
+            "(el) => { el.textContent = '2'; }"
+        )
+        sent = []
+
+        def _refuse_the_second(route):
+            if route.request.method != "POST":
+                return route.fallback()
+            sent.append(route.request.post_data_json)
+            if len(sent) == 1:
+                return route.fallback()
+            return route.fulfill(status=429, json={"detail": "Too many operations."})
+
+        self.page.route("**/api/v1/files/operations", _refuse_the_second)
+        self.page.locator(GRID).first.hover()
+        self.page.locator(GRID).first.locator("[data-select]").click()
+        self.page.keyboard.press("Control+a")
+        self.page.locator("[data-selection-bar]").get_by_role(
+            "button", name="Move to trash"
+        ).click()
+        self.page.locator("#app-dialog-confirm-ok").click()
+
+        expect(self.page.locator("#library-map-page header")).to_contain_text(
+            "2 photos"
+        )
+        expect(self.page.locator(f"{GRID}[data-selected='1']")).to_have_count(2)
+        expect(self.page.locator("[data-selection-count]")).to_have_text("2 selected")
+
     def test_hiding_the_map_from_the_panel_brings_the_offer_back(self):
         set_setting(self.user, "photos", "show_map", True)
         self._open_map("?lat=46&lng=7&z=4")

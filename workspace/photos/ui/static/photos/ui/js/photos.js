@@ -262,6 +262,9 @@ window.photosApp = function photosApp() {
     // its own state in data-selected.
     selection: [],
     _selectionAnchor: null,
+    // The photos to select again once a refresh of this listing is in:
+    // { listing, uuids } (see _restoreSelection).
+    _keptSelection: null,
     _longPressTimer: null,
     _longPressed: false,
     _touchAt: 0,
@@ -435,6 +438,10 @@ window.photosApp = function photosApp() {
         this.stopPickingPeople();
         this.stopHoverPreview();
         this.syncHiddenView();
+      }
+      // The Map page brings its grid in after the rest of its content.
+      if (id === 'map-photos' || (id === 'photos-content' && !document.getElementById('library-map-page'))) {
+        this._restoreSelection();
       }
       if (id === 'photos-content' || id === 'photos-header') this.syncAlbum();
       if (restored || id === 'timeline-newer') this._mendNewerSeam();
@@ -1146,7 +1153,10 @@ window.photosApp = function photosApp() {
     // removed).
     _refresh(targets) {
       const run = () => this.$ajax(window.location.href, { targets, focus: false }).catch(() => {
-        if (targets.includes('photos-content')) this.contentLoading = false;
+        if (targets.includes('photos-content')) {
+          this.contentLoading = false;
+          this._keptSelection = null;
+        }
       });
       this._refreshing = (this._refreshing || Promise.resolve()).then(run);
       return this._refreshing;
@@ -1190,6 +1200,16 @@ window.photosApp = function photosApp() {
       document.querySelectorAll('#timeline-grid [data-photo-tile][data-selected="0"]').forEach((tile) => {
         if (selected.has(tile.dataset.uuid)) this._markTile(tile, true);
       });
+    },
+
+    // Selects again what _keptSelection holds, unless the page went to
+    // another listing meanwhile.
+    _restoreSelection() {
+      const kept = this._keptSelection;
+      this._keptSelection = null;
+      if (!kept || kept.listing !== photosListingAddress()) return;
+      this.selection = kept.uuids;
+      this._showSelection();
     },
 
     isSelected(uuid) {
@@ -1264,6 +1284,8 @@ window.photosApp = function photosApp() {
           for (const batch of photosBatches(missing, PHOTOS_ACTIONS_BATCH)) {
             const data = await window.fileActions.fetchActions(batch);
             if (!data) throw new Error();
+            // Asked again since: this answer may predate a write.
+            if (generation !== this._selectionGeneration) return;
             Object.assign(this._actionsCache, data);
           }
         } catch (_) {
@@ -1613,10 +1635,13 @@ window.photosApp = function photosApp() {
           photosOperationReason(report, refusal) || gettext('Failed to move the photos to the trash'),
         );
       }
-      // A refusal keeps what was not sent selected, to try again.
       if (!refusal) this.clearSelection();
+      if (!incomplete && !done.length) return;
+      // A refusal keeps what was not sent selected, to try again, even when
+      // the whole listing is read again.
+      if (refusal) this._keptSelection = { listing: photosListingAddress(), uuids: this.selection.slice() };
       if (incomplete) this._refresh(['photos-nav', 'photos-content']);
-      else if (done.length) this._refreshCounts();
+      else this._refreshCounts();
     },
 
     startLongPress(tile) {

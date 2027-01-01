@@ -675,6 +675,28 @@ test('starring a selected photo brings the selection bar up to date', async () =
   }
 });
 
+test('an answer about a photo starred again since is dropped', async () => {
+  const answers = [];
+  const app = load({
+    fileActions: { ...favoriteActions([]), fetchActions: () => new Promise((resolve) => answers.push(resolve)) },
+    document: { getElementById: () => null, querySelector: () => tile() },
+  }).ctx.photosApp();
+  app.selection = ['u1'];
+  app._actionsCache = { u1: [FAVORITE(false)] };
+
+  await app.toggleFavorite('u1', false);
+  await app.toggleFavorite('u1', true);
+  answers[1]({ u1: [FAVORITE(false)] });
+  await flush();
+  answers[0]({ u1: [FAVORITE(true)] });
+  await flush();
+
+  // Deselected and picked again: the cache answers.
+  await app._loadSelectionActions();
+  assert.equal(answers.length, 2);
+  assert.equal(app.selectionFavoriteAdds(), true);
+});
+
 test('starring a photo out of the selection asks nothing about the selection', async () => {
   const asked = [];
   const app = load({
@@ -2355,6 +2377,27 @@ test('a trash refused part way keeps what was not sent selected', async () => {
   assert.deepEqual(Array.from(app.selection), ['c']);
   assert.deepEqual(alerts, [['warning', 'Moved 2 photos to the trash, 1 failed']]);
   assert.deepEqual(refreshed, [['photos-nav', 'photos-header']]);
+});
+
+test('what a refused trash kept selected survives the refresh of the whole listing', async () => {
+  // Failures the report does not name have the listing read again.
+  const refusedAfterOne = (items, call) => {
+    if (call === 2) throw Object.assign(new Error('refused'), { status: 429, body: {} });
+    return { status: 'completed', counts: { done: 1, failed: 1 }, errors: [] };
+  };
+  for (const [moved, kept] of [[false, ['c']], [true, []]]) {
+    const { app } = trashApp(['a', 'b', 'c'], refusedAfterOne);
+    app.syncAlbum = () => {};
+    app._applyTileSizes = () => {};
+    app.stopPickingPeople = () => {};
+
+    await app.trashSelection();
+    if (moved) app._keptSelection.listing = '/photos?tag=other';
+    app.onMerged({ target: { id: 'photos-content' } });
+
+    assert.deepEqual(Array.from(app.selection), kept, `moved=${moved}`);
+    assert.equal(app._keptSelection, null);
+  }
 });
 
 test('a trash refused whole says why and keeps the selection', async () => {

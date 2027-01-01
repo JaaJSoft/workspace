@@ -64,7 +64,7 @@ jobs:
       # The version is written twice: the action installs the command line of
       # ocr_version, the latest one by default.
       - name: Review
-        uses: alibaba/open-code-review@6678704e617c22fdfd339dddf45b8a8d2fe8e99e # v1.15.3
+        uses: alibaba/open-code-review@9339d320c27ba6713f70c3f220d14d8e9edb21fe # v1.15.4
         with:
           ocr_version: '1.15.3'
           llm_url: ${{ secrets.OCR_LLM_URL }}

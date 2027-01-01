@@ -7,7 +7,7 @@ PAGE_PREFERENCES = {
     "showThreadRepliesInline": False,
     "messageAnimation": "slide",
     "composerMode": "rendered",
-    "reasoningEffort": "auto",
+    "reasoningEffort": "medium",
 }
 
 
@@ -21,6 +21,7 @@ class ChatSettingsTests(SettingsApiTestCase):
                 PAGE_PREFERENCES,
                 {**PAGE_PREFERENCES, "composerMode": "markdown"},
                 {**PAGE_PREFERENCES, "reasoningEffort": "xhigh"},
+                {**PAGE_PREFERENCES, "reasoningEffort": "auto"},
             ],
         )
 

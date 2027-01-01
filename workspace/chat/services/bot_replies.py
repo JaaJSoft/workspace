@@ -19,7 +19,8 @@ def trigger_bot_response(
     *replaces* names the reply the sender wants another one in place of: the
     bot then writes as if it had never sent it, even where a reply it already
     wrote covers *message*.
-    *reasoning_effort* is how long it may think, left to its model when None.
+    *reasoning_effort* is how long it may think: what the sender keeps in Chat
+    when None (see ``effort_for``).
     """
     bot = conversation_bot(conversation_id, other_than=sender)
     if bot:
@@ -29,7 +30,9 @@ def trigger_bot_response(
         try:
             from workspace.ai.models import AITask
             from workspace.ai.services.dispatch import dispatch
+            from workspace.ai.services.reasoning import effort_for
 
+            effort = effort_for(sender, reasoning_effort)
             dispatch(
                 owner=bot,
                 task_type=AITask.TaskType.CHAT,
@@ -37,11 +40,7 @@ def trigger_bot_response(
                     "conversation_id": str(conversation_id),
                     "message_id": str(message.uuid),
                     **({"replaces": str(replaces)} if replaces else {}),
-                    **(
-                        {"reasoning_effort": reasoning_effort}
-                        if reasoning_effort
-                        else {}
-                    ),
+                    **({"reasoning_effort": effort} if effort else {}),
                 },
             )
         except Exception:

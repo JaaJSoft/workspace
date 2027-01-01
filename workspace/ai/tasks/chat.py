@@ -7,12 +7,17 @@ single-caller and live here directly.
 """
 
 import logging
+from functools import partial
 
 from celery import shared_task
 from django.conf import settings
 
 from workspace.ai.prompts.base import prompt
-from workspace.ai.services.ai_task import claim_task, close_task
+from workspace.ai.services.ai_task import (
+    claim_task,
+    close_task,
+    keep_refused_effort,
+)
 from workspace.ai.services.bot_access import run_refusal
 from workspace.ai.services.bot_runs import StopReason, run_bot
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
@@ -20,6 +25,7 @@ from workspace.ai.services.conversation_history import (
     answered_by_another_reply,
     build_conversation_history,
     messages_to_answer,
+    repeats_history,
     reply_run_note,
 )
 from workspace.ai.services.llm import run_prompt
@@ -149,6 +155,7 @@ def generate_chat_response(self, ai_task_id: str):
             messages,
             is_cancelled=cancelled_by_user,
             reasoning_effort=ai_task.input_data.get("reasoning_effort"),
+            is_repeat=partial(repeats_history, history.window, bot_user.id),
         )
 
         if run.stop is StopReason.CANCELLED or cancelled_by_user():
@@ -157,9 +164,7 @@ def generate_chat_response(self, ai_task_id: str):
             )
             return {"status": "cancelled"}
 
-        if run.effort_refused:
-            ai_task.input_data = {**ai_task.input_data, "effort_refused": True}
-            ai_task.save(update_fields=["input_data"])
+        keep_refused_effort(ai_task, run)
 
         body = None
         if run.stop is StopReason.TIMED_OUT:

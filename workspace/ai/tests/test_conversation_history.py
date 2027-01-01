@@ -1,4 +1,5 @@
 import base64
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ from workspace.ai.services.conversation_history import (
     answered_by_another_reply,
     build_conversation_history,
     messages_to_answer,
+    repeats_history,
     reply_run_note,
     unprompted_run_note,
 )
@@ -890,6 +892,117 @@ class HistoryHeaderTests(TestCase):
         self._post(self.user, "hi", self.t0)
         (header,) = self._headers()
         self.assertIn("Message from the user, hana (@hana)", header)
+
+
+class RepeatedMessagesTests(TestCase):
+    """What the bot already said is not shown to it again."""
+
+    WALK = "Shall we go for a walk by the river this evening?"
+    DINNER = "I could cook the lasagna you liked last week."
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="ines")
+        self.bot_user = User.objects.create_user(username="echo")
+        self.bot_profile = BotProfile.objects.create(user=self.bot_user)
+        self.conv = Conversation.objects.create(
+            kind=Conversation.Kind.DM, created_by=self.user
+        )
+        self.at = timezone.now() - timedelta(days=5)
+
+    def _post(self, author, body, **fields):
+        msg = Message.objects.create(
+            conversation=self.conv, author=author, body=body, **fields
+        )
+        self.at += timedelta(hours=2)
+        Message.objects.filter(pk=msg.pk).update(created_at=self.at)
+        return msg
+
+    def _history(self):
+        return build_conversation_history(self.conv.pk, self.bot_profile, self.user)
+
+    def _said(self):
+        return [
+            text for role, text in turns(self._history().messages) if role != "system"
+        ]
+
+    def test_an_unanswered_message_said_again_is_left_out_and_told(self):
+        self._post(self.user, "See you tonight")
+        self._post(self.bot_user, f"(She smiles at you)\n\n{self.WALK}")
+        self._post(self.bot_user, f"(She laughs out loud)\n\n{self.WALK}")
+
+        self.assertEqual(
+            self._said(), ["See you tonight", f"(She smiles at you)\n\n{self.WALK}"]
+        )
+        headers = [t for r, t in turns(self._history().messages) if r == "system"]
+        self.assertEqual(["left out" in header for header in headers], [0, 0, 1])
+
+    def test_a_letter_changed_on_request_is_kept_in_both_versions(self):
+        first = f"{self.WALK}\n{self.DINNER}\nYours, Ines"
+        second = f"{self.WALK}\n{self.DINNER}\nLove, Ines"
+        self._post(self.bot_user, first)
+        self._post(self.user, "Sign it with love")
+        self._post(self.bot_user, second)
+
+        self.assertEqual(self._said(), [first, "Sign it with love", second])
+        before_second = self._history().window[1:]
+        self.assertFalse(repeats_history(before_second, self.bot_user.id, second))
+
+    def test_a_copy_is_left_out_even_as_an_answer(self):
+        self._post(self.bot_user, self.WALK)
+        self._post(self.user, "Hm")
+        self._post(self.bot_user, self.WALK)
+
+        self.assertEqual(self._said(), [self.WALK, "Hm"])
+
+    def test_what_the_user_repeats_is_kept(self):
+        self._post(self.user, self.WALK)
+        self._post(self.user, self.WALK)
+
+        self.assertEqual(self._said(), [self.WALK, self.WALK])
+
+    def test_a_loop_is_read_once(self):
+        self._post(self.bot_user, "\n".join([self.WALK, self.DINNER] * 6))
+
+        self.assertEqual(self._said(), [f"{self.WALK}\n{self.DINNER}"])
+
+    def test_what_the_tools_of_a_repeated_message_did_is_kept(self):
+        def called(call_id, name, **arguments):
+            function = {"name": name, "arguments": json.dumps(arguments)}
+            return {"id": call_id, "function": function}
+
+        check_in = [
+            {
+                "assistant_content": self.WALK,
+                "tool_calls": [
+                    called("c1", "get_weather"),
+                    called("c2", "send_user_message", message=self.WALK),
+                ],
+                "results": [
+                    {"tool_call_id": "c1", "content": "sunny"},
+                    {"tool_call_id": "c2", "content": "queued"},
+                ],
+            },
+            {"tool_calls": [], "thinking": "hm", "results": []},
+        ]
+        self._post(self.bot_user, self.WALK)
+        self._post(self.bot_user, self.WALK, tool_data=check_in)
+
+        self.assertEqual(self._said(), [self.WALK, "get_weather", "sunny"])
+
+    def test_a_message_about_to_be_sent_is_held_to_the_same(self):
+        self._post(self.bot_user, self.WALK)
+        about_to_say = f"(She laughs out loud)\n{self.WALK}"
+
+        def repeats(text):
+            return repeats_history(self._history().window, self.bot_user.id, text)
+
+        self.assertTrue(repeats(about_to_say))
+        self.assertTrue(repeats("\n".join([self.DINNER] * 3)))
+        self.assertFalse(repeats(self.DINNER))
+
+        self._post(self.user, "Hm")
+        self.assertFalse(repeats(about_to_say))
+        self.assertTrue(repeats(self.WALK))
 
 
 class ElapsedPhraseTests(TestCase):

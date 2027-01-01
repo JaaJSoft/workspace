@@ -143,7 +143,6 @@ test('an option picked out of Chat is handed to the page around, and to it alone
     const told = [];
     const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/message_interaction.js', {
       getCSRFToken: () => 'csrf-token',
-      chatAssistants: { reasoningFields: async () => ({}) },
       CustomEvent: class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } },
       dispatchEvent: (event) => told.push([event.type, { ...event.detail }]),
       fetch: async () => ({ ok: status === 201, status, json: async () => answer }),

@@ -19,6 +19,7 @@ from pydantic_ai.messages import (
 
 from workspace.ai.metrics import AI_HISTORY_TOOL_CHARS
 from workspace.ai.prompts.base import sanitize_prompt_line, send
+from workspace.ai.services.repetition import is_copy, says_again, without_loops
 from workspace.ai.services.reply_text import truncate_middle
 from workspace.ai.services.video import extract_video_frames
 from workspace.ai.services.vision import image_part, is_drawn_for_models
@@ -31,6 +32,8 @@ logger = logging.getLogger(__name__)
 GAP_NOTE_MIN = timedelta(hours=1)
 # Characters of a bot message quoted back on the header of a reply to it.
 QUOTE_LEN = 80
+# The tool a goal check-in speaks through: its argument is the posted message.
+MESSAGE_TOOL = "send_user_message"
 
 
 class ConversationHistory(NamedTuple):
@@ -123,7 +126,9 @@ def _reply_sentence(msg, bot_user_id):
     return f"In reply to a message from {who}."
 
 
-def _message_header(msg, bot_user_id, prev_msg, user_tz, att_cache, window_uuids):
+def _message_header(
+    msg, bot_user_id, prev_msg, user_tz, att_cache, window_uuids, left_out=False
+):
     """The bracketed system line before a message: when it was sent, by whom,
     and how.
 
@@ -170,7 +175,29 @@ def _message_header(msg, bot_user_id, prev_msg, user_tz, att_cache, window_uuids
         if msg.edited_at:
             parts.append("Edited after sending.")
 
+    if left_out:
+        parts.append("Its text is left out: it repeated what you had already written.")
+
     return f"[{local_dt.strftime('%Y-%m-%d %H:%M')} | {' '.join(parts)}]"
+
+
+def repeats_history(window, bot_user_id, text):
+    """Whether *text*, about to be sent by the bot, only says again what it said.
+
+    Going round in circles is one way, a message sent before word for word
+    another. Sharing most of its lines with an earlier message is one only
+    while nobody wrote in between: asked to change a word of a letter, the bot
+    rightly writes the rest of it again.
+    """
+    own = [m.body for m in window if m.author_id == bot_user_id]
+    unanswered = [
+        m.body
+        for m in takewhile(
+            lambda m: m.kind == m.Kind.SYSTEM or _is_bot_message(m), window
+        )
+        if m.author_id == bot_user_id
+    ]
+    return is_copy(text, own) or says_again(text, unanswered)
 
 
 def unprompted_run_note(window, bot_user_id):
@@ -579,6 +606,49 @@ def _unread_last(newest_first):
     return [*unread, *latest, *earlier[len(unread) :]]
 
 
+def _without_message(td_round):
+    """*td_round* without what it says: its text, and the message it sends."""
+    calls = [
+        tc
+        for tc in td_round.get("tool_calls") or []
+        if (tc.get("function") or {}).get("name") != MESSAGE_TOOL
+    ]
+    kept = {tc.get("id") for tc in calls}
+    results = [tr for tr in td_round.get("results", []) if tr["tool_call_id"] in kept]
+    return {
+        **td_round,
+        "assistant_content": "",
+        "tool_calls": calls,
+        "results": results,
+    }
+
+
+def _repeated_messages(newest_first, bot_user_id, att_cache):
+    """The uuids of the bot's messages that only repeat its earlier ones.
+
+    The model is told of each, and not shown its text: reading it again is
+    what makes it write it again. What its tools did is still shown. One that
+    carries a file says more than its text, and is kept.
+    """
+    repeated = set()
+    # What the bot wrote so far, and since somebody last wrote to it: the
+    # two ways of repeating are those of ``repeats_history``.
+    own, unanswered = [], []
+    for msg in reversed(newest_first):
+        if msg.author_id != bot_user_id:
+            if msg.kind != msg.Kind.SYSTEM and not _is_bot_message(msg):
+                unanswered = []
+            continue
+        body = without_loops(msg.body)
+        if not att_cache.get(msg.uuid) and (
+            is_copy(body, own) or says_again(body, unanswered)
+        ):
+            repeated.add(msg.uuid)
+        own.append(body)
+        unanswered.append(body)
+    return repeated
+
+
 def build_conversation_history(
     conversation_id, bot_profile, human_user, *, without=None
 ):
@@ -662,12 +732,14 @@ def build_conversation_history(
 
     history = []
     replayed_tool_chars = 0
+    repeated = _repeated_messages(msgs_to_use, bot_profile.user_id, _att_cache)
     for msg in reversed(msgs_to_use):
         is_bot = hasattr(msg.author, "bot_profile")
-        body = msg.body
+        body = without_loops(msg.body) if is_bot else msg.body
+        left_out = msg.uuid in repeated
 
         # Timestamp and sender ride on a system line before each message, so
-        # the message content itself stays exactly what was written.
+        # the message content itself stays what was written.
         send(
             history,
             SystemPromptPart(
@@ -678,6 +750,7 @@ def build_conversation_history(
                     _user_tz,
                     _att_cache,
                     window_uuids,
+                    left_out,
                 )
             ),
         )
@@ -698,6 +771,8 @@ def build_conversation_history(
         if is_bot and msg.tool_data:
             budget = _replay_budget(tool_turn_age.get(msg.uuid, 0))
             for td_round in msg.tool_data:
+                if left_out:
+                    td_round = _without_message(td_round)
                 tool_calls = td_round.get("tool_calls")
                 if not tool_calls:
                     # Tool-less rounds only carry thinking for the UI
@@ -715,6 +790,9 @@ def build_conversation_history(
                 results = _replay_results(td_round, budget)
                 replayed_tool_chars += sum(len(result.content) for result in results)
                 send(history, *results)
+
+        if left_out:
+            continue
 
         if video_descriptions:
             # Attach the video metadata as a `user` message (not `system`):

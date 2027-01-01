@@ -540,6 +540,9 @@ CASES = [
 
 
 def main():
+    import django
+
+    django.setup()
     from workspace.ai.services.reasoning import ReasoningEffort
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -557,9 +560,6 @@ def main():
     parser.add_argument("--compare", type=Path, help="report of an earlier run")
     args = parser.parse_args()
 
-    import django
-
-    django.setup()
     # The report is the output: a development setup logs every query.
     logging.disable(logging.INFO)
     from django.conf import settings

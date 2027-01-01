@@ -98,7 +98,14 @@ class ReasoningSliderTests(_BotConversationCase):
         self.page.reload()
         expect(self._menu()).to_contain_text("Very high")
 
+    def test_it_starts_on_the_default_level(self):
+        self._open()
+        self._menu().click()
+
+        expect(self._slider()).to_have_attribute("aria-valuetext", "Medium")
+
     def test_the_thumb_picks_the_level_it_rests_on_and_auto_drops_it(self):
+        set_setting(self.user, "chat", "preferences", {"reasoningEffort": "auto"})
         self._open()
         self._menu().click()
         slider = self._slider()

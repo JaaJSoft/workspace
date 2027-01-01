@@ -21,6 +21,7 @@ from workspace.ai.tools import (
     UpdateAgentGoalParams,
 )
 from workspace.chat.models import Conversation, ConversationMember, Message
+from workspace.users.services.settings import set_setting
 
 from .agents import call, reply, scripted, tool_context
 
@@ -222,6 +223,55 @@ class RunAgentGoalCheckTests(TestCase):
 
     def _llm_tool_result(self, *tool_calls):
         return reply("", *tool_calls, input_tokens=10, output_tokens=5)
+
+    def test_a_check_in_is_thought_over_as_its_creator_chose(self):
+        from workspace.ai.tasks.agent_goals import run_agent_goal_check
+
+        set_setting(self.user, "chat", "preferences", {"reasoningEffort": "high"})
+        goal = self._goal()
+
+        with scripted(self._llm_result("Nothing to say.")) as script:
+            run_agent_goal_check(str(goal.uuid), goal.next_check_at.isoformat())
+
+        self.assertEqual(script.settings[0]["openai_reasoning_effort"], "high")
+        task = AITask.objects.get(owner=self.bot_user)
+        self.assertEqual(task.input_data["reasoning_effort"], "high")
+
+    def _check_in_saying(self, *messages):
+        from workspace.ai.tasks.agent_goals import run_agent_goal_check
+
+        Message.objects.create(
+            conversation=self.conversation,
+            author=self.bot_user,
+            body="The price of the flight has not moved this week.",
+        )
+        goal = self._goal()
+        with scripted(
+            *(
+                self._llm_tool_result(self._send_message_tool_call(message))
+                for message in messages
+            ),
+            self._llm_result("Done."),
+        ):
+            run_agent_goal_check(str(goal.uuid), goal.next_check_at.isoformat())
+        return list(
+            Message.objects.filter(
+                conversation=self.conversation, author=self.bot_user
+            ).order_by("created_at")
+        )[1:]
+
+    def test_a_check_in_that_has_nothing_new_to_say_stays_silent(self):
+        self.assertEqual(
+            self._check_in_saying("The price of the flight has not moved this week."),
+            [],
+        )
+
+    def test_a_check_in_told_it_repeats_itself_may_insist(self):
+        same = "The price of the flight has not moved this week."
+
+        (posted,) = self._check_in_saying(same, same)
+
+        self.assertEqual(posted.body, same)
 
     def test_message_sent_via_tool_is_posted(self):
         # End-to-end through the real tool registry: the model calls

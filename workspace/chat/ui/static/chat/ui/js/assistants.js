@@ -78,24 +78,12 @@
     return conversation;
   }
 
-  // The effort kept from the composer. Only the chat pages hold it, so it is
-  // read here; unread, it is left to the model like `auto`.
-  async function reasoningFields() {
-    const settings = await read('/api/v1/settings?module=chat').catch(() => []);
-    const preferences = settings.find((setting) => setting.key === 'preferences')?.value;
-    const effort = preferences?.reasoningEffort;
-    return effort && effort !== 'auto' ? { reasoning_effort: effort } : {};
-  }
-
   // Asks in *conversation*, or in a new one that Chat only lists once it is
   // opened there. Resolves to the conversation and the message asked.
   async function ask(assistant, body, conversation = null) {
-    const [asked, reasoning] = await Promise.all([
-      conversation || unused.get(assistant.id) || start(assistant, { is_temporary: true }),
-      reasoningFields(),
-    ]);
+    const asked = conversation || unused.get(assistant.id) || await start(assistant, { is_temporary: true });
     if (!conversation) unused.set(assistant.id, asked);
-    const message = await post(`${conversationUrl(asked)}/messages`, { body, ...reasoning });
+    const message = await post(`${conversationUrl(asked)}/messages`, { body });
     if (!conversation) unused.delete(assistant.id);
     remember(assistant);
     return { conversation: asked, message };
@@ -195,5 +183,5 @@
     return post(`${conversationUrl(conversation)}/read`, {});
   }
 
-  window.chatAssistants = { list, start, ask, reasoningFields, follow, cancel, markRead };
+  window.chatAssistants = { list, start, ask, follow, cancel, markRead };
 })();

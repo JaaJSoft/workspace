@@ -10,7 +10,7 @@ function fetchStub() {
   return () => p;
 }
 
-const LEVELS = [{ value: 'none', label: 'None' }, { value: 'low', label: 'Low' }, { value: 'high', label: 'High' }];
+const LEVELS = [{ value: 'none', label: 'None' }, { value: 'low', label: 'Low', is_default: true }, { value: 'high', label: 'High' }];
 
 function makeDocument(prefsSeed) {
   return {
@@ -40,15 +40,21 @@ test('the prefs cache is seeded from the chat-prefs-data json_script', () => {
   assert.strictEqual(ctx.chatPreferences().prefs.compactMessageView, true);
 });
 
-test('a request says how long to reason once a level was picked, and nothing before', () => {
+test('a request says how long to reason: the default level until another is picked', () => {
   const ctx = load();
-  assert.deepStrictEqual({ ...ctx.chatReasoningFields() }, {});
+  assert.deepStrictEqual({ ...ctx.chatReasoningFields() }, { reasoning_effort: 'low' });
 
   ctx.dispatchEvent = () => {};
   ctx.CustomEvent = class {};
   ctx.updateChatPref('reasoningEffort', 'none');
 
   assert.deepStrictEqual({ ...ctx.chatReasoningFields() }, { reasoning_effort: 'none' });
+});
+
+test('leaving it to the model is said too, or the server would take it for no choice', () => {
+  const ctx = load({ reasoningEffort: 'auto' });
+
+  assert.deepStrictEqual({ ...ctx.chatReasoningFields() }, { reasoning_effort: 'auto' });
 });
 
 test('a stored level the server no longer knows is never sent back to it', () => {

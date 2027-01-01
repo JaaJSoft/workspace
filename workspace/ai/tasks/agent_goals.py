@@ -1,19 +1,22 @@
 """Autonomous agent goal Celery tasks (dispatcher + check-in worker)."""
 
 import logging
+from functools import partial
 
 from celery import shared_task
 from django.utils import timezone
 
 from workspace.ai.metrics import AI_AGENT_CHECKINS
-from workspace.ai.services.ai_task import close_task, open_task
+from workspace.ai.services.ai_task import close_task, keep_refused_effort, open_task
 from workspace.ai.services.bot_access import run_refusal
 from workspace.ai.services.bot_runs import produced_media, run_bot
 from workspace.ai.services.chat_summary import maybe_dispatch_summary_update
 from workspace.ai.services.conversation_history import (
     build_conversation_history,
+    repeats_history,
     unprompted_run_note,
 )
+from workspace.ai.services.reasoning import effort_for
 from workspace.ai.services.responses import post_bot_message
 from workspace.common.celery_claim import cas_finalize, dispatch_due
 from workspace.common.logging import scrub
@@ -240,10 +243,15 @@ def run_agent_goal_check(self, goal_id: str, claim_token: str):
         situation=unprompted_run_note(history.window, bot_user.id),
     )
 
+    effort = effort_for(human_user)
     ai_task = open_task(
         bot_user,
         AITask.TaskType.AGENT,
-        {"goal_id": goal_id, "conversation_id": str(conversation.pk)},
+        {
+            "goal_id": goal_id,
+            "conversation_id": str(conversation.pk),
+            **({"reasoning_effort": effort} if effort else {}),
+        },
         running=True,
         started_at=started_at,
     )
@@ -251,15 +259,21 @@ def run_agent_goal_check(self, goal_id: str, claim_token: str):
     try:
         # agent_checkin marks the run for send_user_message, which refuses to
         # queue outside a check-in (in normal chat the reply IS the message).
+        # It is what checks the message: the final text is no message here.
         run = run_bot(
             bot_profile,
             human_user,
             bot_user,
             str(conversation.pk),
             messages,
-            context={"agent_checkin": True},
+            context={
+                "agent_checkin": True,
+                "is_repeat": partial(repeats_history, history.window, bot_user.id),
+            },
             expects_answer=False,
+            reasoning_effort=effort,
         )
+        keep_refused_effort(ai_task, run)
 
         # Check-ins are silent by default: the model's final plain text is
         # never shown to the user. What gets delivered is what the agent

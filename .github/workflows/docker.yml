@@ -134,6 +134,10 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=
+          # GitHub does not recognize the licence and the action would label the
+          # image NOASSERTION, over the Dockerfile's own label.
+          labels: |
+            org.opencontainers.image.licenses=BUSL-1.1
 
       # What the app calls itself and names what browsers cache of it after
       # (settings/env.py): the release on a tag, the release and the commit on
@@ -213,6 +217,8 @@ jobs:
           format: sarif
           output: trivy-results.sarif
           severity: CRITICAL,HIGH
+          # Without it the action drops the filter above from a SARIF report.
+          limit-severities-for-sarif: true
           ignore-unfixed: true
           # Report only - never fail the build on findings (they surface in
           # the Security tab instead). Bump to e.g. '1' to gate the pipeline.
@@ -220,6 +226,23 @@ jobs:
         env:
           # Persist the vuln DB across runs so we don't hit GHCR rate limits.
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db,public.ecr.aws/aquasecurity/trivy-db
+
+      # The image above is built without face models, so nothing else runs the
+      # download of the documented FACE_MODELS build. amd64 only: the weights
+      # are the same files on both. It reads the cache the image was built from:
+      # a builder stage run again here could end up in the pushed image.
+      - name: Build the face models stage
+        background: true
+        if: matrix.arch == 'amd64'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          target: face-models
+          push: false
+          build-args: |
+            FACE_MODELS=yunet_sface
+          cache-from: type=gha,scope=${{ matrix.arch }}
 
       # The image carries its own interpreter for the sake of its SQLite. On
       # the default database, a SQLite the app warns about (common.W003) means

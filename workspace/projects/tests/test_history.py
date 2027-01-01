@@ -598,7 +598,10 @@ class SprintVelocityTests(ScrumHistoryTestCase):
         self._closed_sprint("Old", [None], end_days_ago=30)
         new = self._complete_with("New", 1)
         move_tasks(self.scrum, self.todo, [new.tasks.get().uuid])
-        self.assertEqual([r["completed"] for r in sprint_velocity(self.scrum)], [1, 1])
+        self.assertEqual(
+            [(r["sprint"].name, r["completed"]) for r in sprint_velocity(self.scrum)],
+            [("Old", 1), ("New", 1)],
+        )
 
     def test_a_done_task_deleted_before_the_close_does_not_count(self):
         sprint = self._sprint("S1", days=2, started_days_ago=1)

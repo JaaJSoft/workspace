@@ -65,6 +65,8 @@ function makeApp() {
   const app = ctx.mailApp();
   Object.assign(app, {
     async loadMessages() {},
+    async loadFolders() {},
+    async fetchLabels() {},
     _fetch(url, opts) {
       // Opening a message reads it and its body; everything else is an action.
       if ((opts?.method || 'GET') === 'GET') {
@@ -104,10 +106,10 @@ test('a failed action still releases its share of the busy state', async () => {
   await settle();
   const starring = app.toggleStar(msg);
   actions[0].answer({}, false);
-  await deleting;
+  await settle();
   assert.equal(app.actionInProgress, true);
   actions[1].answer({}, false);
-  await starring;
+  await Promise.all([deleting, starring]);
   assert.equal(app.actionInProgress, false);
 });
 

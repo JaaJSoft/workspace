@@ -4,13 +4,18 @@
 window.mailFoldersMixin = function mailFoldersMixin() {
   return {
     // ----- Folders -----
-    async loadFolders(accountUuid) {
+    async loadFolders(accountUuid, { isCurrent = () => true } = {}) {
       const res = await this._fetch(`/api/v1/mail/folders?account=${accountUuid}`);
-      if (res.ok) {
-        const data = await res.json();
-        this.folders[accountUuid] = data;
+      const folders = res.ok ? await res.json() : null;
+      if (folders && isCurrent()) {
+        this.folders[accountUuid] = folders;
+        // The open folder is a row of the sidebar, never a copy of one that
+        // was replaced: what is counted on either shows on both.
+        const open = this.selectedFolder;
+        if (open?.account.uuid === accountUuid) {
+          this.selectedFolder = this.folders[accountUuid].find(f => f.uuid === open.uuid) || open;
+        }
       }
-
     },
 
     // Resolve a folder UUID that may predate a merge to the folder actually
@@ -227,7 +232,7 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         if (synced.some(result => result.status === 'rejected')) {
           window.AppAlert.error(gettext('Some accounts could not be synced.'));
         }
-        if (this.selectedLabel) await this.fetchLabels();
+        await this.fetchLabels();
         this.loadMessages();
         return;
       }
@@ -316,9 +321,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     },
 
     async _markFolderAllRead(folder) {
-      const res = await this._fetch(`/api/v1/mail/folders/${folder.uuid}/mark-read`, {
+      const res = await this._trackWrite(this._fetch(`/api/v1/mail/folders/${folder.uuid}/mark-read`, {
         method: 'POST',
-      });
+      }));
       // A 502 is a mailbox whose server refused the flag: its messages stay
       // unread, those of the other mailboxes merged with it are read, which
       // the counts read again show. Nothing on screen is marked read.
@@ -407,8 +412,8 @@ window.mailFoldersMixin = function mailFoldersMixin() {
         const updated = await res.json();
         // Update local state
         const flds = this.folders[folder.account.uuid] || [];
-        const idx = flds.findIndex(f => f.uuid === folder.uuid);
-        if (idx !== -1) flds[idx] = { ...flds[idx], ...updated };
+        const row = flds.find(f => f.uuid === folder.uuid);
+        if (row) Object.assign(row, updated);
         if (this.selectedFolder?.uuid === folder.uuid) {
           Object.assign(this.selectedFolder, updated);
         }
@@ -446,6 +451,8 @@ window.mailFoldersMixin = function mailFoldersMixin() {
           this.folders[folder.account.uuid] = flds.filter(f => f.uuid !== folder.uuid);
         }
         if (this.selectedFolder?.uuid === folder.uuid) await this._leaveScope();
+        // Its messages left their labels.
+        await this.fetchLabels();
       } else {
         await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to delete folder')) });
       }
@@ -507,13 +514,6 @@ window.mailFoldersMixin = function mailFoldersMixin() {
 
       if (res.ok) {
         await this.loadFolders(accountUuid);
-        // If the moved folder was selected, update reference
-        if (this.selectedFolder?.uuid === folder.uuid) {
-          const flds = this.folders[accountUuid] || [];
-          const updated = flds.find(f => f.uuid === folder.uuid);
-          if (updated) this.selectedFolder = updated;
-        }
-
       } else {
         await AppDialog.error({ message: await window.apiErrorFrom(res, gettext('Failed to move folder')) });
       }

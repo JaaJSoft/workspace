@@ -9,7 +9,13 @@ from django.test import TestCase
 from django.utils import timezone
 from imapclient.exceptions import IMAPClientError
 
-from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.models import (
+    MailAccount,
+    MailFolder,
+    MailLabel,
+    MailMessage,
+    MailMessageLabel,
+)
 from workspace.mail.services import imap_sync
 from workspace.mail.services.folder_merge import promote_alias
 from workspace.mail.services.imap_sync import (
@@ -207,6 +213,32 @@ class DiscoveryMergeGroupTests(TestCase):
         self.assertFalse(MailFolder.objects.filter(pk=self.sent.pk).exists())
 
 
+class VanishedFolderTests(TestCase):
+    """A folder deleted from another mail client takes its messages along."""
+
+    def test_the_labels_of_its_messages_are_counted_again(self):
+        user = User.objects.create_user(username="vanished", password="pw")
+        account = _make_account(user, "vanished@test.com")
+        label = MailLabel.objects.create(owner=user, name="Later", unread_count=2)
+        for uid, name in enumerate(("Kept", "Gone"), start=1):
+            folder = MailFolder.objects.create(
+                account=account, name=name, display_name=name
+            )
+            message = MailMessage.objects.create(
+                account=account, folder=folder, imap_uid=uid
+            )
+            MailMessageLabel.objects.create(message=message, label=label)
+        server = FakeImapServer()
+        server.mailbox("Kept")
+
+        with fake_imap(server):
+            sync_folders(account)
+
+        self.assertFalse(MailFolder.objects.filter(name="Gone").exists())
+        label.refresh_from_db()
+        self.assertEqual(label.unread_count, 1)
+
+
 class HierarchyDelimiterTests(TestCase):
     """Only the server's own delimiter separates the levels of a name."""
 
@@ -284,6 +316,16 @@ class UidValidityResetTests(TestCase):
         self.assertEqual(stored.uid_validity, 222)
         self.assertEqual(stored.last_sync_uid, 0)
         self.assertFalse(MailMessage.objects.filter(folder=self.folder).exists())
+
+    def test_the_labels_of_the_purged_messages_are_counted_again(self):
+        label = MailLabel.objects.create(owner=self.user, name="Later", unread_count=1)
+        purged = MailMessage.objects.get(folder=self.folder)
+        MailMessageLabel.objects.create(message=purged, label=label)
+
+        self._sync_dying_after_select()
+
+        label.refresh_from_db()
+        self.assertEqual(label.unread_count, 0)
 
     def test_the_next_sync_searches_the_whole_folder_again(self):
         self._sync_dying_after_select()

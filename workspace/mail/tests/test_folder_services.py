@@ -2,7 +2,13 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from imapclient.exceptions import IMAPClientError
 
-from workspace.mail.models import MailAccount, MailFolder, MailMessage
+from workspace.mail.models import (
+    MailAccount,
+    MailFolder,
+    MailLabel,
+    MailMessage,
+    MailMessageLabel,
+)
 from workspace.mail.services.imap_folders import (
     create_folder,
     delete_folder,
@@ -162,6 +168,16 @@ class DeleteFolderTests(IMAPFolderServiceMixin, TestCase):
         self.assertFalse(MailFolder.objects.filter(uuid=folder_uuid).exists())
         # Messages should also be deleted (cascade)
         self.assertFalse(MailMessage.objects.filter(folder_id=folder_uuid).exists())
+
+    def test_delete_folder_recounts_the_labels_of_its_messages(self):
+        label = MailLabel.objects.create(owner=self.user, name="Later", unread_count=3)
+        for message in MailMessage.objects.filter(folder=self.folder):
+            MailMessageLabel.objects.create(message=message, label=label)
+
+        delete_folder(self.account, self.folder)
+
+        label.refresh_from_db()
+        self.assertEqual(label.unread_count, 0)
 
     def test_delete_folder_with_a_non_ascii_name(self):
         folder = self._folder("R&AOk-unions", "Réunions")

@@ -137,9 +137,24 @@ class MessageMoveViewTests(MessageMoveTestCase):
         self.assertEqual(resp.status_code, 502)
         self.assertEqual(resp.data, {"detail": "Failed to move the message"})
         self.assertEqual(self.server.uids("INBOX"), [42])
+        self.assertEqual(self.server.flags("INBOX", 42), set())
         self.msg.refresh_from_db()
         self.assertEqual((self.msg.folder_id, self.msg.imap_uid), (self.inbox.pk, 42))
         self.assertFalse(self.msg.is_read)
+
+    def test_a_refused_move_leaves_the_flags_the_message_had(self):
+        MailMessage.objects.filter(pk=self.msg.pk).update(is_starred=True)
+        self.server.mailbox("INBOX").messages[42].flags.add(r"\Flagged")
+        self.server.fail("move")
+
+        resp = self._move(self.projects, is_read=True, is_starred=True)
+
+        self.assertEqual(resp.status_code, 502)
+        self.assertEqual(self.server.flags("INBOX", 42), {r"\Flagged"})
+        self.msg.refresh_from_db()
+        self.assertEqual((self.msg.is_read, self.msg.is_starred), (False, True))
+        self.inbox.refresh_from_db()
+        self.assertEqual(self.inbox.unread_count, 1)
 
     def test_other_users_folder_answers_like_an_unknown_one(self):
         stranger = User.objects.create_user(username="stranger", password="pass")
@@ -211,6 +226,14 @@ class MessageMoveWithoutUidplusTests(MessageMoveTestCase):
         self.assertEqual(len(self.server.uids("Projects")), 1)
         self.msg.refresh_from_db()
         self.assertIsNotNone(self.msg.deleted_at)
+
+    def test_the_copy_carries_the_flags_of_the_same_request(self):
+        resp = self._move(self.projects, is_read=True, is_starred=True)
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual((resp.data["is_read"], resp.data["is_starred"]), (True, True))
+        (copy,) = self.server.uids("Projects")
+        self.assertEqual(self.server.flags("Projects", copy), {r"\Seen", r"\Flagged"})
 
     def test_the_retired_message_is_gone_from_the_list(self):
         self._move(self.projects)

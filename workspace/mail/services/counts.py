@@ -7,6 +7,8 @@ the sync tasks and the AI tools all move messages around, and a counter
 refreshed in only some of those paths is a counter nobody can trust.
 """
 
+from contextlib import contextmanager
+
 from django.db.models import Count, Q
 from django.utils import timezone
 
@@ -153,3 +155,21 @@ def refresh_labels_for_messages(message_ids):
     if not label_ids:
         return
     refresh_label_counts(MailLabel.objects.filter(pk__in=label_ids))
+
+
+@contextmanager
+def recounting_labels_of_folders(folder_ids):
+    """Count again the labels of the messages of these folders, which the
+    block deletes for good.
+
+    The labels are read on the way in: their links go with the messages. The
+    caller holds the transaction.
+    """
+    label_ids = set(
+        MailMessageLabel.objects.filter(message__folder_id__in=folder_ids).values_list(
+            "label_id", flat=True
+        )
+    )
+    yield
+    if label_ids:
+        refresh_label_counts(MailLabel.objects.filter(pk__in=label_ids))

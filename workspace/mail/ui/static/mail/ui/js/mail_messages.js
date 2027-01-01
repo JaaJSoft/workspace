@@ -32,6 +32,20 @@ window.mailMessagesMixin = function mailMessagesMixin() {
   return {
     // The message being opened, so a late answer is told from the current one.
     _messageOpenings: window.latestOnly(),
+    // The requests that change what the badges count: those the server has
+    // not answered, and how many were sent.
+    _writesInFlight: new Set(),
+    _writesSent: 0,
+
+    async _trackWrite(request) {
+      this._writesSent += 1;
+      this._writesInFlight.add(request);
+      try {
+        return await request;
+      } finally {
+        this._writesInFlight.delete(request);
+      }
+    },
 
     // A flag the server refused stays applied here, and the next sync puts
     // its value back. One warning at a time: opening messages on an
@@ -49,10 +63,10 @@ window.mailMessagesMixin = function mailMessagesMixin() {
     // messages no longer exists, with the server's reason in `reason` ('' when
     // it gave none).
     async _batchMessages(request, uuids) {
-      const res = await this._fetch('/api/v1/mail/messages/batch', {
+      const res = await this._trackWrite(this._fetch('/api/v1/mail/messages/batch', {
         method: 'POST',
         body: { ...request, uuids },
-      });
+      }));
       if (!res.ok) {
         const error = new Error('Batch refused');
         error.reason = await window.apiErrorFrom(res, '');
@@ -317,19 +331,20 @@ window.mailMessagesMixin = function mailMessagesMixin() {
 
     // Shows a message known only by its uuid (a link, back or forward).
     // Writes no history. adoptFolder lists the message's own folder.
+    // Answers the opening, for a caller that goes on with it.
     async _openMessageById(uuid, { adoptFolder = false } = {}) {
       this._clearMessage();
       this._resetAi();
       const opening = this._messageOpenings.start();
       const data = isValidUuid(uuid) ? await this._fetchMessage(uuid) : null;
       // A later open, close or restore took over while this one was in flight.
-      if (!opening.isCurrent()) return;
+      if (!opening.isCurrent()) return opening;
       if (data) {
         this.messageDetail = data;
         this.selectedMessage = data;
         if (data.ai_summary_html) this.aiSummary = data.ai_summary_html;
       }
-      if (!adoptFolder) return;
+      if (!adoptFolder) return opening;
       let folder = null;
       if (data) {
         await this.loadFolders(data.account.uuid);
@@ -340,6 +355,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       this.selectedLabel = null;
       this.currentPage = 1;
       await this.loadMessages();
+      return opening;
     },
 
     // Back to the list. Undoes the entry the opening added when there is
@@ -412,14 +428,25 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       )];
     },
 
-    // The badges as the server counts them, once messages changed folder: the
-    // page only counted down the folder they left, and the labels they keep.
+    // The badges as the server counts them, for what the page cannot count:
+    // messages that changed folder, or one it shows both read and unread. An
+    // answer that a change overtook is dropped and asked again, once the
+    // server has taken that change: it would put the badge back.
     async _reloadCounts(accountIds) {
-      await Promise.all([this.fetchLabels(), ...accountIds.map(id => this.loadFolders(id))]);
+      let isCurrent;
+      do {
+        while (this._writesInFlight.size) await Promise.allSettled([...this._writesInFlight]);
+        const sent = this._writesSent;
+        isCurrent = () => sent === this._writesSent;
+        await Promise.all([
+          this.fetchLabels({ isCurrent }),
+          ...accountIds.map(id => this.loadFolders(id, { isCurrent })),
+        ]);
+      } while (!isCurrent());
     },
 
     // ----- Flags -----
-    // Every object the page shows this message from, its row in the list first.
+    // Every object the page shows this message from.
     _shownCopies(msg) {
       const shown = [...this.messages, this.messageDetail, this.selectedMessage]
         .filter(m => m?.uuid === msg.uuid);
@@ -431,8 +458,10 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       const newVal = forceRead !== undefined ? forceRead : !msg.is_read;
       const copies = this._shownCopies(msg);
       const before = copies.map(m => m.is_read);
-      // Counted from the row: the badges were, and another copy may be older.
-      const changed = before[0] !== newVal;
+      // Copies read at different times may disagree, and nothing tells which
+      // of them the badges counted.
+      const disagree = new Set(before).size > 1;
+      const changed = !disagree && before[0] !== newVal;
       // Optimistic UI update
       for (const copy of copies) copy.is_read = newVal;
       if (changed) this._adjustUnreadCount(copies[0], newVal ? -1 : 1);
@@ -445,6 +474,7 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       } finally {
         this.actionsInFlight -= 1;
       }
+      if (disagree) await this._reloadCounts(this._accountIdsOf([msg.uuid]));
     },
 
     async toggleStar(msg) {
@@ -518,7 +548,9 @@ window.mailMessagesMixin = function mailMessagesMixin() {
       this._optimisticRemoveMessages([msg.uuid]);
       try {
         const url = `/api/v1/mail/messages/${msg.uuid}`;
-        const res = await this._fetch(permanent ? url : `${url}?trash_only=true`, { method: 'DELETE' });
+        const res = await this._trackWrite(
+          this._fetch(permanent ? url : `${url}?trash_only=true`, { method: 'DELETE' }),
+        );
         if (!res.ok) throw new Error('DELETE failed');
       } catch (e) {
         // Reinserting a removed message at its original position in a paged

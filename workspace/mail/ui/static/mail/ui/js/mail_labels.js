@@ -4,11 +4,12 @@
 window.mailLabelsMixin = function mailLabelsMixin() {
   return {
     // ----- Labels -----
-    async fetchLabels() {
+    async fetchLabels({ isCurrent = () => true } = {}) {
       try {
         const resp = await fetch('/api/v1/mail/labels', { credentials: 'same-origin' });
-        if (resp.ok) {
-          this.labels = await resp.json();
+        const labels = resp.ok ? await resp.json() : null;
+        if (labels && isCurrent()) {
+          this.labels = labels;
           this.labelsLoaded = true;
         }
       } catch (e) {

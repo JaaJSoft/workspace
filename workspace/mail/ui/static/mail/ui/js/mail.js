@@ -411,15 +411,18 @@ function mailApp() {
         && this.unifiedInbox === (!folder && !label);
       const listing = adoptFolder || sameScope ? null : this._enterScope(folder, label);
 
+      let opening = null;
       if (!msgId) {
         this._clearMessage();
       } else if (reload || this.messageDetail?.uuid !== msgId) {
-        await this._openMessageById(msgId, { adoptFolder });
+        opening = await this._openMessageById(msgId, { adoptFolder });
       }
-      if (landing && msgId) {
+      if (landing && opening) {
         // Once the list is there, whose answer may predate the flag. Not on
         // back or forward: a message marked unread since would be read again.
         await Promise.allSettled([listing]);
+        // Another message may have been opened in the meantime.
+        if (!opening.isCurrent()) return;
         const open = this.messageDetail;
         if (open && !open.is_read) this.toggleRead(open, true);
       }

@@ -106,10 +106,10 @@ test('a failed action still releases its share of the busy state', async () => {
   await settle();
   const starring = app.toggleStar(msg);
   actions[0].answer({}, false);
-  await deleting;
+  await settle();
   assert.equal(app.actionInProgress, true);
   actions[1].answer({}, false);
-  await starring;
+  await Promise.all([deleting, starring]);
   assert.equal(app.actionInProgress, false);
 });
 

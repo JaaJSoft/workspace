@@ -104,7 +104,13 @@ class UnreadBadgesTests(PlaywrightTestCase):
 
         self._expect_badge("Inbox", 3)
         expect(toggle).to_be_hidden()
-        with self.page.expect_response("**/api/v1/mail/messages/batch"):
+        # Not the answer to the first request, which may still be on its way.
+        with self.page.expect_response(
+            lambda response: (
+                response.url.endswith("/api/v1/mail/messages/batch")
+                and response.request.post_data_json["data"] == {"is_read": True}
+            )
+        ):
             self.page.keyboard.press("u")
         self._expect_badge("Inbox", 2)
         self._expect_unread(message, False)
@@ -113,8 +119,26 @@ class UnreadBadgesTests(PlaywrightTestCase):
         self._goto(f"?folder={self.inbox.uuid}")
         self._expect_badge("Inbox", 3)
 
+        self.page.evaluate(
+            """() => {
+                window.__negotiated = {};
+                // Bubble phase: the page's own handlers have run by then.
+                window.addEventListener('dragstart', (e) => {
+                    window.__negotiated.allowed = e.dataTransfer.effectAllowed;
+                });
+                window.addEventListener('dragover', (e) => {
+                    window.__negotiated.asked = e.dataTransfer.dropEffect;
+                });
+            }"""
+        )
+
         self._row(SUBJECTS[0]).drag_to(self._folder("Clients"))
 
+        # A real browser refuses the drop when the source does not allow what
+        # the target asks for, which a synthesized drag lets through.
+        negotiated = self.page.evaluate("window.__negotiated")
+        self.assertIn(negotiated["allowed"], {"move", "copyMove"})
+        self.assertEqual(negotiated["asked"], "move")
         self._expect_badge("Clients", 1)
         self._expect_badge("Inbox", 2)
 

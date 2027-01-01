@@ -15,6 +15,7 @@ const INBOX = '22222222-2222-4222-8222-222222222222';
 const WORK = '33333333-3333-4333-8333-333333333333';
 const LABEL = '44444444-4444-4444-8444-444444444444';
 const MSG = '55555555-5555-4555-8555-555555555555';
+const OTHER = '66666666-6666-4666-8666-666666666666';
 const BATCH_URL = '/api/v1/mail/messages/batch';
 
 // A page over a server holding one message, unread and labelled, in the Inbox.
@@ -62,8 +63,20 @@ function makeApp({ search = '', refuse = false, stored = {} } = {}) {
       account: { uuid: ACCOUNT }, folder: { uuid: INBOX }, ...stored,
     },
     flags: [],
+    // Unread messages of the Inbox beside that one.
+    others: 0,
   };
-  const unreadIn = (folder) => Number(!server.message.is_read && server.message.folder.uuid === folder);
+  // The next request whose URL starts with `start`, kept until release():
+  // its answer, or with `before` the request itself.
+  let held = null;
+  const hold = (start, { before = false } = {}) => {
+    let release;
+    const released = new Promise((resolve) => { release = resolve; });
+    held = { start, before, released };
+    return { release };
+  };
+  const unreadIn = (folder) => Number(!server.message.is_read && server.message.folder.uuid === folder)
+    + (folder === INBOX ? server.others : 0);
   const json = (body) => ({
     ok: true, status: 200, headers: { get: () => null }, json: async () => structuredClone(body),
   });
@@ -75,7 +88,15 @@ function makeApp({ search = '', refuse = false, stored = {} } = {}) {
     async fetchLabels() {
       this.labels = [{ uuid: LABEL, unread_count: Number(!server.message.is_read) }];
     },
-    async _fetch(url, { method = 'GET', body } = {}) {
+    async _fetch(url, options) {
+      const waited = held && url.startsWith(held.start) ? held : null;
+      if (waited) held = null;
+      if (waited?.before) await waited.released;
+      const answer = await this._answer(url, options);
+      if (waited) await waited.released;
+      return answer;
+    },
+    async _answer(url, { method = 'GET', body } = {}) {
       if (method !== 'GET' && refuse) return { ok: false, status: 400, json: async () => ({}) };
       if (url === BATCH_URL) {
         const { folder, ...flags } = body.data || {};
@@ -100,11 +121,12 @@ function makeApp({ search = '', refuse = false, stored = {} } = {}) {
         const listed = new URL(url, location).searchParams.get('folder');
         return json(!listed || listed === server.message.folder.uuid ? [server.message] : []);
       }
-      return json(url.endsWith('/body') ? { text: '', html: '' } : server.message);
+      if (url.endsWith('/body')) return json({ text: '', html: '' });
+      return json(url.endsWith(OTHER) ? { ...server.message, uuid: OTHER } : server.message);
     },
   });
   const badge = (uuid) => app.folders[ACCOUNT].find((f) => f.uuid === uuid).unread_count;
-  return { app, server, badge, location, listeners };
+  return { app, server, badge, location, listeners, hold };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -192,6 +214,20 @@ test('a refused flag is taken back on the row and on the open message', async ()
   assert.equal(badge(INBOX), 1);
 });
 
+test('a row older than the badge does not count the message down twice', async () => {
+  const { app, server, badge } = await inboxApp();
+  // Read from another tab, which the folders were read again after.
+  server.message.is_read = true;
+  server.others = 1;
+  await app.loadFolders(ACCOUNT);
+
+  await app.selectMessage(app.messages[0]);
+  await settle();
+
+  assert.equal(app.messages[0].is_read, true);
+  assert.equal(badge(INBOX), 1, 'the other message is still unread');
+});
+
 // ----- A message opened from a link -----
 
 for (const search of [`?message=${MSG}`, `?folder=${INBOX}&message=${MSG}`, `?label=${LABEL}&message=${MSG}`]) {
@@ -215,6 +251,25 @@ test('landing on a message read already sends nothing', async () => {
   await app.init();
   await settle();
 
+  assert.deepEqual(server.flags, []);
+});
+
+test('a message opened while the landing one still loads its list is not marked read for it', async () => {
+  const { app, server, location, listeners, hold } = makeApp({ search: `?folder=${INBOX}&message=${MSG}` });
+  const list = hold('/api/v1/mail/messages?');
+  const landed = app.init();
+  await settle();
+  assert.equal(app.messageDetail.uuid, MSG);
+
+  location.href = `http://testserver/mail?folder=${INBOX}&message=${OTHER}`;
+  listeners['nav:restore']({ detail: { stale: false }, preventDefault() {} });
+  await settle();
+  assert.equal(app.messageDetail.uuid, OTHER);
+  list.release();
+  await landed;
+  await settle();
+
+  assert.equal(app.messageDetail.is_read, false);
   assert.deepEqual(server.flags, []);
 });
 
@@ -260,6 +315,34 @@ for (const [how, act] of Object.entries(moves)) {
     assert.equal(badge(WORK), 0);
   });
 }
+
+test('a recount overtaken by a flag does not put the badge back', async () => {
+  const { app, badge, hold } = await inboxApp();
+  const folders = hold('/api/v1/mail/folders?');
+  const recount = app._reloadCounts([ACCOUNT]);
+  await settle();
+
+  await app.toggleRead(app.messages[0]);
+  assert.equal(badge(INBOX), 0);
+  folders.release();
+  await recount;
+
+  assert.equal(badge(INBOX), 0);
+});
+
+test('a recount waits for the flag the server has not taken yet', async () => {
+  const { app, badge, hold } = await inboxApp();
+  const batch = hold(BATCH_URL, { before: true });
+  const read = app.toggleRead(app.messages[0]);
+  const recount = app._reloadCounts([ACCOUNT]);
+  await settle();
+  assert.equal(badge(INBOX), 0);
+
+  batch.release();
+  await Promise.all([read, recount]);
+
+  assert.equal(badge(INBOX), 0);
+});
 
 test('a batch of flags refused as a whole leaves the badge as the server counts it', async () => {
   const { app, badge } = await inboxApp({ refuse: true });

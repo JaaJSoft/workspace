@@ -4,10 +4,11 @@
 window.mailFoldersMixin = function mailFoldersMixin() {
   return {
     // ----- Folders -----
-    async loadFolders(accountUuid) {
+    async loadFolders(accountUuid, { isCurrent = () => true } = {}) {
       const res = await this._fetch(`/api/v1/mail/folders?account=${accountUuid}`);
-      if (res.ok) {
-        this.folders[accountUuid] = await res.json();
+      const folders = res.ok ? await res.json() : null;
+      if (folders && isCurrent()) {
+        this.folders[accountUuid] = folders;
         // The open folder is a row of the sidebar, never a copy of one that
         // was replaced: what is counted on either shows on both.
         const open = this.selectedFolder;
@@ -320,9 +321,9 @@ window.mailFoldersMixin = function mailFoldersMixin() {
     },
 
     async _markFolderAllRead(folder) {
-      const res = await this._fetch(`/api/v1/mail/folders/${folder.uuid}/mark-read`, {
+      const res = await this._trackWrite(this._fetch(`/api/v1/mail/folders/${folder.uuid}/mark-read`, {
         method: 'POST',
-      });
+      }));
       // A 502 is a mailbox whose server refused the flag: its messages stay
       // unread, those of the other mailboxes merged with it are read, which
       // the counts read again show. Nothing on screen is marked read.

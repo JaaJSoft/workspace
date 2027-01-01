@@ -76,6 +76,7 @@ function makeApp({ dialog = {}, answer = () => json({}) } = {}) {
     hiddenFoldersSearch: '',
     mergedGroups: [],
     mergedGroupsAccount: null,
+    _trackWrite: (request) => request,
     async _fetch(url, opts = {}) {
       const request = { url, method: opts.method || 'GET' };
       if (opts.body !== undefined) request.body = JSON.parse(JSON.stringify(opts.body));

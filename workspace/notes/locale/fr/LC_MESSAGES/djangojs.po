@@ -53,6 +53,10 @@ msgid "Graph"
 msgstr "Graphe"
 
 #: ui/static/notes/ui/js/notes.js
+msgid "The notes could not be loaded."
+msgstr "Les notes n’ont pas pu être chargées."
+
+#: ui/static/notes/ui/js/notes.js
 msgid "New note"
 msgstr "Nouvelle note"
 
@@ -99,6 +103,10 @@ msgid "Subfolder name"
 msgstr "Nom du sous-dossier"
 
 #: ui/static/notes/ui/js/notes.js
+msgid "Failed to create the note"
+msgstr "Impossible de créer la note"
+
+#: ui/static/notes/ui/js/notes.js
 msgid "%(count)s result"
 msgid_plural "%(count)s results"
 msgstr[0] "%(count)s résultat"
@@ -116,3 +124,7 @@ msgstr "%(date)s, avec une note"
 #: ui/static/notes/ui/js/journal_calendar.js
 msgid "No note for %(date)s."
 msgstr "Pas de note le %(date)s."
+
+#: ui/static/notes/ui/js/notes_graph.js
+msgid "The graph could not be loaded."
+msgstr "Le graphe n’a pas pu être chargé."

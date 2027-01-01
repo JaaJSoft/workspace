@@ -185,5 +185,16 @@
     >
       <span class="loading loading-spinner loading-lg text-base-content/50"></span>
     </div>
+    <!-- Opaque: what the canvas still holds is the graph of other filters. -->
+    <div
+      x-show="graphError"
+      x-cloak
+      class="empty-state absolute inset-0 z-10 bg-base-100"
+      role="alert"
+    >
+      <i data-lucide="circle-alert" class="empty-state-icon"></i>
+      <p x-text="graphError"></p>
+      <button type="button" class="btn btn-sm" @click="retryGraph()">{% translate "Retry" %}</button>
+    </div>
   </div>
 </div>

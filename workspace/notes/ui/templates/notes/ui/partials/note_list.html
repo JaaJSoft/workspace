@@ -130,7 +130,7 @@
     <div class="flex-1"></div>
     <span
       class="text-xs text-base-content/50"
-      x-show="_hasActiveFilters()"
+      x-show="_hasActiveFilters() && !notesListFailed()"
       x-text="resultCountLabel()"
     ></span>
     <button
@@ -208,6 +208,12 @@
       x-show="loadingMoreNotes"
       class="loading loading-spinner loading-sm text-base-content/40"
     ></span>
+    <p
+      x-show="notesError"
+      class="mb-1 text-xs text-error"
+      role="alert"
+      x-text="notesError"
+    ></p>
     <button
       type="button"
       x-show="!loadingMoreNotes"
@@ -218,10 +224,15 @@
     </button>
   </div>
   <div
-    x-show="notes.length === 0 && !loadingNotes"
+    x-show="notes.length === 0 && !loadingNotes && !notesError"
     class="p-4 text-center text-sm text-base-content/40"
   >
     {% translate "No notes found" %}
+  </div>
+  <div x-show="notesListFailed()" x-cloak class="empty-state" role="alert">
+    <i data-lucide="circle-alert" class="empty-state-icon"></i>
+    <p x-text="notesError"></p>
+    <button type="button" class="btn btn-sm" @click="refreshNotes()">{% translate "Retry" %}</button>
   </div>
   <!-- Skeleton loading -->
   <template x-if="loadingNotes">

@@ -1,14 +1,12 @@
 {% load i18n static %}
 {% get_current_language as LANGUAGE_CODE %}
+{# No data-theme: nothing here knows the theme setting, so the page follows the system's light or dark mode. #}
 <!DOCTYPE html>
 <html lang="{{ LANGUAGE_CODE }}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>500 - {% translate "Server Error" %}</title>
-    <script>
-      document.documentElement.setAttribute('data-theme', localStorage.getItem('theme') || 'light');
-    </script>
     <link href="{% static 'css/app.css' %}" rel="stylesheet" />
     <link
       rel="icon"

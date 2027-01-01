@@ -21,3 +21,17 @@ class NotFoundTests(PlaywrightTestCase):
         assert response.status == 404, (
             f"expected 404, got {response.status} at {self.page.url}"
         )
+
+    def test_a_signed_out_visitor_gets_a_page_without_script_errors(self):
+        errors = []
+        self.page.on("pageerror", lambda error: errors.append(str(error)))
+        # Alpine throws what an expression raised from a timeout of its own, so
+        # the page is settled one timeout after it has bound everything.
+        self.page.add_init_script(
+            "document.addEventListener('alpine:initialized', () => {"
+            "  requestAnimationFrame(() => setTimeout(() => { window.__settled = true; }));"
+            "});"
+        )
+        self.page.goto(f"{self.live_server_url}/this-path-really-should-not-exist")
+        self.page.wait_for_function("window.__settled === true")
+        self.assertEqual(errors, [])

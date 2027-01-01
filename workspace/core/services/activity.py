@@ -212,10 +212,16 @@ def get_recent_events(
 
 def _matches(event, query):
     actor = event.get("actor")
-    username = actor.get("username", "") if isinstance(actor, dict) else ""
+    if not isinstance(actor, dict):
+        actor = {}
     return any(
         query in (text or "").lower()
-        for text in (event.get("description", ""), event.get("label", ""), username)
+        for text in (
+            event.get("description"),
+            event.get("label"),
+            actor.get("username"),
+            actor.get("full_name"),
+        )
     )
 
 

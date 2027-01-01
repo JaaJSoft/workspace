@@ -170,7 +170,10 @@ class ActivityEventsQuerySerializer(WhoseActivitySerializer):
     q = serializers.CharField(
         required=False,
         allow_blank=True,
-        help_text="Text the label, the description or the actor's username holds.",
+        help_text=(
+            "Text the label, the description, or the actor's username or full "
+            "name holds."
+        ),
     )
 
     def validate_source(self, slugs):

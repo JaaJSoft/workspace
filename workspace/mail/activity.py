@@ -73,13 +73,6 @@ class MailActivityProvider(ActivityProvider):
 
         events = []
         for msg in qs:
-            if is_sent:
-                actor_name = msg.account.owner.get_full_name()
-            else:
-                actor_name = (
-                    msg.from_name or msg.from_email or msg.account.owner.get_full_name()
-                )
-
             events.append(
                 {
                     "icon": "mail",
@@ -90,7 +83,7 @@ class MailActivityProvider(ActivityProvider):
                     "actor": {
                         "id": msg.account.owner_id,
                         "username": msg.account.owner.username,
-                        "full_name": actor_name,
+                        "full_name": msg.account.owner.get_full_name(),
                     },
                 }
             )

@@ -42,6 +42,13 @@ test('opening counts up to each total, in the user locale', () => {
   assert.equal(pending(), 0, 'a finished count asks for no more frames');
 });
 
+test('a frame that began before the click starts the count from zero', () => {
+  const { popover, cells, frame } = buildPopover({ counts: [1234] });
+  popover.toggle();
+  frame(-9);
+  assert.equal(cells[0].textContent, '0');
+});
+
 test('a count of zero is written at once', () => {
   const { popover, cells, pending } = buildPopover({ counts: [0] });
   popover.toggle();

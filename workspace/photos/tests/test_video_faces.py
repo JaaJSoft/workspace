@@ -113,20 +113,41 @@ class VideoFacesTests(FacesTestMixin, TestCase):
         self.assertGreaterEqual(face.timestamp, 3.75)
         self.assertLess(face.timestamp, 6)
 
-    def test_a_video_whose_reading_is_cut_short_keeps_no_face(self):
-        # What was found has no moment: the times come with the end of the read.
-        video = self._video((2, [(ALICE, (40, 50, 100))]))
+    def _analyze_cut_short(self, video):
+        """Analyze *video*, ffmpeg failing once its frames were handed over."""
         read = ffmpeg.sample_frames
 
         def cut_short(*args, **kwargs):
-            read(*args, **kwargs)
-            raise ffmpeg.MediaToolError("reading the video took more than 900 s")
+            raise ffmpeg.ReadCutShort("took too long", read(*args, **kwargs))
 
         with patch.object(ffmpeg, "sample_frames", cut_short):
-            self.assertEqual(analyze_faces(video), [])
+            return analyze_faces(video)
 
-        self.assertFalse(Face.objects.filter(file=video).exists())
-        self.assertEqual(FaceAnalysis.objects.get(file=video).face_count, 0)
+    def test_a_face_found_before_the_reading_was_cut_short_keeps_its_moment(self):
+        video = self._video(
+            (4, []),
+            (2, [(ALICE, (40, 50, 100))]),
+        )
+
+        (face,) = self._analyze_cut_short(video)
+
+        self.assertGreaterEqual(face.timestamp, 3.75)
+        self.assertLess(face.timestamp, 6)
+        self.assertNotIn(video, pending_faces_qs())
+
+    def test_a_reanalysis_cut_short_keeps_what_the_user_decided(self):
+        video = self._video((2, [(ALICE, (40, 50, 100))]))
+        (face,) = analyze_faces(video)
+        cluster = FaceCluster.objects.create(owner=self.user)
+        Face.objects.filter(pk=face.pk).update(
+            cluster=cluster, assignment=Face.Assignment.CONFIRMED
+        )
+
+        (new_face,) = self._analyze_cut_short(video)
+
+        new_face.refresh_from_db()
+        self.assertEqual(new_face.cluster_id, cluster.pk)
+        self.assertEqual(new_face.assignment, Face.Assignment.CONFIRMED)
 
     def test_a_video_without_anyone_is_recorded_as_analyzed(self):
         video = self._video((2, []))

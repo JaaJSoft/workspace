@@ -346,6 +346,21 @@ class SampleFramesTests(SimpleTestCase):
                 self.clip, {}, fail, size=(48, 27), interval=1, max_frames=60
             )
 
+    def test_a_reading_cut_short_gives_the_times_of_the_frames_handed_over(self):
+        with patch.object(ffmpeg.threading, "Timer") as timer:
+
+            def on_frame(index, pixels):
+                if index == 1:
+                    _delay, expire = timer.call_args.args
+                    expire()
+
+            with self.assertRaises(ffmpeg.ReadCutShort) as raised:
+                ffmpeg.sample_frames(
+                    self.clip, {}, on_frame, size=(48, 27), interval=1, max_frames=60
+                )
+
+        self.assertEqual(raised.exception.times, [0.0, 1.0])
+
     def test_a_reading_past_the_timeout_is_an_error(self):
         with self.assertRaisesMessage(ffmpeg.MediaToolError, "took more than"):
             ffmpeg.sample_frames(

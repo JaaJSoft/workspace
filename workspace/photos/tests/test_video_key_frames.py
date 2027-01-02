@@ -12,6 +12,7 @@ from PIL import Image
 from workspace.common.vectors import nearest
 from workspace.common.vectors.encoding import from_bytes
 from workspace.files.models import File
+from workspace.files.services import ffmpeg
 from workspace.files.services.content_writes import update_content
 from workspace.files.services.hard_delete import hard_delete_tree
 from workspace.files.services.processors import get_processor
@@ -196,6 +197,22 @@ class VideoKeyFrameTests(TestCase):
             (row,) = embed_file(video)
 
         self.assertIsNone(row.embedding)
+
+    def test_a_reading_cut_short_keeps_the_frames_handed_over(self):
+        video = self._video(colour_video((2, RED), (2, BLUE)))
+        whole = [timestamp for timestamp, _ in read_frames(video, 64)]
+        read = ffmpeg.sample_frames
+
+        def cut_short(*args, **kwargs):
+            raise ffmpeg.ReadCutShort("took too long", read(*args, **kwargs))
+
+        with (
+            patch.object(ffmpeg, "sample_frames", cut_short),
+            self.assertLogs("workspace.photos.services.video_frames", "INFO"),
+        ):
+            frames = read_frames(video, 64)
+
+        self.assertEqual([timestamp for timestamp, _ in frames], whole)
 
     def test_new_bytes_replace_every_key_frame(self):
         video = self._video(colour_video((3, RED), (3, BLUE)))

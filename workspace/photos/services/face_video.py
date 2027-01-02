@@ -50,8 +50,9 @@ def find_video_faces(file_obj, backend):
     """The people of the video *file_obj*, one VideoFace each.
 
     None when the blob could not be opened (the catch-up tries again). A video
-    too large or too long to read, or one ffmpeg cannot decode to its end, has
-    no face: it is recorded as analyzed, like a photo that cannot be.
+    too large or too long to read, or one ffmpeg cannot decode, has no face:
+    it is recorded as analyzed, like a photo that cannot be. One whose reading
+    was cut short has the people seen until then.
     """
     tracker = Tracker(max_distance())
 
@@ -61,8 +62,7 @@ def find_video_faces(file_obj, backend):
     times = stream_frames(file_obj, _budget(), on_frame, reader="Face analysis")
     if times is None:
         return None
-    # A face whose frame has no time could not be opened at it. None has one
-    # when the reading was cut short: the times come with its end.
+    # A face whose frame ffmpeg gave no time for could not be opened at it.
     tracks = [t for t in tracker.tracks() if t.best().frame < len(times)]
     tracks = tracks[: settings.PHOTOS_FACES_MAX_PER_PHOTO]
     if times:

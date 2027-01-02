@@ -40,7 +40,7 @@ function makePage(fetchStub) {
     addEventListener: (type, listener) => { listeners[type] = listener; },
     document: { getElementById: (id) => dialogs[id] || null },
     tagsMixin: () => ({ loadTags: async () => {} }),
-    viewerPanelMixin: () => ({}),
+    viewerPanelMixin: () => ({ teardownViewerPanel() {} }),
     getCSRFToken: () => '',
     URL,
     URLSearchParams,

@@ -1,7 +1,8 @@
 {% load i18n %}
-{# Shown while lockOwner names another user editing the file; the including editor defines lockOwner and forceUnlock(). #}
+{# Shown while lockOwner, which the including editor defines, names another user editing the file. viewerPanelLocked() reads data-viewer-locked. #}
 <div
   x-show="lockOwner"
+  :data-viewer-locked="!!lockOwner"
   x-cloak
   class="flex items-center gap-2 px-3 py-2 bg-warning/10 border-b border-warning/30 text-base-content text-sm"
 >
@@ -11,5 +12,4 @@
       {{ owner }} is editing this file
     {% endblocktranslate %}
   </span>
-  <button type="button" class="btn btn-warning btn-xs" @click="forceUnlock()">{% translate "Force unlock" %}</button>
 </div>

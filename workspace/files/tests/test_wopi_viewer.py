@@ -1,12 +1,15 @@
 """The office viewer end to end: viewer resolution to rendered editor frame."""
 
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
+from workspace.files.models import File
 from workspace.files.services import tree
 
 User = get_user_model()
@@ -53,6 +56,25 @@ class OfficeViewerRenderTests(TestCase):
         self.assertIn("WOPISrc=", html)
         # Owner can write, so the edit action is requested.
         mock_action.assert_called_once_with("docx", "edit")
+
+    def test_a_document_locked_by_someone_else_is_marked_locked(self):
+        """The marker is what has the page load it again once the lock may be
+        gone; a document open for editing must not carry it."""
+        with patch(
+            "workspace.files.services.wopi.discovery.get_action_url",
+            return_value="https://editor/browser/abc/cool.html?",
+        ) as mock_action:
+            self.assertNotContains(self._view(), "data-viewer-locked")
+
+            now = timezone.now()
+            File.objects.filter(pk=self.file.pk).update(
+                locked_by=User.objects.create_user(username="bob", password="pw"),
+                locked_at=now,
+                lock_expires_at=now + timedelta(minutes=5),
+            )
+            self.assertContains(self._view(), "data-viewer-locked")
+
+        mock_action.assert_called_with("docx", "view")
 
     def test_office_file_is_viewable_in_the_api(self):
         self.file.refresh_from_db()

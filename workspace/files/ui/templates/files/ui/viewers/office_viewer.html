@@ -3,6 +3,7 @@
   class="flex flex-col h-full relative"
   x-data="officeViewerData()"
   data-viewer-live
+  {% if lock_info %}data-viewer-locked{% endif %}
 >
   {# The editor mandates a form POST carrying the access token - a plain iframe src would leak it in the URL #}
   <form

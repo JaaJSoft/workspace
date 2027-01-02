@@ -99,6 +99,28 @@ class TextViewerReleaseTests(PlaywrightTestCase):
         self.files[0].refresh_from_db()
         self.assertIsNone(self.files[0].locked_by_id)
 
+    def test_a_viewer_closed_while_monaco_loads_starts_no_editor(self):
+        held, locks = [], []
+        self.page.route("**/monaco/monaco-editor.js", held.append)
+        self.page.on(
+            "request",
+            lambda r: locks.append(r.method) if r.url.endswith("/lock") else None,
+        )
+        file_obj = self.files[0]
+        with self.page.expect_request("**/monaco/monaco-editor.js") as asked:
+            self.page.locator(
+                f'#listing-items [data-uuid="{file_obj.uuid}"] '
+                f'span[title="{file_obj.name}"]'
+            ).first.click()
+        self._close()
+
+        held[0].continue_()
+        # Settles after the viewer's own import of the same module.
+        self.page.evaluate("(url) => import(url).then(() => {})", asked.value.url)
+
+        expect(self.page.locator(".monaco-editor")).to_have_count(0)
+        self.assertEqual(locks, [])
+
     def test_ctrl_s_saves_once(self):
         viewer = self._open(self.files[0])
         writes = []

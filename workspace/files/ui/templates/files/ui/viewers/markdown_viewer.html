@@ -500,19 +500,6 @@
         }
       },
 
-      forceUnlock() {
-        const self = this;
-        if (!_lock) return;
-        _lock.forceUnlock(self, {
-          onAcquired: function() {
-            if (_crepe) {
-              _crepe.setReadonly(false);
-              _attachEditHandlers(self, _container);
-            }
-          },
-        });
-      },
-
       save(opts) {
         if (_pendingSave) return _pendingSave;
         const run = this._save(opts);
@@ -565,7 +552,7 @@
         return discard;
       },
 
-      // A close that did not ask first (the notes page switching notes)
+      // A close that did not ask first (a note moved to the trash)
       // still writes what the autosave was waiting to: the content is read
       // before the editor goes, and the lock is handed back once it landed.
       _flushOnDispose() {

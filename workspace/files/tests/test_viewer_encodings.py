@@ -81,9 +81,9 @@ class ViewerEncodingTests(TestCase):
                 self.assertContains(response, "data-viewer-unavailable")
                 self.assertContains(response, f"/api/v1/files/{file.uuid}/content")
 
-    def test_unlocking_a_file_somebody_locked_does_not_make_it_editable(self):
-        # The lock banner's button hands the editor over once the lock is
-        # taken, so a file nobody may edit here must not carry one.
+    def test_a_locked_file_nobody_may_edit_here_says_its_encoding_not_its_lock(self):
+        # The lock banner reads as "wait for them to finish", and this file
+        # stays read-only after they do.
         other = User.objects.create_user(username="other", password="pw")
         for name in NAMES:
             with self.subTest(name=name):

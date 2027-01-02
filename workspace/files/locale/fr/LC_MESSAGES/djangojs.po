@@ -505,14 +505,6 @@ msgstr[2] "%(count)s fichiers déjà aussi compacts que possible"
 msgid "Another user"
 msgstr "Un autre utilisateur"
 
-#: ui/static/files/ui/js/file_lock.js
-msgid "Failed to acquire lock"
-msgstr "Impossible d’obtenir le verrou"
-
-#: ui/static/files/ui/js/file_lock.js
-msgid "Force unlock failed"
-msgstr "Échec du déverrouillage forcé"
-
 #: ui/static/files/ui/js/file_operations.js ui/static/files/ui/js/storage.js
 msgid "My files"
 msgstr "Mes fichiers"

@@ -58,6 +58,61 @@ test('resync reloads through the URL builder so filters survive', async () => {
   );
 });
 
+const NOTE = { uuid: 'n1', name: 'A.md' };
+
+function makeOpenNote({ loading = false, locked = false, holds = [] }) {
+  const { app } = makeApp('all');
+  const opened = [];
+  const steps = [];
+  Object.assign(app, {
+    selectedNote: NOTE,
+    viewerLoading: loading,
+    viewerPanelLocked: () => locked,
+    viewerPanelHolds: () => holds,
+    teardownViewerPanel: () => steps.push('teardown'),
+    selectNote: (note, options) => {
+      steps.push('select');
+      opened.push([note.uuid, options.history]);
+    },
+  });
+  return { app, opened, steps };
+}
+
+test('a note read-only under a lock is loaded again, writing no history', () => {
+  const { app, opened } = makeOpenNote({ locked: true });
+
+  app._reloadLockedNote();
+
+  assert.deepStrictEqual(opened, [['n1', 'none']]);
+});
+
+test('the old viewer goes before the release reaches it, or it would take the lock too', () => {
+  const { app, steps } = makeOpenNote({ locked: true });
+
+  app._reloadLockedNote();
+
+  assert.deepStrictEqual(steps, ['teardown', 'select']);
+});
+
+test('a note still loading is loaded again: its answer may predate the release', () => {
+  const { app, opened } = makeOpenNote({ loading: true });
+
+  app._reloadLockedNote();
+
+  assert.equal(opened.length, 1);
+});
+
+test('a note being edited, or holding unsaved words, is left alone', () => {
+  const editing = makeOpenNote({});
+  editing.app._reloadLockedNote();
+  assert.equal(editing.opened.length, 0);
+
+  const unsaved = makeOpenNote({ locked: true, holds: [() => true] });
+  unsaved.app._reloadLockedNote();
+  assert.equal(unsaved.opened.length, 0);
+  assert.deepStrictEqual(unsaved.steps, []);
+});
+
 test('resync leaves the graph view alone', async () => {
   const { app, calls } = makeApp('graph');
 

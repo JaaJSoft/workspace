@@ -140,7 +140,7 @@ def index(request):
     context = _sidebar_context(request.user)
 
     if request.headers.get("X-Alpine-Request"):
-        return render(request, "notes/ui/partials/sidebar.html", context)
+        return render(request, "notes/ui/partials/sidebar_refresh.html", context)
 
     allowed_views = (
         "all",

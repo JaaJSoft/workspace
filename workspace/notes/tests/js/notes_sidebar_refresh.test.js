@@ -40,14 +40,17 @@ function makeApp({ ajaxFails = false } = {}) {
   return { app, calls };
 }
 
-test('refreshSidebar swaps the /notes partial into the sidebar element', async () => {
+test('refreshSidebar swaps the sidebar and the groups of its creation dialog', async () => {
   const { app, calls } = makeApp();
 
   await app.refreshSidebar();
 
   assert.equal(calls.ajax.length, 1);
   assert.equal(calls.ajax[0].url, '/notes');
-  assert.equal(calls.ajax[0].options.target, 'notes-sidebar');
+  assert.deepStrictEqual(
+    Array.from(calls.ajax[0].options.targets),
+    ['notes-sidebar', 'group-folder-choices']
+  );
   assert.equal(
     calls.ajax[0].options.focus,
     false,

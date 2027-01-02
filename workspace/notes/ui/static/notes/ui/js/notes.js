@@ -258,18 +258,26 @@ window.notesApp = function notesApp(config) {
                             if (self.selectedNote && self.selectedNote.uuid === e.detail.uuid) {
                                 self.selectedNote.name = e.detail.name;
                             }
+                            if (self._showsFolder(e.detail.uuid)) self.viewTitle = e.detail.name;
                             if (self.activeView === 'journal') self.calLoadMonth();
                         })
                         .catch(function(err) { window.AppAlert.error(err.message); });
                 });
                 window.addEventListener('create-group-folder', function(e) {
                     window.fileActions.createGroupFolder(e.detail.groupId, e.detail.groupName)
-                        .then(function() { self.refreshSidebar(); })
+                        .then(function() {
+                            window.dispatchEvent(new CustomEvent('group-folders-changed'));
+                            self.refreshSidebar();
+                        })
                         .catch(function(err) { window.AppAlert.error(err.message); });
                 });
             }
 
             window.addEventListener('notes:preferences-changed', (e) => this._onPreferencesChanged(e.detail));
+
+            // The calendar is on screen, and its buttons with it, well before
+            // the journal opens below.
+            if (initialView === 'journal') this.calReset();
 
             // Load tags for the editor dropdown
             await this.loadTags();
@@ -279,7 +287,7 @@ window.notesApp = function notesApp(config) {
 
             // Load initial notes based on SSR state
             if (initialView === 'journal') {
-                await this.openJournal();
+                await this.openJournal({ keepMonth: true });
             } else {
                 await this.setView(initialView, config.id, null, true);
             }
@@ -415,6 +423,8 @@ window.notesApp = function notesApp(config) {
         },
 
         _selectAdjacentNote(delta) {
+            // The list is not on screen there, nor would the note be.
+            if (this.activeView === 'graph') return;
             if (!this.notes || this.notes.length === 0) return;
             let idx = -1;
             if (this.selectedNote) {
@@ -480,18 +490,42 @@ window.notesApp = function notesApp(config) {
             return rows;
         },
 
+        // Whether the subfolders are there. After a failure `children` stays
+        // unset, so that opening the folder again asks for them again.
         async _loadChildren(folder) {
-            if (folder.children) return; // already loaded
+            if (folder.children) return true;
             this.loadingChildren = this.loadingChildren.concat([folder.uuid]);
 
             const children = await window.fileActions
                 .listAll({ parent: folder.uuid, node_type: 'folder', ordering: 'name' })
-                .catch(function() { return []; });
+                .catch(function() { return null; });
             this.loadingChildren = this.loadingChildren.filter(function(id) { return id !== folder.uuid; });
+            if (!children) return false;
 
             const childDepth = (folder.depth || 0) + 1;
             children.forEach(function(c) { c.depth = childDepth; });
             folder.children = children;
+            return true;
+        },
+
+        _reportMissingChildren() {
+            window.AppAlert.error(gettext('The subfolders could not be loaded.'));
+        },
+
+        _inFolderView() {
+            return this.activeView === 'folder' || this.activeView === 'group_folder';
+        },
+
+        _showsFolder(uuid) {
+            return this._inFolderView() && this.activeId === uuid;
+        },
+
+        // A folder the sidebar has not loaded: only the server knows its name.
+        async _fetchFolderTitle(uuid) {
+            if (!isValidUuid(uuid)) return;
+            const resp = await fetch('/api/v1/files/' + uuid).catch(() => null);
+            const folder = resp && resp.ok ? await resp.json().catch(() => null) : null;
+            if (folder && this._showsFolder(uuid)) this.viewTitle = folder.name;
         },
 
         // ── Sidebar navigation ──────────────────────────────
@@ -525,6 +559,12 @@ window.notesApp = function notesApp(config) {
                 }
                 this.viewTitle = name || gettext('Tag');
             } else if (view === 'folder' || view === 'group_folder') {
+                if (!name && id) {
+                    const folder = this._findFolder(id, this.sidebarFolders)
+                        || this._findFolder(id, this.sidebarGroupFolders);
+                    if (folder) name = folder.name;
+                    else this._fetchFolderTitle(id);
+                }
                 this.viewTitle = name || gettext('Folder');
             } else {
                 this.viewTitle = gettext('My Notes');
@@ -631,6 +671,9 @@ window.notesApp = function notesApp(config) {
                 journalUuid: this.notePrefs.journalFolderUuid || null,
                 notesRoot: this.notePrefs.defaultFolderUuid || null,
                 scope: this.graphScope,
+                kind: this.graphKind,
+                search: this.graphSearch,
+                tags: this.graphTags,
                 onNodeClick: (uuid) => this.openNoteFromGraph(uuid),
                 onLoading: (loading) => {
                     this.graphLoading = loading;
@@ -709,20 +752,22 @@ window.notesApp = function notesApp(config) {
         },
 
         openNoteFromGraph(uuid) {
-            // Leave the graph and open the note. A navigation keeps this robust
-            // (the index view opens ?file= on load); the graph disposes first.
-            this._disposeGraph();
+            // The graph is left as it is: a browser that keeps this page for
+            // the Back button brings it back from memory, not from a load.
+            if (window._noteCardScheduleHide) window._noteCardScheduleHide();
             window.location.href = '/notes?file=' + encodeURIComponent(uuid);
         },
 
         // ── Journal ─────────────────────────────────────────
 
         // A restore only reloads the list: the entry names its own note, and
-        // creating today's would write the history it is replaying.
+        // creating today's would write the history it is replaying. `keepMonth`
+        // is for a calendar already showing one, which the user may have left.
         async openJournal(options) {
             const restoring = !!(options && options.restoring);
             if (!restoring && !await this._leaveNote()) return;
             if (this.activeView !== 'journal') this._resetFilters();
+            this._disposeGraph();
             this.activeView = 'journal';
             this.activeId = null;
             this.viewTitle = gettext('Journal');
@@ -740,7 +785,7 @@ window.notesApp = function notesApp(config) {
             // Alongside the list, not after it: both are one request.
             if (restoring && this.calMonth) {
                 this.calLoadMonth();
-            } else {
+            } else if (!(options && options.keepMonth)) {
                 this.calReset();
             }
             await this.loadNotes(this._buildNotesUrl(0));
@@ -937,9 +982,7 @@ window.notesApp = function notesApp(config) {
             if (view === 'journal') {
                 if (this.activeView !== 'journal') await this.openJournal({ restoring: true });
             } else if (view !== this.activeView || (id && id !== this.activeId)) {
-                const folder = id && (this._findFolder(id, this.sidebarFolders)
-                    || this._findFolder(id, this.sidebarGroupFolders));
-                await this.setView(view, id, folder ? folder.name : null, true);
+                await this.setView(view, id, null, true);
             }
             if (gen !== this._restoreGen) return;
 
@@ -978,12 +1021,17 @@ window.notesApp = function notesApp(config) {
                 parentUuid = this.notePrefs.defaultFolderUuid || null;
             }
             const note = await this._createMdFile(name, parentUuid);
-            if (note) {
-                this.notes.unshift(note);
-                // A note named after a day is a mark the month on screen does not have yet.
-                if (this.activeView === 'journal') this.calLoadMonth();
-                await this.selectNote(note);
+            if (!note) return;
+            // A new note is neither a favorite nor tagged, and the graph has no list.
+            if (['favorites', 'tag', 'graph'].includes(this.activeView)) {
+                await this.setView('all');
+                if (this.activeView !== 'all') return;
             }
+            const listed = this.notes.find((n) => n.uuid === note.uuid);
+            if (!listed) this.notes.unshift(note);
+            // A note named after a day is a mark the month on screen does not have yet.
+            if (this.activeView === 'journal') this.calLoadMonth();
+            await this.selectNote(listed || note);
         },
 
         async renameNote(title) {
@@ -1205,16 +1253,20 @@ window.notesApp = function notesApp(config) {
             });
             if (!folder) return;
 
-            if (await this._fileOperation('move', uuid, { target: folder.uuid || null })) {
-                // Remove from current list if we're in a folder view and the note moved out
-                const self = this;
-                if (this.activeView === 'folder' || this.activeView === 'group_folder') {
-                    this.notes = this.notes.filter(function(n) { return n.uuid !== uuid; });
-                    if (self.selectedNote && self.selectedNote.uuid === uuid) {
-                        self.closeNote();
-                    }
+            const target = folder.uuid || null;
+            if (await this._fileOperation('move', uuid, { target: target })) {
+                const isOpen = !!this.selectedNote && this.selectedNote.uuid === uuid;
+                // The open note is not always the object of its row.
+                const row = this.notes.find((n) => n.uuid === uuid);
+                for (const note of [row, isOpen && this.selectedNote]) {
+                    if (note) note.parent = target ? { uuid: target, name: folder.name } : null;
                 }
-                this.calForget(uuid);
+                const listsOneFolder = this._inFolderView() || this.activeView === 'journal';
+                if (listsOneFolder && target !== this.activeId) {
+                    this.notes = this.notes.filter((n) => n.uuid !== uuid);
+                    if (isOpen) this.closeNote();
+                }
+                if (target !== this.notePrefs.journalFolderUuid) this.calForget(uuid);
                 this.refreshSidebar();
             }
         },
@@ -1246,7 +1298,7 @@ window.notesApp = function notesApp(config) {
                 const self = this;
                 const uuid = m.data.uuid;
                 const name = m.data.name;
-                AppDialog.confirm({
+                return AppDialog.confirm({
                     title: gettext('Delete folder'),
                     message: interpolate(
                         gettext('Move "%(name)s" to trash? Notes inside will also be moved.'),
@@ -1260,12 +1312,40 @@ window.notesApp = function notesApp(config) {
                 }).then(function(ok) {
                     if (!ok) return;
                     return self._fileOperation('trash', uuid).then(function(trashed) {
-                        if (trashed) self.refreshSidebar();
+                        if (trashed) return self._onFolderTrashed();
                     });
                 });
             } else if (action.id === 'create_subfolder') {
-                this._createSubfolder(m.data);
+                return this._createSubfolder(m.data);
             }
+        },
+
+        // Whether the server no longer has it outside the trash. A request
+        // that fails says nothing, and leaves it on screen.
+        async _isGone(uuid) {
+            const resp = await fetch('/api/v1/files/' + uuid).catch(() => null);
+            return !!resp && resp.status === 404;
+        },
+
+        // What is on screen may sit at any depth of the trashed folder, where
+        // the sidebar has not loaded the way down to it: the server is asked.
+        async _onFolderTrashed() {
+            const note = this.selectedNote;
+            const folder = this._inFolderView() ? this.activeId : null;
+            const [noteGone, folderGone] = await Promise.all([
+                note ? this._isGone(note.uuid) : false,
+                folder ? this._isGone(folder) : false,
+            ]);
+            const closesNote = noteGone && !!this.selectedNote && this.selectedNote.uuid === note.uuid;
+            // Nothing of it is left to save, so its editor is not asked.
+            if (closesNote) this._deselectNote();
+            if (folderGone && this._showsFolder(folder)) {
+                this.refreshSidebar();
+                await this.setView('all');
+                return;
+            }
+            if (closesNote) this._backToList();
+            await this.resync();
         },
 
         async _createSubfolder(parentFolder) {
@@ -1290,10 +1370,13 @@ window.notesApp = function notesApp(config) {
             created.depth = (parentFolder.depth || 0) + 1;
             created.has_children = false;
 
-            // Insert into parent's children list
-            if (!parentFolder.children) parentFolder.children = [];
-            parentFolder.children.push(created);
             parentFolder.has_children = true;
+            if (parentFolder.children) {
+                parentFolder.children.push(created);
+            } else if (!await this._loadChildren(parentFolder)) {
+                this._reportMissingChildren();
+                return;
+            }
 
             // Auto-expand parent if not already
             if (this.expandedFolders.indexOf(parentFolder.uuid) === -1) {
@@ -1342,13 +1425,20 @@ window.notesApp = function notesApp(config) {
             if (uuids.length === 0) return;
             this.expandedFolders = uuids;
             // Lazy-load children for each expanded folder in order
+            const closed = [];
+            let failed = false;
             for (let i = 0; i < uuids.length; i++) {
                 const folder = this._findFolder(uuids[i], this.sidebarFolders)
                           || this._findFolder(uuids[i], this.sidebarGroupFolders);
-                if (folder) {
-                    await this._loadChildren(folder);
-                }
+                if (folder && await this._loadChildren(folder)) continue;
+                closed.push(uuids[i]);
+                if (folder) failed = true;
             }
+            // One left open without its subfolders would read as empty.
+            if (closed.length) {
+                this.expandedFolders = this.expandedFolders.filter((id) => !closed.includes(id));
+            }
+            if (failed) this._reportMissingChildren();
         },
 
         async toggleFolderExpand(uuid) {
@@ -1356,8 +1446,9 @@ window.notesApp = function notesApp(config) {
             if (idx === -1) {
                 const folder = this._findFolder(uuid, this.sidebarFolders)
                           || this._findFolder(uuid, this.sidebarGroupFolders);
-                if (folder) {
-                    await this._loadChildren(folder);
+                if (folder && !await this._loadChildren(folder)) {
+                    this._reportMissingChildren();
+                    return;
                 }
                 this.expandedFolders = this.expandedFolders.concat([uuid]);
             } else {
@@ -1481,7 +1572,7 @@ window.notesApp = function notesApp(config) {
             // Lucide icons in the merged subtree are re-rendered by the
             // global observeLucideIcons() observer from base.html.
             try {
-                await this.$ajax('/notes', { target: 'notes-sidebar', focus: false });
+                await this.$ajax('/notes', { targets: ['notes-sidebar', 'group-folder-choices'], focus: false });
             } catch (e) {
                 return;
             }

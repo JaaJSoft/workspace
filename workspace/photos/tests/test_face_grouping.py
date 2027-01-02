@@ -11,6 +11,7 @@ from workspace.photos.indexes import FACE_EMBEDDINGS
 from workspace.photos.models import Face, FaceCluster
 from workspace.photos.services import face_grouping
 from workspace.photos.services.face_analysis import analyze_faces
+from workspace.photos.services.face_corrections import set_cover
 from workspace.photos.services.face_grouping import (
     LOW_QUALITY,
     assign_faces,
@@ -18,6 +19,7 @@ from workspace.photos.services.face_grouping import (
     dbscan,
     link_apart,
     maybe_queue_clustering,
+    refresh_cluster,
     refresh_clusters,
     split_by_photo,
     split_look_alikes,
@@ -191,6 +193,25 @@ class ClusteringTests(FacesTestMixin, TestCase):
         cluster_owner(self.user.pk)
 
         self.assertEqual(FaceCluster.objects.get().cover_id, large.pk)
+
+    def test_a_refresh_keeps_a_cover_picked_while_it_ran(self):
+        (small,) = self._photo("small.png", (ALICE, (40, 50, 60)))
+        self._photo("large.png", (ALICE, (40, 50, 150)))
+        cluster_owner(self.user.pk)
+        read_before = FaceCluster.objects.get()
+        # One whose cover is still a member, one whose cover is gone.
+        without_cover = FaceCluster.objects.get()
+        without_cover.cover_id = None
+
+        set_cover(FaceCluster.objects.get(), small)
+        picked_at = FaceCluster.objects.get().cover_chosen_at
+
+        for stale in (read_before, without_cover):
+            refresh_cluster(stale)
+
+            cluster = FaceCluster.objects.get()
+            self.assertEqual(cluster.cover_id, small.pk)
+            self.assertEqual(cluster.cover_chosen_at, picked_at)
 
     @override_settings(PHOTOS_FACES_CLUSTER_PENDING=2)
     def test_enough_ungrouped_faces_queue_a_clustering_run_once(self):

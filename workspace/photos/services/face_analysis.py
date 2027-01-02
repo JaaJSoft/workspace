@@ -234,7 +234,7 @@ def _analyze(file_obj, media_type, backend):
                 # nothing of this analysis to delete: none is written.
                 _delete_crops(crops)
                 return None
-            faces = _replace_faces(file_obj, owner_id, found, media_type)
+            faces, left = _replace_faces(file_obj, owner_id, found, media_type)
             FaceAnalysis.objects.update_or_create(
                 file_id=file_obj.pk,
                 defaults={
@@ -249,6 +249,9 @@ def _analyze(file_obj, media_type, backend):
     except Exception:
         _delete_crops(crops)
         raise
+    from .face_grouping import refresh_clusters
+
+    refresh_clusters(left)
     return faces
 
 
@@ -322,6 +325,9 @@ def _replace_faces(file_obj, owner_id, found, media_type):
     photo, the face at the same place (same box, give or take); in a video,
     the person whose embedding is that close, whichever frame shows them.
     Called inside the analysis transaction.
+
+    Returns the new faces, and the clusters the old ones were in: the caller
+    refreshes those, a face that is gone having left its own.
     """
     old_faces = list(Face.objects.filter(file_id=file_obj.pk))
     cover_of = dict(
@@ -353,7 +359,7 @@ def _replace_faces(file_obj, owner_id, found, media_type):
         FaceCluster.objects.filter(pk=cluster_id, cover__isnull=True).update(
             cover=new_face
         )
-    return faces
+    return faces, {face.cluster_id for face in old_faces if face.cluster_id}
 
 
 def _match_old_faces(old_faces, new_faces):

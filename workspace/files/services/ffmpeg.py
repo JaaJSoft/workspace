@@ -60,6 +60,16 @@ class MediaToolError(Exception):
     """ffprobe or ffmpeg is missing, failed, or could not read the input."""
 
 
+class ReadCutShort(MediaToolError):
+    """ffmpeg stopped before the end of a video: it took too long, or failed on
+    what came next. *times* are those of the frames already handed over, none
+    when it gave no frame at all."""
+
+    def __init__(self, reason, times):
+        super().__init__(reason)
+        self.times = times
+
+
 @contextmanager
 def local_path(field_file, *, max_bytes=MAX_COPY_BYTES):
     """A filesystem path holding the bytes of *field_file*.
@@ -407,7 +417,8 @@ def sample_frames(
     way a player shows them. The returned list
     holds the time of each frame in ffmpeg's clock, in index order; it is only
     known once the video has been read, the frames stream while it decodes so
-    that one of them at a time is held in memory.
+    that one of them at a time is held in memory. A video that cannot be read
+    to its end raises :class:`ReadCutShort`, with the times known so far.
     """
     if not FFMPEG:
         raise MediaToolError("ffmpeg is not installed")
@@ -497,10 +508,13 @@ def sample_frames(
         returncode = process.wait()
         reader.join()
     if expired.is_set():
-        raise MediaToolError(f"reading the video took more than {timeout} s")
+        raise ReadCutShort(
+            f"reading the video took more than {timeout} s", times[:index]
+        )
     if returncode != 0:
-        raise MediaToolError(
-            b"\n".join(tail).decode(errors="replace") or "ffmpeg failed"
+        raise ReadCutShort(
+            b"\n".join(tail).decode(errors="replace") or "ffmpeg failed",
+            times[:index],
         )
     return times[:index]
 

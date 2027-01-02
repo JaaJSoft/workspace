@@ -239,13 +239,28 @@ class ReleaseFollowersTests(IntruderMixin, FacesTestMixin, TestCase):
 
         self.assertEqual(self.cluster_of(self.follower), self.cluster.pk)
 
+    def test_the_task_a_rejection_queues_releases_the_followers(self):
+        with (
+            patch("workspace.photos.tasks.release_face_followers.delay") as queued,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            face_corrections.reject_face(self.bob)
+
+        release_face_followers(*queued.call_args.args)
+
+        follower = Face.objects.get(pk=self.follower.pk)
+        self.assertIsNone(follower.cluster_id)
+        self.assertEqual(follower.rejected_cluster_id, self.cluster.pk)
+
     def test_the_task_suggests_again_around_every_photo_that_moved(self):
         face_corrections.reject_face(self.bob)
 
         with patch(
             "workspace.photos.services.appearance_suggestions.suggest_around_files"
         ) as suggest:
-            release_face_followers(self.user.pk, self.cluster.pk, [self.bob.pk])
+            release_face_followers(
+                self.user.pk, str(self.cluster.pk), [str(self.bob.pk)]
+            )
 
         owner_id, file_ids = suggest.call_args.args
         self.assertEqual(owner_id, self.user.pk)
@@ -282,7 +297,9 @@ class ReleaseFollowersTests(IntruderMixin, FacesTestMixin, TestCase):
             ) as suggest,
             sqlite_parameter_limit(PARAMETER_LIMIT),
         ):
-            release_face_followers(self.user.pk, self.cluster.pk, [self.bob.pk])
+            release_face_followers(
+                self.user.pk, str(self.cluster.pk), [str(self.bob.pk)]
+            )
 
         _owner_id, file_ids = suggest.call_args.args
         self.assertEqual(set(file_ids), {self.bob.file_id, self.follower.file_id})

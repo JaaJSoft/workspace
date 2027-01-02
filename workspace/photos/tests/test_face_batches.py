@@ -480,6 +480,55 @@ class UndoTests(FaceBatchTestCase):
         self.assertEqual(self.alice.cover_id, cover.pk)
         self.assertIsNotNone(self.alice.cover_chosen_at)
 
+    def _assign(self, face, cluster):
+        response = self.batch("assign", [face], cluster=str(cluster.pk))
+        self.assertEqual(self.changed(response), [str(face.pk)])
+        return response.json()["undo_token"]
+
+    def test_a_face_that_cannot_go_back_stays_where_it_is(self):
+        # Its photo gained another face of Alice since.
+        carol = FaceCluster.objects.create(owner=self.user)
+        moved = self.face("pair.png", self.alice)
+        other = self.face("pair.png", self.bob)
+        token = self._assign(moved, carol)
+        self._assign(other, self.alice)
+
+        response = self.undo(token)
+
+        self.assertEqual((response.status_code, response.json()), (200, []))
+        moved.refresh_from_db()
+        self.assertEqual(moved.cluster_id, carol.pk)
+        self.assertEqual(moved.assignment, Face.Assignment.CONFIRMED)
+        carol.refresh_from_db()
+        self.assertEqual(carol.face_count, 1)
+        other.refresh_from_db()
+        self.assertEqual(other.cluster_id, self.alice.pk)
+
+    def test_a_face_that_cannot_go_back_nor_stay_is_folded(self):
+        # The other face of its photo went back to the cluster it is in.
+        photo = library_photo(
+            self.user,
+            "trio.png",
+            (ALICE, (10, 50, 100)),
+            (BOB, (140, 50, 100)),
+            (CAROL, (270, 50, 100)),
+        )
+        first, second, third = Face.objects.filter(file=photo).order_by("box_x")
+        Face.objects.filter(file=photo).update(cluster=None)
+        Face.objects.filter(pk=first.pk).update(cluster=self.alice)
+        Face.objects.filter(pk=second.pk).update(cluster=self.bob)
+        token = self.batch("reject", [first, second]).json()["undo_token"]
+        self._assign(first, self.bob)
+        self._assign(third, self.alice)
+
+        response = self.undo(token)
+
+        self.assertEqual([f["uuid"] for f in response.json()], [str(second.pk)])
+        first.refresh_from_db()
+        self.assertEqual(
+            (first.cluster_id, first.assignment), (None, Face.Assignment.DUPLICATE)
+        )
+
     def test_a_token_works_once(self):
         token = self.batch("reject", [self.face("alice-2.png")]).json()["undo_token"]
         self.undo(token)

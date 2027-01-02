@@ -7,6 +7,7 @@ rows a pending purge has not reached yet are not theirs to see any more.
 """
 
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.db.models import F
 from django.db.models.functions import Lower
 from django.http import FileResponse, Http404
@@ -193,12 +194,14 @@ class FaceClusterDetailView(FacesMixin, RetrieveUpdateDestroyAPIView):
     def perform_update(self, serializer):
         cluster = serializer.instance
         changes = serializer.validated_data
-        if "hidden" in changes:
-            face_corrections.set_hidden(cluster, changes["hidden"])
-        if "cover" in changes:
-            correction(face_corrections.set_cover, cluster, changes["cover"])
-        if "person" in changes:
-            correction(face_people.link_cluster, cluster, changes["person"])
+        # A refused correction takes the others back with it.
+        with transaction.atomic():
+            if "hidden" in changes:
+                face_corrections.set_hidden(cluster, changes["hidden"])
+            if "cover" in changes:
+                correction(face_corrections.set_cover, cluster, changes["cover"])
+            if "person" in changes:
+                correction(face_people.link_cluster, cluster, changes["person"])
         # Re-read: ``person_visible`` was computed for the name it had.
         clusters = self.get_queryset()
         kept = clusters.filter(pk=cluster.pk).first()
@@ -229,7 +232,8 @@ class FaceClusterMergeView(_ClusterActionView):
         summary="Merge clusters into this one",
         description=(
             "409 when they are named after different people and `person` does "
-            "not say which name to keep: `persons` lists them."
+            "not say which name to keep: `persons` lists them. 400 on `person` "
+            "when there is no such choice to make and none carries that name."
         ),
         responses={200: FaceClusterSerializer},
     )
@@ -263,6 +267,10 @@ class FaceClusterMergeView(_ClusterActionView):
                         {"uuid": str(p.pk), "name": p.display_name} for p in names
                     ],
                 }
+            ) from None
+        except face_corrections.PersonNotAmongThem:
+            raise ValidationError(
+                {"person": [_("None of these groups is named after this person.")]}
             ) from None
         return Response(FaceClusterSerializer(self.get_object()).data)
 

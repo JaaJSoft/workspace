@@ -8,6 +8,7 @@ from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
 
 from workspace.files.models import File
+from workspace.files.services import ffmpeg
 from workspace.files.tests.videos import requires_ffmpeg
 from workspace.files.ui.viewers import AudioViewer
 from workspace.photos.models import Face, FaceAnalysis, FaceCluster
@@ -111,6 +112,42 @@ class VideoFacesTests(FacesTestMixin, TestCase):
 
         self.assertGreaterEqual(face.timestamp, 3.75)
         self.assertLess(face.timestamp, 6)
+
+    def _analyze_cut_short(self, video):
+        """Analyze *video*, ffmpeg failing once its frames were handed over."""
+        read = ffmpeg.sample_frames
+
+        def cut_short(*args, **kwargs):
+            raise ffmpeg.ReadCutShort("took too long", read(*args, **kwargs))
+
+        with patch.object(ffmpeg, "sample_frames", cut_short):
+            return analyze_faces(video)
+
+    def test_a_face_found_before_the_reading_was_cut_short_keeps_its_moment(self):
+        video = self._video(
+            (4, []),
+            (2, [(ALICE, (40, 50, 100))]),
+        )
+
+        (face,) = self._analyze_cut_short(video)
+
+        self.assertGreaterEqual(face.timestamp, 3.75)
+        self.assertLess(face.timestamp, 6)
+        self.assertNotIn(video, pending_faces_qs())
+
+    def test_a_reanalysis_cut_short_keeps_what_the_user_decided(self):
+        video = self._video((2, [(ALICE, (40, 50, 100))]))
+        (face,) = analyze_faces(video)
+        cluster = FaceCluster.objects.create(owner=self.user)
+        Face.objects.filter(pk=face.pk).update(
+            cluster=cluster, assignment=Face.Assignment.CONFIRMED
+        )
+
+        (new_face,) = self._analyze_cut_short(video)
+
+        new_face.refresh_from_db()
+        self.assertEqual(new_face.cluster_id, cluster.pk)
+        self.assertEqual(new_face.assignment, Face.Assignment.CONFIRMED)
 
     def test_a_video_without_anyone_is_recorded_as_analyzed(self):
         video = self._video((2, []))

@@ -52,8 +52,9 @@ def stream_frames(file_obj, budget, on_frame, *, reader):
     *pixels* an RGB uint8 array of (height, width, 3); return the time of each
     frame in seconds, as a player counts them, in index order.
 
-    An empty list when the video is not read: past *budget*'s limits, or not
-    one ffmpeg can decode. None when the blob could not be opened (the
+    When the reading is cut short, the times of the frames handed over until
+    then. An empty list when the video is not read: past *budget*'s limits, or
+    not one ffmpeg can decode. None when the blob could not be opened (the
     catch-up tries again). *reader* names the caller in the logs.
     """
     if file_obj.size and file_obj.size > budget.max_file_bytes:
@@ -62,14 +63,9 @@ def stream_frames(file_obj, budget, on_frame, *, reader):
         with ffmpeg.local_path(
             file_obj.content, max_bytes=budget.max_file_bytes
         ) as path:
-            return _stream(path, budget, on_frame)
+            return _stream(path, file_obj, budget, on_frame, reader)
     except ffmpeg.MediaToolError as exc:
-        logger.info(
-            "%s could not read the video %s: %s",
-            reader,
-            scrub(file_obj.content.name),
-            scrub(str(exc)),
-        )
+        _log_unread(file_obj, reader, exc)
         return []
     except OSError as exc:
         logger.warning(
@@ -81,7 +77,16 @@ def stream_frames(file_obj, budget, on_frame, *, reader):
         return None
 
 
-def _stream(path, budget, on_frame):
+def _log_unread(file_obj, reader, exc):
+    logger.info(
+        "%s could not read the video %s: %s",
+        reader,
+        scrub(file_obj.content.name),
+        scrub(str(exc)),
+    )
+
+
+def _stream(path, file_obj, budget, on_frame, reader):
     report = ffmpeg.probe(path)
     duration = ffmpeg.duration(report)
     if duration is not None and duration > budget.max_duration:
@@ -94,15 +99,19 @@ def _stream(path, budget, on_frame):
     def frame(index, pixels):
         on_frame(index, np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 3))
 
-    times = ffmpeg.sample_frames(
-        path,
-        report,
-        frame,
-        size=(width, height),
-        interval=max(budget.min_interval, 2 * (duration or 0) / budget.max_frames),
-        max_frames=budget.max_frames,
-        scene=_SCENE_CHANGE,
-        timeout=_SAMPLING_TIMEOUT,
-    )
+    try:
+        times = ffmpeg.sample_frames(
+            path,
+            report,
+            frame,
+            size=(width, height),
+            interval=max(budget.min_interval, 2 * (duration or 0) / budget.max_frames),
+            max_frames=budget.max_frames,
+            scene=_SCENE_CHANGE,
+            timeout=_SAMPLING_TIMEOUT,
+        )
+    except ffmpeg.ReadCutShort as exc:
+        _log_unread(file_obj, reader, exc)
+        times = exc.times
     start = ffmpeg.start_time(report)
     return [round(max(0.0, at - start), 3) for at in times]

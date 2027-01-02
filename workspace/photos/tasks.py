@@ -2,6 +2,7 @@
 sensitive content, filing imports by date, and reading files again."""
 
 import logging
+from uuid import UUID
 
 from celery import shared_task
 from django.db.models import F, Q
@@ -296,7 +297,7 @@ def release_face_followers(owner_id, cluster_id, face_ids):
     from .services import appearance_suggestions
     from .services.face_grouping import release_followers
 
-    released = release_followers(owner_id, cluster_id, face_ids)
+    released = release_followers(owner_id, UUID(cluster_id), face_ids)
     file_ids = Face.objects.filter(pk__in=[*face_ids, *released]).values_list(
         "file_id", flat=True
     )

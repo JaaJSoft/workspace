@@ -1105,6 +1105,10 @@ function projectSprints(config) {
     goalDraft: '',
     busy: false,
     error: '',
+    // The reading of the list asked last, a promise.
+    loading: null,
+    // Whether the add form is to open once that list is there.
+    addAwaited: false,
 
     init() {
       return this.load();
@@ -1112,7 +1116,12 @@ function projectSprints(config) {
 
     // Asked again on every opening of the dialog: sprints are started and
     // completed from the board, behind its back.
-    async load() {
+    load() {
+      this.loading = this.fetchSprints();
+      return this.loading;
+    },
+
+    async fetchSprints() {
       try {
         const resp = await fetch(config.apiBase + '/sprints');
         if (resp.ok) this.items = await resp.json();
@@ -1139,11 +1148,17 @@ function projectSprints(config) {
 
     // The prefills are suggestions only - the name is focused and
     // selected in the template so typing replaces it wholesale.
-    openAdd() {
-      if (!this.adding) this.toggleAdd();
+    // They come from the list as it stands: opening the dialog has just
+    // asked for it again.
+    async openAdd() {
+      this.addAwaited = true;
+      await this.loading;
+      // Opened by hand meanwhile, and maybe cancelled since.
+      if (this.addAwaited && !this.adding) this.toggleAdd();
     },
 
     toggleAdd() {
+      this.addAwaited = false;
       if (this.adding) {
         this.adding = false;
         return;

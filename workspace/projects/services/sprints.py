@@ -1,5 +1,4 @@
 from django.db import transaction
-from django.db.models import Max
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -16,7 +15,7 @@ from .announcements import announce, announce_each
 from .events import task_event
 from .members import ProjectRuleError
 from .rows import write_columns
-from .tasks import move_tasks, with_old_statuses
+from .tasks import follow_up_moves, lock_column, move_tasks, next_position
 
 
 class SprintStateError(ProjectRuleError):
@@ -50,6 +49,22 @@ def _stored(sprints, sprint):
     return current
 
 
+def close_sprint(sprint):
+    """Write the running *sprint* as closed today, its dates kept in order.
+
+    ``end_date`` defaults to today when unset, and a start still ahead comes
+    back to today: the sprint ran, so it has begun.
+    """
+    today = timezone.localdate()
+    sprint.state = Sprint.State.CLOSED
+    sprint.closed_at = timezone.now()
+    if sprint.end_date is None:
+        sprint.end_date = today
+    if sprint.start_date is not None:
+        sprint.start_date = min(sprint.start_date, today)
+    sprint.save(update_fields=["state", "start_date", "end_date", "closed_at"])
+
+
 def create_sprint(project, *, actor=None, **fields):
     sprint = Sprint.objects.create(project=project, **fields)
     announce(SprintCreated, project, actor=actor, uuid=sprint.pk)
@@ -73,7 +88,8 @@ def start_sprint(sprint, *, actor=None):
     """Activate a planned sprint and bring its tasks onto the board.
 
     Guards: only a planned sprint can start, and only while no other sprint
-    of the project is active. ``start_date`` defaults to today when unset.
+    of the project is active. ``start_date`` defaults to today when unset,
+    and comes back to today when the sprint starts ahead of its plan.
     Sprint tasks still sitting in a backlog column move to the project's
     first active column (the scrum board excludes backlog columns, so they
     would otherwise stay invisible for the whole sprint). Raises
@@ -90,8 +106,11 @@ def start_sprint(sprint, *, actor=None):
         if any(s.state == Sprint.State.ACTIVE for s in sprints):
             raise ActiveSprintError(_("Another sprint is already active."))
         current.state = Sprint.State.ACTIVE
-        if current.start_date is None:
-            current.start_date = timezone.localdate()
+        # Without a planned start, an end already behind is the latest day it
+        # can have begun.
+        planned = current.start_date or current.end_date
+        today = timezone.localdate()
+        current.start_date = min(planned, today) if planned is not None else today
         current.save(update_fields=["state", "start_date"])
         target = (
             project.statuses.filter(category=TaskStatus.Category.ACTIVE)
@@ -118,8 +137,8 @@ def complete_sprint(sprint, *, move_to=None, actor=None):
     project carries them over with their board status untouched, so an
     in-progress task resumes where it stopped once that sprint starts.
     Done-column tasks keep the closed sprint - that history is what future
-    velocity reports read. ``end_date`` defaults to today when unset.
-    Raises ``Sprint.DoesNotExist`` when it was deleted meanwhile.
+    velocity reports read. Raises ``Sprint.DoesNotExist`` when it was
+    deleted meanwhile.
     """
     project = sprint.project
     with transaction.atomic():
@@ -146,15 +165,14 @@ def complete_sprint(sprint, *, move_to=None, actor=None):
                 .first()
             )
             if backlog_status is not None:
-                # Status row locked before the task rows, matching the lock
-                # order of every other column-append writer.
-                TaskStatus.objects.select_for_update().get(pk=backlog_status.pk)
+                lock_column(backlog_status)
         unfinished = sorted(
-            # of=("self",): the category exclude joins TaskStatus, and the
-            # row lock must not spread to the joined status rows.
-            current.tasks.select_for_update(of=("self",)).exclude(
-                status__category=TaskStatus.Category.DONE
-            ),
+            # of=("self",): the status is joined, and the row lock must not
+            # spread to the joined rows.
+            project.tasks.select_for_update(of=("self",))
+            .select_related("status")
+            .filter(sprint=current)
+            .exclude(status__category=TaskStatus.Category.DONE),
             key=lambda t: (t.position, t.created_at),
         )
         now = timezone.now()
@@ -167,15 +185,16 @@ def complete_sprint(sprint, *, move_to=None, actor=None):
                 # updated_at stale; stamp it by hand.
                 task.updated_at = now
             if backlog_status is not None:
-                to_backlog = [t for t in unfinished if t.status_id != backlog_status.pk]
-                last = project.tasks.filter(status=backlog_status).aggregate(
-                    last=Max("position")
-                )["last"]
-                next_position = 0 if last is None else last + 1
-                for i, task in enumerate(to_backlog):
-                    moved.append((task, task.status_id))
+                to_backlog = [
+                    task
+                    for task in unfinished
+                    if task.status.category != TaskStatus.Category.BACKLOG
+                ]
+                tail = next_position(project, backlog_status)
+                for position, task in enumerate(to_backlog, start=tail):
+                    moved.append((task, task.status))
                     task.status = backlog_status
-                    task.position = next_position + i
+                    task.position = position
                 fields += ["status", "position"]
             Task.objects.bulk_update(unfinished, fields)
             TaskEvent.objects.bulk_create(
@@ -187,7 +206,7 @@ def complete_sprint(sprint, *, move_to=None, actor=None):
                         from_status=old_status,
                         to_status=backlog_status,
                     )
-                    for task, old_status in with_old_statuses(project, moved)
+                    for task, old_status in moved
                 ]
                 + [
                     task_event(
@@ -202,16 +221,14 @@ def complete_sprint(sprint, *, move_to=None, actor=None):
                     for task in unfinished
                 ]
             )
-        current.state = Sprint.State.CLOSED
-        current.closed_at = timezone.now()
-        if current.end_date is None:
-            current.end_date = timezone.localdate()
-        current.save(update_fields=["state", "end_date", "closed_at"])
+        close_sprint(current)
         # The tasks it leaves behind changed sprint, some of them column.
         announce_each(
             TaskUpdated, project, [task.pk for task in unfinished], actor=actor
         )
         announce(SprintCompleted, project, actor=actor, uuid=current.pk)
+    if moved:
+        follow_up_moves(moved, backlog_status, actor)
     return current
 
 
@@ -245,9 +262,7 @@ def assign_tasks_to_sprint(project, sprint, task_uuids, *, actor=None):
                 .first()
             )
             if board_status is not None:
-                # Status row locked before the task rows, matching the lock
-                # order of every other column-append writer.
-                TaskStatus.objects.select_for_update().get(pk=board_status.pk)
+                lock_column(board_status)
         tasks = list(
             # of=("self",): select_related joins sprint and status rows,
             # and the row lock must not spread to them.

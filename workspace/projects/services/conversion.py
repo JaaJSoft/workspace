@@ -13,7 +13,7 @@ from ..events import (
 from ..models import Project, Sprint, TaskStatus
 from .announcements import announce, announce_each
 from .members import ProjectRuleError
-from .sprints import assign_tasks_to_sprint
+from .sprints import assign_tasks_to_sprint, close_sprint
 
 
 class ProjectTypeError(ProjectRuleError):
@@ -103,11 +103,7 @@ def _wind_down_sprints(project, sprints, *, actor=None):
     for sprint in sprints:
         if sprint.state != Sprint.State.ACTIVE:
             continue
-        sprint.state = Sprint.State.CLOSED
-        sprint.closed_at = timezone.now()
-        if sprint.end_date is None:
-            sprint.end_date = timezone.localdate()
-        sprint.save(update_fields=["state", "end_date", "closed_at"])
+        close_sprint(sprint)
         announce(SprintCompleted, project, actor=actor, uuid=sprint.pk)
     planned = [s.pk for s in sprints if s.state == Sprint.State.PLANNED]
     if planned:

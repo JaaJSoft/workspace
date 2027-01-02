@@ -1,7 +1,8 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest import mock
 
 from django.core.cache import cache
+from django.utils import timezone
 from knox.models import AuthToken
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -300,6 +301,18 @@ class SprintLifecycleApiTests(ScrumProjectMixin, APITestCase):
         absent = self.client.post(url, {}, format="json")
         self.assertEqual(deleted.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(deleted.content, absent.content)
+
+    def test_a_sprint_run_ahead_of_its_plan_can_still_be_renamed(self):
+        sprint = self.scrum.sprints.create(
+            name="Early", start_date=timezone.localdate() + timedelta(days=3)
+        )
+        url = f"{self.sprint_url}/{sprint.uuid}"
+        self.client.force_authenticate(self.admin)
+        for step in ("start", "complete"):
+            response = self.client.post(f"{url}/{step}", format="json")
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+        response = self.client.patch(url, {"name": "Ahead"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_complete_planned_sprint_is_409(self):
         sprint = self.scrum.sprints.create(name="Sprint 1")

@@ -329,6 +329,28 @@ class ProjectsAiToolsTests(ProjectTestMixin, TestCase):
         task.refresh_from_db()
         self.assertEqual(task.status.name, "Backlog")
 
+    def test_move_task_to_a_column_deleted_meanwhile_is_a_tool_error(self):
+        from workspace.projects.services.tasks import change_task_status
+
+        task = create_task(self.project, self.admin, title="T")
+
+        def deleted_first(task, status, **kwargs):
+            TaskStatus.objects.filter(pk=status.pk).delete()
+            return change_task_status(task, status, **kwargs)
+
+        with (
+            mock.patch(
+                "workspace.projects.services.tasks.change_task_status", deleted_first
+            ),
+            self.assertRaises(ToolError) as caught,
+        ):
+            self._call(
+                "move_task",
+                MoveTaskParams(task_uuid=task.uuid, status="To do"),
+                self.member,
+            )
+        self.assertIn('"To do"', caught.exception.reason)
+
     def test_move_task_hidden_from_outsider(self):
         task = create_task(self.project, self.admin, title="T")
         with self.assertRaises(ToolError) as caught:

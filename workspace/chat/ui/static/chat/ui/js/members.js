@@ -47,6 +47,25 @@ window.chatMembersMixin = function chatMembersMixin() {
       return (this.activeConversation?.members || []).filter(m => m.role === 'admin').length;
     },
 
+    // Sends a change somebody asked for. Resolves to the answer, or to null
+    // once they were told why there is none: in the server's words, or with
+    // `failed` when it gave no reason.
+    async _sendChange(url, options, failed) {
+      let resp = null;
+      try {
+        resp = await fetch(url, {
+          ...options,
+          headers: { ...options.headers, 'X-CSRFToken': getCSRFToken() },
+          credentials: 'same-origin',
+        });
+      } catch (e) {
+        console.error(failed, e);
+      }
+      if (resp?.ok) return resp;
+      window.AppAlert.error(await window.apiErrorFrom(resp, failed));
+      return null;
+    },
+
     // A membership the server answered: it takes its place among the
     // members of its conversation.
     _applyMember(uuid, member) {
@@ -63,19 +82,12 @@ window.chatMembersMixin = function chatMembersMixin() {
     async setMemberRole(userId, role) {
       if (!this.isGroupAdmin()) return;
       const { uuid } = this.activeConversation;
-      try {
-        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/members/${userId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-          body: JSON.stringify({ role }),
-        });
-        if (resp.ok) {
-          this._applyMember(uuid, await resp.json());
-        }
-      } catch (e) {
-        console.error('Failed to change member role', e);
-      }
+      const resp = await this._sendChange(`/api/v1/chat/conversations/${uuid}/members/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role }),
+      }, gettext('Could not change the role.'));
+      if (resp) this._applyMember(uuid, await resp.json());
     },
 
     // ── Conversation rename / description / clear / leave ───
@@ -97,20 +109,14 @@ window.chatMembersMixin = function chatMembersMixin() {
       const trimmed = title.trim();
       if (!trimmed || trimmed === current) return;
 
-      try {
-        const resp = await fetch(`/api/v1/chat/conversations/${uuid}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-          body: JSON.stringify({ title: trimmed }),
-        });
-        if (resp.ok) {
-          for (const conv of this._copiesOf(uuid)) conv.title = trimmed;
-          this.refreshConversationList();
-        }
-      } catch (e) {
-        console.error('Failed to rename conversation', e);
-      }
+      const resp = await this._sendChange(`/api/v1/chat/conversations/${uuid}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: trimmed }),
+      }, gettext('Could not rename the conversation.'));
+      if (!resp) return;
+      for (const conv of this._copiesOf(uuid)) conv.title = trimmed;
+      this.refreshConversationList();
     },
 
     async editDescription() {
@@ -131,21 +137,14 @@ window.chatMembersMixin = function chatMembersMixin() {
       const trimmed = description.trim();
       if (trimmed === current) return;
 
-      try {
-        const resp = await fetch(`/api/v1/chat/conversations/${uuid}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-          body: JSON.stringify({ description: trimmed }),
-        });
-        if (resp.ok) {
-          for (const conv of this._copiesOf(uuid)) conv.description = trimmed;
-        }
-      } catch (e) {
-        console.error('Failed to update description', e);
-      }
+      const resp = await this._sendChange(`/api/v1/chat/conversations/${uuid}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: trimmed }),
+      }, gettext('Could not save the description.'));
+      if (!resp) return;
+      for (const conv of this._copiesOf(uuid)) conv.description = trimmed;
     },
-
 
     async clearConversation() {
       if (!this.activeConversation?.can_clear) return;
@@ -160,19 +159,14 @@ window.chatMembersMixin = function chatMembersMixin() {
       });
       if (!ok) return;
 
-      try {
-        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/messages`, {
-          method: 'DELETE',
-          headers: { 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-        });
-        if (resp.ok) {
-          if (this.activeConversation?.uuid === uuid) await this._refreshCurrentMessages();
-          this.refreshConversationList();
-        }
-      } catch (e) {
-        console.error('Failed to clear conversation', e);
-      }
+      const resp = await this._sendChange(
+        `/api/v1/chat/conversations/${uuid}/messages`,
+        { method: 'DELETE' },
+        gettext('Could not clear the conversation.'),
+      );
+      if (!resp) return;
+      if (this.activeConversation?.uuid === uuid) await this._refreshCurrentMessages();
+      this.refreshConversationList();
     },
 
     // Membership of a group-linked conversation follows its auth groups; the
@@ -199,20 +193,13 @@ window.chatMembersMixin = function chatMembersMixin() {
       });
       if (!ok) return;
 
-      try {
-        // Leaving is taking oneself off the members.
-        const resp = await fetch(
-          `/api/v1/chat/conversations/${uuid}/members/${this.currentUserId}`,
-          {
-            method: 'DELETE',
-            headers: { 'X-CSRFToken': getCSRFToken() },
-            credentials: 'same-origin',
-          },
-        );
-        if (resp.ok) this._dropConversation(uuid);
-      } catch (e) {
-        console.error('Failed to leave conversation', e);
-      }
+      // Leaving is taking oneself off the members.
+      const resp = await this._sendChange(
+        `/api/v1/chat/conversations/${uuid}/members/${this.currentUserId}`,
+        { method: 'DELETE' },
+        gettext('Could not leave the conversation.'),
+      );
+      if (resp) this._dropConversation(uuid);
     },
 
     // Take a conversation this user is no longer in off the page. False
@@ -366,21 +353,16 @@ window.chatMembersMixin = function chatMembersMixin() {
       });
       if (!ok) return;
 
-      try {
-        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/members/${userId}`, {
-          method: 'DELETE',
-          headers: { 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-        });
-        if (resp.ok) {
-          for (const conv of this._copiesOf(uuid)) {
-            conv.members = (conv.members || []).filter(m => m.user.id !== userId);
-          }
-          this.refreshConversationList();
-        }
-      } catch (e) {
-        console.error('Failed to remove member', e);
+      const resp = await this._sendChange(
+        `/api/v1/chat/conversations/${uuid}/members/${userId}`,
+        { method: 'DELETE' },
+        gettext('Could not remove the member.'),
+      );
+      if (!resp) return;
+      for (const conv of this._copiesOf(uuid)) {
+        conv.members = (conv.members || []).filter(m => m.user.id !== userId);
       }
+      this.refreshConversationList();
     },
 
     // ── Group avatar (with cropper) ──────────────────────────
@@ -410,7 +392,9 @@ window.chatMembersMixin = function chatMembersMixin() {
           this._cropper = cropper;
         } catch (err) {
           console.error('Failed to read the group avatar picture', err);
-          if (this._cropFile === file) this.cancelAvatarCrop();
+          if (this._cropFile !== file) return;
+          this.cancelAvatarCrop();
+          window.AppAlert.error(gettext('Could not read this picture.'));
         }
       };
       reader.readAsDataURL(file);
@@ -430,33 +414,25 @@ window.chatMembersMixin = function chatMembersMixin() {
       formData.append('crop_w', data.width);
       formData.append('crop_h', data.height);
 
-      try {
-        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/avatar`, {
-          method: 'PUT',
-          headers: { 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-          body: formData,
-        });
-        if (resp.ok) {
-          const bust = String(Date.now());
-          for (const conv of this._copiesOf(uuid)) {
-            conv.has_avatar = true;
-            conv._avatar_bust = bust;
-          }
-          this.refreshConversationList();
-        }
-      } catch (e) {
-        console.error('Failed to upload group avatar', e);
-      } finally {
-        this._cropUploading = false;
-        this.$refs.cropperDialog.close();
-        if (this._cropper) {
-          this._cropper.destroy();
-          this._cropper = null;
-        }
-        this._cropFile = null;
-        this._cropConversation = null;
+      const resp = await this._sendChange(
+        `/api/v1/chat/conversations/${uuid}/avatar`,
+        { method: 'PUT', body: formData },
+        gettext('Could not change the group avatar.'),
+      );
+      this._cropUploading = false;
+      this.cancelAvatarCrop();
+      if (resp) this._showAvatar(uuid, true);
+    },
+
+    // A new picture comes under the address of the old one: the stamp makes
+    // the browser ask for it again.
+    _showAvatar(uuid, hasAvatar) {
+      const bust = hasAvatar ? String(Date.now()) : null;
+      for (const conv of this._copiesOf(uuid)) {
+        conv.has_avatar = hasAvatar;
+        conv._avatar_bust = bust;
       }
+      this.refreshConversationList();
     },
 
     cancelAvatarCrop() {
@@ -483,22 +459,12 @@ window.chatMembersMixin = function chatMembersMixin() {
       });
       if (!ok) return;
 
-      try {
-        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/avatar`, {
-          method: 'DELETE',
-          headers: { 'X-CSRFToken': getCSRFToken() },
-          credentials: 'same-origin',
-        });
-        if (resp.ok) {
-          for (const conv of this._copiesOf(uuid)) {
-            conv.has_avatar = false;
-            conv._avatar_bust = null;
-          }
-          this.refreshConversationList();
-        }
-      } catch (e) {
-        console.error('Failed to remove group avatar', e);
-      }
+      const resp = await this._sendChange(
+        `/api/v1/chat/conversations/${uuid}/avatar`,
+        { method: 'DELETE' },
+        gettext('Could not remove the group avatar.'),
+      );
+      if (resp) this._showAvatar(uuid, false);
     },
 
     copyConversationLink(uuid) {

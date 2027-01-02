@@ -448,13 +448,20 @@
 
 <!-- Bot picker dialog -->
 {% if ai_enabled %}
+  {% comment %}
+    The close event comes a frame after the dialog closed. A request that
+    fails at once has opened the picker again by then, which $el.open tells.
+  {% endcomment %}
   <dialog
     class="modal"
     x-effect="showBotPicker ? $el.open || $el.showModal() : $el.close()"
-    @close="if (showBotPicker) { showBotPicker = false; resetBotGoalDraft(); }"
+    @close="if (showBotPicker && !$el.open) closeBotPicker()"
   >
     <div class="modal-box max-w-sm p-0 flex flex-col">
-      {% include "ui/partials/dialog_header.html" with icon="sparkles" title=_("Start AI Chat") close_expr="showBotPicker = false" class="px-5 pt-5 pb-2" only %}
+      {% include "ui/partials/dialog_header.html" with icon="sparkles" title=_("Start AI Chat") close_expr="closeBotPicker()" class="px-5 pt-5 pb-2" only %}
+      <div x-show="botPickerError" x-cloak class="px-5 pb-3">
+        <inline-alert type="error"><span x-text="botPickerError"></span></inline-alert>
+      </div>
       <div class="px-5 pb-1" x-show="availableBots.length > 5">
         <label class="input input-sm flex items-center gap-2 w-full">
           <i data-lucide="search" class="w-4 h-4 opacity-50"></i>
@@ -522,6 +529,7 @@
           <input
             type="text"
             class="input input-sm w-full"
+            maxlength="200"
             placeholder="{% translate 'Title (optional)' %}"
             x-model="botGoalDraft.title"
           />
@@ -549,17 +557,11 @@
         </div>
       </div>
       <div class="flex justify-end px-5 pb-5 pt-1">
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm"
-          @click="showBotPicker = false; resetBotGoalDraft()"
-        >
-          {% translate "Cancel" %}
-        </button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="closeBotPicker()">{% translate "Cancel" %}</button>
       </div>
     </div>
     <form method="dialog" class="modal-backdrop">
-      <button type="submit" @click="showBotPicker = false; resetBotGoalDraft()">{% translate "close" %}</button>
+      <button type="submit" @click="closeBotPicker()">{% translate "close" %}</button>
     </form>
   </dialog>
 {% endif %}

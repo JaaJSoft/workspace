@@ -72,6 +72,12 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     selectedUsers: [],
     newConvTitle: '',
     creatingConversation: false,
+    // Why the server refused it. Shown in the dialog, which stays open over
+    // everything else, toasts included.
+    newConvError: '',
+    // Counts the openings of the dialog: a refusal is about the one it was
+    // sent from.
+    _newConvOpening: 0,
     userSearchQuery: '',
     userSearchResults: [],
     userSearchLoading: false,
@@ -500,6 +506,8 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       this.userSearchShowDropdown = false;
       this.selectedGroups = [];
       this.newConvMode = 'people';
+      this.newConvError = '';
+      this._newConvOpening += 1;
       this.$refs.newConvDialog.showModal();
       this.$nextTick(() => {
         this.$refs.userSearchInput?.focus();
@@ -608,7 +616,9 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     async createConversation() {
       const fromGroups = this.newConvMode === 'groups';
       if (fromGroups ? !this.hasOwnGroupSelected() : this.selectedUsers.length === 0) return;
+      const opening = this._newConvOpening;
       this.creatingConversation = true;
+      this.newConvError = '';
 
       let payload;
       if (fromGroups) {
@@ -621,8 +631,10 @@ window.chatConversationsMixin = function chatConversationsMixin() {
         }
       }
 
+      let resp = null;
+      let conv = null;
       try {
-        const resp = await fetch('/api/v1/chat/conversations', {
+        resp = await fetch('/api/v1/chat/conversations', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -631,22 +643,24 @@ window.chatConversationsMixin = function chatConversationsMixin() {
           credentials: 'same-origin',
           body: JSON.stringify(payload),
         });
-
-        if (resp.ok) {
-          const conv = await resp.json();
-          this.$refs.newConvDialog.close();
-
-          // A direct message that already existed comes back as it is.
-          if (!this.conversations.find(c => c.uuid === conv.uuid)) {
-            this.conversations.unshift(conv);
-          }
-          this.refreshConversationList();
-          await this.selectConversation(conv);
-        }
+        if (resp.ok) conv = await resp.json();
       } catch (e) {
         console.error('Failed to create conversation', e);
       }
       this.creatingConversation = false;
+      if (!conv) {
+        const reason = await window.apiErrorFrom(resp, gettext('Could not start the conversation.'));
+        if (opening === this._newConvOpening) this.newConvError = reason;
+        return;
+      }
+
+      this.$refs.newConvDialog.close();
+      // A direct message that already existed comes back as it is.
+      if (!this.conversations.find(c => c.uuid === conv.uuid)) {
+        this.conversations.unshift(conv);
+      }
+      this.refreshConversationList();
+      await this.selectConversation(conv);
     },
 
     async _openDmByUserId(userId) {

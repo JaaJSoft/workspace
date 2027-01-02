@@ -665,6 +665,30 @@ class ActivityServiceTests(TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["label"], "meeting")
 
+    def test_search_finds_the_full_name_the_feed_shows(self):
+        from unittest.mock import patch
+
+        from workspace.core.services import activity as activity_service
+
+        by_alice = {
+            "label": "edit",
+            "description": "notes",
+            "actor": {"id": 1, "username": "amartin", "full_name": "Alice Martin"},
+        }
+        with patch.object(
+            activity_service.activity_registry,
+            "get_recent_events",
+            return_value=[by_alice],
+        ):
+            for search in ("alice martin", "amartin"):
+                with self.subTest(search=search):
+                    self.assertEqual(
+                        activity_service.get_recent_events(
+                            viewer_id=1, search=search, limit=10
+                        ),
+                        [by_alice],
+                    )
+
 
 class UsageStatsCacheTests(TestCase):
     """Tests for the cached get_usage_stats wrapper.

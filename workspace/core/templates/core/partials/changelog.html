@@ -1,4 +1,6 @@
 {% load i18n %}
+{% translate "Already read" as already_read_label %}
+{% translate "New to you" as new_to_you_label %}
 <div
   id="changelog-content"
   x-data="{
@@ -23,6 +25,7 @@
              if (link && link.classList.contains('is-unread')) {
                link.classList.remove('is-unread');
                link.classList.add('is-read');
+               link.title = '{{ already_read_label|escapejs }}';
              }
            }
          };
@@ -379,7 +382,7 @@
             class="cl-nav-link{% if forloop.first %} is-active{% endif %} {% if entry.read %}is-read{% else %}is-unread{% endif %}"
             data-cl-jump="{{ entry.version }}"
             href="#"
-            title="{% if entry.read %}{% translate "Already read" %}{% else %}{% translate "New to you" %}{% endif %}"
+            title="{% if entry.read %}{{ already_read_label }}{% else %}{{ new_to_you_label }}{% endif %}"
           >
             <span class="cl-nav-link-header">
               <span class="cl-nav-link-mark" aria-hidden="true"></span>

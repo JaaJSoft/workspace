@@ -1,14 +1,12 @@
 {% load i18n %}
 {% get_current_language as LANGUAGE_CODE %}
+{# No data-theme: nothing here knows the theme setting, so the page follows the system's light or dark mode. #}
 <!DOCTYPE html>
 <html lang="{{ LANGUAGE_CODE }}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Workspace — {% translate "Offline" %}</title>
-    <script>
-      document.documentElement.setAttribute('data-theme', localStorage.getItem('theme') || 'light');
-    </script>
     <!-- Literal paths, not the static template tag: the service worker
        precaches these exact names when it installs, and serves them from that
        cache once the network is gone. A hashed name would be one it never

@@ -70,3 +70,14 @@ class ErrorPagesTests(TestCase):
             "Bad request",
             "The server couldn't understand your request. Please try again.",
         )
+
+    def test_a_signed_out_visitor_gets_no_account_control(self):
+        toggle, bell = 'id="themeToggle"', "$store.notifications"
+        signed_in = self.client.get("/no-such-page").content.decode()
+        self.assertIn(toggle, signed_in)
+        self.assertIn(bell, signed_in)
+
+        self.client.logout()
+        signed_out = self.client.get("/no-such-page").content.decode()
+        self.assertNotIn(toggle, signed_out)
+        self.assertNotIn(bell, signed_out)

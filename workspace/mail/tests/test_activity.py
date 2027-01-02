@@ -195,26 +195,19 @@ class MailActivityProviderTests(TestCase):
         self.assertEqual(events[0]["actor"]["id"], self.user.id)
         self.assertEqual(events[0]["actor"]["username"], "alice")
 
-    def test_recent_events_received_actor_uses_sender_name(self):
-        """Received mail actor should use the sender name when available."""
-        events = self.provider.get_recent_events(None)
-        received_1 = next(e for e in events if e["description"] == "Received 1")
-        self.assertEqual(received_1["actor"]["full_name"], "External")
+    def test_recent_events_received_actor_is_named_after_the_account_owner(self):
+        """The name goes with the id: a feed puts it beside the owner's picture
+        and links it to their profile, so the sender's name has no place there."""
+        self.user.first_name, self.user.last_name = "Alice", "Martin"
+        self.user.save(update_fields=["first_name", "last_name"])
 
-    def test_recent_events_received_actor_falls_back_to_email(self):
-        """When the sender has no name, actor must fall back to from_email."""
-        MailMessage.objects.create(
-            account=self.account,
-            folder=self.inbox,
-            imap_uid=10,
-            subject="No name sender",
-            date=self.ts,
-            from_name="",
-            from_email="noname@example.com",
-        )
         events = self.provider.get_recent_events(None)
-        evt = next(e for e in events if e["description"] == "No name sender")
-        self.assertEqual(evt["actor"]["full_name"], "noname@example.com")
+
+        received_1 = next(e for e in events if e["description"] == "Received 1")
+        self.assertEqual(
+            received_1["actor"],
+            {"id": self.user.id, "username": "alice", "full_name": "Alice Martin"},
+        )
 
     def test_recent_events_exclude_actor_before_the_limit(self):
         MailMessage.objects.filter(account=self.account).update(

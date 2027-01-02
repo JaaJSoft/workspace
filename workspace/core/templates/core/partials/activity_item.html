@@ -22,7 +22,7 @@
         &middot;
       {% endif %}
       {% if event.actor %}
-        <user-avatar user-id="{{ event.actor.id }}" username="{{ event.actor.username }}" size="2xs" card name display-name="{{ event.actor.get_full_name|default:event.actor.username }}" href="/users/profile/{{ event.actor.username }}"></user-avatar> &middot;
+        <user-avatar user-id="{{ event.actor.id }}" username="{{ event.actor.username }}" size="2xs" card name display-name="{{ event.actor.full_name|default:event.actor.username }}" href="/users/profile/{{ event.actor.username }}"></user-avatar> &middot;
       {% endif %}
       {{ event.time_ago }}
     </div>

@@ -1,6 +1,7 @@
 {% load i18n presence_tags %}
 {% translate "Invisible" context "presence status" as invisible_label %}
 {% translate "No email" as no_email_label %}
+{% translate "Couldn't load what's new." as changelog_failed_label %}
 {% comment %}
   The bar climbs back over the body's top safe-area padding and pads itself by
   as much: its surface runs under the status bar, on a page that scrolls too,
@@ -118,26 +119,29 @@
 
     <!-- Right side actions -->
     <div class="flex-1 flex items-center justify-end gap-1.5">
-      <!-- Theme toggle -->
-      <label
-        class="swap swap-rotate btn btn-ghost btn-circle btn-sm hover:bg-warning/10 transition-all"
-        title="{% translate 'Toggle theme' %}"
-      >
-        <input
-          id="themeToggle"
-          type="checkbox"
-          aria-label="{% translate 'Toggle theme' %}"
-        />
-        <!-- Sun icon (light) -->
-        <div class="swap-off">
-          <i data-lucide="sun" class="w-5 h-5 text-warning"></i>
-        </div>
-        <!-- Moon icon (dark) -->
-        <div class="swap-on">
-          <i data-lucide="moon" class="w-5 h-5 text-info"></i>
-        </div>
-      </label>
-      {% include "core/partials/notifications.html" %}
+      {# Both store what they do in the account: a signed-out visitor has neither. #}
+      {% if user.is_authenticated %}
+        <!-- Theme toggle -->
+        <label
+          class="swap swap-rotate btn btn-ghost btn-circle btn-sm hover:bg-warning/10 transition-all"
+          title="{% translate 'Toggle theme' %}"
+        >
+          <input
+            id="themeToggle"
+            type="checkbox"
+            aria-label="{% translate 'Toggle theme' %}"
+          />
+          <!-- Sun icon (light) -->
+          <div class="swap-off">
+            <i data-lucide="sun" class="w-5 h-5 text-warning"></i>
+          </div>
+          <!-- Moon icon (dark) -->
+          <div class="swap-on">
+            <i data-lucide="moon" class="w-5 h-5 text-info"></i>
+          </div>
+        </label>
+        {% include "core/partials/notifications.html" %}
+      {% endif %}
 
       <!-- User menu dropdown -->
       <div class="dropdown dropdown-end leading-0">
@@ -427,7 +431,20 @@
   <dialog
     id="changelog-dialog"
     class="modal"
-    x-data="{ loaded: false, loading: false }"
+    x-data="{
+          loaded: false,
+          loading: false,
+          failed: false,
+          load() {
+            if (this.loaded || this.loading) return;
+            this.loading = true;
+            this.failed = false;
+            this.$ajax('/changelog', { target: 'changelog-content' })
+              .then(() => { this.loaded = true; })
+              .catch(() => { this.failed = true; })
+              .finally(() => { this.loading = false; });
+          },
+        }"
     x-init="
           {% if CHANGELOG_UNREAD %}
           $nextTick(() => setTimeout(() => window.dispatchEvent(new CustomEvent('changelog-open')), 400));
@@ -435,11 +452,7 @@
         "
     @changelog-open.window="
           $el.showModal();
-          if (!loaded && !loading) {
-            loading = true;
-            $ajax('/changelog', { target: 'changelog-content' })
-              .finally(() => { loaded = true; loading = false; });
-          }
+          load();
         "
   >
     <div class="modal-box w-11/12 max-w-3xl max-h-[80vh] p-0 flex flex-col">
@@ -482,9 +495,23 @@
 
       <!-- Body -->
       <div class="flex-1 overflow-y-auto overscroll-contain" data-cl-scroller>
-        <template x-if="loading && !loaded">
+        <template x-if="loading">
           <div class="flex items-center justify-center py-12">
             <span class="loading loading-spinner loading-md text-base-content/30"></span>
+          </div>
+        </template>
+        <template x-if="failed">
+          <div class="p-5">
+            <inline-alert type="error" message="{{ changelog_failed_label }}">
+            <button
+              slot="actions"
+              type="button"
+              class="btn btn-xs btn-ghost"
+              @click="load()"
+            >
+              {% translate "Retry" %}
+            </button>
+            </inline-alert>
           </div>
         </template>
         <div id="changelog-content"></div>

@@ -33,7 +33,9 @@ window.usagePopover = function usagePopover() {
       const start = performance.now();
 
       function tick(now) {
-        const progress = Math.min((now - start) / USAGE_COUNT_DURATION, 1);
+        // A frame's timestamp is the time it began, which on a busy page is
+        // before the start read above.
+        const progress = Math.max(0, Math.min((now - start) / USAGE_COUNT_DURATION, 1));
         const eased = 1 - Math.pow(1 - progress, 3);
         el.textContent = Math.round(eased * target).toLocaleString(window.getUserLocale());
         if (progress < 1) requestAnimationFrame(tick);

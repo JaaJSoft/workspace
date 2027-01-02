@@ -61,6 +61,7 @@ test('the picker filters assistants on their name and their description', () => 
 
 function startWith(fetchImpl) {
   const requests = [];
+  const errors = [];
   const ctx = loadScripts([
     'workspace/common/static/ui/js/uuid.js',
     'workspace/common/static/ui/js/api_errors.js',
@@ -70,6 +71,7 @@ function startWith(fetchImpl) {
     document: { getElementById: () => null },
     localStorage: { getItem: () => null, setItem: () => {} },
     console: { error() {} },
+    AppAlert: { error: (message) => errors.push(message) },
     getCSRFToken: () => 'token',
     fetch: async (url, options) => {
       requests.push({ url, method: options.method, body: JSON.parse(options.body) });
@@ -83,7 +85,7 @@ function startWith(fetchImpl) {
     refreshConversationList() {},
     async selectConversation(conversation) { selected.push(conversation.uuid); },
   };
-  return { app, requests, selected };
+  return { app, requests, selected, errors };
 }
 
 test('picking an assistant opens a new conversation with it', async () => {
@@ -198,4 +200,41 @@ test('another assistant, or the same once the picker was closed, gets a new conv
   await app.startBotConversation({ id: BOT_ID + 1 });
 
   assert.deepEqual(app.conversations.map((c) => c.uuid), ['c3', 'c2', 'c1']);
+});
+
+// A goal still waiting for its answer, which `answer` gives.
+async function startWithPendingGoal() {
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
+  const started = startWithGoal(() => answered);
+  const done = started.app.startBotConversation({ id: BOT_ID });
+  while (!started.requests.some((r) => r.url.endsWith('/goals'))) {
+    await new Promise((resolve) => { setImmediate(resolve); });
+  }
+  return { ...started, answer: async (resp) => { answer(resp); await done; } };
+}
+
+test('a goal refused after the picker was dismissed is told without bringing it back', async () => {
+  const { app, errors, answer } = await startWithPendingGoal();
+  app.showBotPicker = true;
+  app.closeBotPicker();
+
+  await answer({ ok: false, json: async () => ({ title: ['Too long.'] }) });
+
+  assert.deepEqual(errors, ['Too long.']);
+  assert.equal(app.showBotPicker, false);
+  assert.equal(app.botPickerError, '');
+  assert.equal(app._goalRetry, null);
+});
+
+test('a goal taken after the picker was dismissed leaves the next draft alone', async () => {
+  const { app, answer } = await startWithPendingGoal();
+  app.showBotPicker = true;
+  app.closeBotPicker();
+  app.showBotPicker = true;
+  draftGoal(app);
+
+  await answer({ ok: true });
+
+  assert.equal(app.botGoalDraft.goal, 'Follow the listings');
 });

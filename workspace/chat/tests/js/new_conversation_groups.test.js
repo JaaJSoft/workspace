@@ -102,3 +102,19 @@ test('a created conversation closes the dialog and opens', async () => {
   assert.equal(app.newConvError, '');
   assert.deepEqual(opened, ['c1']);
 });
+
+test('a refusal that comes once the dialog was opened again is not about what it holds', async () => {
+  let answer;
+  const { app } = buildApp(() => new Promise((resolve) => { answer = resolve; }));
+  app.$refs = { newConvDialog: { showModal() {} } };
+  app.$nextTick = () => {};
+  app.addSelectedGroup(picked(app, DESIGN.id));
+  const done = app.createConversation();
+
+  app.showNewConversationDialog();
+  answer({ ok: false, json: async () => ({ title: ['Too long.'] }) });
+  await done;
+
+  assert.equal(app.newConvError, '');
+  assert.equal(app.creatingConversation, false);
+});

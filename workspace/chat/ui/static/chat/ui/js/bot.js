@@ -24,6 +24,9 @@ window.chatBotMixin = function chatBotMixin() {
     // { botId, conversation } whose goal was refused: picking the assistant
     // again goes on in it rather than leave it behind empty.
     _goalRetry: null,
+    // Moves on with every pick and every dismissal: an answer that comes for
+    // an earlier one leaves the picker alone.
+    _pickerAttempt: 0,
 
     // Full editor for an existing goal - the mission brief the agent reads at
     // every check-in, plus the schedule and its working notes.
@@ -69,6 +72,7 @@ window.chatBotMixin = function chatBotMixin() {
     },
 
     async startBotConversation(bot) {
+      const attempt = ++this._pickerAttempt;
       this.showBotPicker = false;
       this.botPickerError = '';
       let conv = this._goalRetry?.botId === bot.id ? this._goalRetry.conversation : null;
@@ -77,7 +81,7 @@ window.chatBotMixin = function chatBotMixin() {
           conv = await window.chatAssistants.start(bot);
         } catch (e) {
           console.error('Failed to start bot conversation', e);
-          await this._reopenBotPicker(e.response, gettext('Could not start the conversation.'));
+          await this._pickRefused(attempt, e.response, gettext('Could not start the conversation.'));
           return;
         }
       }
@@ -85,13 +89,20 @@ window.chatBotMixin = function chatBotMixin() {
         this.conversations.unshift(conv);
         this.refreshConversationList();
       }
-      await this._createDraftGoal(conv, bot);
+      await this._createDraftGoal(conv, bot, attempt);
       await this.selectConversation(conv);
     },
 
-    // Brings the picker back with what was typed in it, and why.
-    async _reopenBotPicker(resp, failed) {
-      this.botPickerError = await window.apiErrorFrom(resp, failed);
+    // Brings the picker back with what was typed in it, and why. Once it was
+    // dismissed or used again, only says why.
+    async _pickRefused(attempt, resp, failed, retry = null) {
+      const reason = await window.apiErrorFrom(resp, failed);
+      if (attempt !== this._pickerAttempt) {
+        window.AppAlert.error(reason);
+        return;
+      }
+      if (retry) this._goalRetry = retry;
+      this.botPickerError = reason;
       this.showBotPicker = true;
     },
 
@@ -122,7 +133,8 @@ window.chatBotMixin = function chatBotMixin() {
       return payload;
     },
 
-    async _createDraftGoal(conv, bot) {
+    async _createDraftGoal(conv, bot, attempt) {
+      if (attempt !== this._pickerAttempt) return;
       if (!this.botGoalDraft.enabled || !this.botGoalDraft.goal.trim()) {
         this.resetBotGoalDraft();
         return;
@@ -142,11 +154,12 @@ window.chatBotMixin = function chatBotMixin() {
         console.error('Failed to create agent goal', e);
       }
       if (resp?.ok) {
-        this.resetBotGoalDraft();
+        if (attempt === this._pickerAttempt) this.resetBotGoalDraft();
         return;
       }
-      this._goalRetry = { botId: bot.id, conversation: conv };
-      await this._reopenBotPicker(resp, gettext('Could not create the goal.'));
+      await this._pickRefused(
+        attempt, resp, gettext('Could not create the goal.'), { botId: bot.id, conversation: conv },
+      );
     },
 
     resetBotGoalDraft() {
@@ -157,6 +170,7 @@ window.chatBotMixin = function chatBotMixin() {
 
     // Every way out of the picker other than picking an assistant.
     closeBotPicker() {
+      this._pickerAttempt += 1;
       this.showBotPicker = false;
       this.resetBotGoalDraft();
     },

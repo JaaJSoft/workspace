@@ -75,6 +75,9 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     // Why the server refused it. Shown in the dialog, which stays open over
     // everything else, toasts included.
     newConvError: '',
+    // Counts the openings of the dialog: a refusal is about the one it was
+    // sent from.
+    _newConvOpening: 0,
     userSearchQuery: '',
     userSearchResults: [],
     userSearchLoading: false,
@@ -504,6 +507,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       this.selectedGroups = [];
       this.newConvMode = 'people';
       this.newConvError = '';
+      this._newConvOpening += 1;
       this.$refs.newConvDialog.showModal();
       this.$nextTick(() => {
         this.$refs.userSearchInput?.focus();
@@ -612,6 +616,7 @@ window.chatConversationsMixin = function chatConversationsMixin() {
     async createConversation() {
       const fromGroups = this.newConvMode === 'groups';
       if (fromGroups ? !this.hasOwnGroupSelected() : this.selectedUsers.length === 0) return;
+      const opening = this._newConvOpening;
       this.creatingConversation = true;
       this.newConvError = '';
 
@@ -644,7 +649,8 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       }
       this.creatingConversation = false;
       if (!conv) {
-        this.newConvError = await window.apiErrorFrom(resp, gettext('Could not start the conversation.'));
+        const reason = await window.apiErrorFrom(resp, gettext('Could not start the conversation.'));
+        if (opening === this._newConvOpening) this.newConvError = reason;
         return;
       }
 

@@ -17,6 +17,9 @@ Skipped unless ``E2E=1`` is set (see the base class docstring).
 
 from __future__ import annotations
 
+from operator import attrgetter
+from unittest import mock
+
 import httpx2
 from django.contrib.auth import get_user_model
 from django.test import override_settings
@@ -59,6 +62,20 @@ class OidcLoginE2ETests(PlaywrightTestCase):
         # Imported lazily: oidc-provider-mock is a dev dependency and this
         # module is imported even when E2E is off (the class is just skipped).
         import oidc_provider_mock
+        from authlib.integrations.flask_oauth2.requests import FlaskOAuth2Request
+
+        # oidc-provider-mock 0.4.8 reads these on the request, where authlib
+        # 1.10 only keeps them on its payload: without them the provider
+        # answers 500 to every authorization.
+        for name in ("redirect_uri", "data"):
+            patcher = mock.patch.object(
+                FlaskOAuth2Request,
+                name,
+                property(attrgetter(f"payload.{name}")),
+                create=True,
+            )
+            patcher.start()
+            cls.addClassCleanup(patcher.stop)
 
         cls._op_context = oidc_provider_mock.run_server_in_thread(
             user_claims=[

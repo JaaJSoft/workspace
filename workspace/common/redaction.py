@@ -47,18 +47,19 @@ _DESCRIBES_A_SECRET = regex.compile(
     regex.IGNORECASE,
 )
 
-# name=value in a message, whether already formatted or still a format string.
-# A name is looked for from its first letter only: tried from each letter of a
-# long run of them, the scan would be quadratic. \s leaves U+001C to U+001F out:
-# a value read past one would take the secret that follows along.
-_ASSIGNMENT = regex.compile(
-    r"(?<![A-Za-z0-9_])(?P<digits>[0-9]*)"
-    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>[^\s\x1c-\x1f,;]+)"
+# The name of a name=value in a message, whether already formatted or still a
+# format string. It is looked for from its first letter only: tried from each
+# letter of a long run of them, the scan would be quadratic.
+_ASSIGNED_NAME = regex.compile(
+    r"(?<![A-Za-z0-9_])[0-9]*(?P<name>[A-Za-z_][A-Za-z0-9_]*)="
 )
 
-# A printf conversion, so an assignment whose value is still a placeholder can
-# be told apart from one carrying a literal.
-_CONVERSION = regex.compile(r"%(?:\([A-Za-z0-9_]+\))?[-+ #0-9.]*[a-zA-Z%]")
+# The value of a secret. It reads on past an & or a |: a password may hold one,
+# and stopping there would leave the rest of it in the log.
+_SECRET_VALUE = regex.compile(r"[^\s,;]+")
+
+# A printf conversion, its width and precision left to the arguments included.
+_CONVERSION = regex.compile(r"%(?:\([A-Za-z0-9_]+\))?[-+ #0-9.*]*[a-zA-Z%]")
 
 
 def is_sensitive_name(name) -> bool:
@@ -91,6 +92,21 @@ def redact(value):
             return value
         return rebuilt if isinstance(value, list) else tuple(rebuilt)
     return value
+
+
+def _secret_spans(message):
+    """Where each secret spelled out in *message* starts and ends.
+
+    Only the value of a secret is read: reading an ordinary one would skip the
+    assignment it holds, the password of ``status=ok&password=hunter2``.
+    """
+    end = 0
+    for match in _ASSIGNED_NAME.finditer(message):
+        if match.start() < end or not is_sensitive_name(match["name"]):
+            continue
+        if value := _SECRET_VALUE.match(message, match.end()):
+            end = value.end()
+            yield value.span()
 
 
 class SecretRedactingFilter(logging.Filter):
@@ -137,26 +153,20 @@ class SecretRedactingFilter(logging.Filter):
 
     @staticmethod
     def _names_a_secret_positionally(message):
-        return any(
-            is_sensitive_name(match.group("name"))
-            and _CONVERSION.fullmatch(match.group("value"))
-            for match in _ASSIGNMENT.finditer(message)
-        )
+        # Any percent, not only a conversion read whole: one may hold a space
+        # ("% s"), where the value ends.
+        return any("%" in message[start:end] for start, end in _secret_spans(message))
 
     @staticmethod
     def _redact_assignments(message):
-        def replace(match):
-            value = match.group("value")
-            # A placeholder is left in place. Removing it while its argument
-            # stays in record.args makes getMessage() raise, and logging's
-            # error handler prints the arguments to stderr itself.
-            if not is_sensitive_name(match.group("name")) or _CONVERSION.fullmatch(
-                value
-            ):
-                return match.group(0)
-            return f"{match.group('digits')}{match.group('name')}={REDACTED}"
-
-        return _ASSIGNMENT.sub(replace, message)
+        """A placeholder goes with the value it is part of. Its argument is no
+        longer there when it was positional, and a mapping may hold more keys
+        than the message asks for."""
+        kept, position = [], 0
+        for start, end in _secret_spans(message):
+            kept += message[position:start], REDACTED
+            position = end
+        return "".join(kept) + message[position:]
 
 
 class RedactingExceptionReporterFilter(SafeExceptionReporterFilter):

@@ -58,9 +58,8 @@ _ASSIGNED_NAME = regex.compile(
 # and stopping there would leave the rest of it in the log.
 _SECRET_VALUE = regex.compile(r"[^\s,;]+")
 
-# A printf conversion, so a secret still to be filled in can be told apart from
-# one already spelled out.
-_CONVERSION = regex.compile(r"%(?:\([A-Za-z0-9_]+\))?[-+ #0-9.]*[a-zA-Z%]")
+# A printf conversion, its width and precision left to the arguments included.
+_CONVERSION = regex.compile(r"%(?:\([A-Za-z0-9_]+\))?[-+ #0-9.*]*[a-zA-Z%]")
 
 
 def is_sensitive_name(name) -> bool:
@@ -154,10 +153,9 @@ class SecretRedactingFilter(logging.Filter):
 
     @staticmethod
     def _names_a_secret_positionally(message):
-        return any(
-            _CONVERSION.search(message, start, end)
-            for start, end in _secret_spans(message)
-        )
+        # Any percent, not only a conversion read whole: one may hold a space
+        # ("% s"), where the value ends.
+        return any("%" in message[start:end] for start, end in _secret_spans(message))
 
     @staticmethod
     def _redact_assignments(message):

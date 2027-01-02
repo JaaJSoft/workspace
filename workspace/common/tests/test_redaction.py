@@ -282,6 +282,18 @@ class SecretRedactingFilterTests(TestCase):
                 self.assertNotIn("SECRETVALUE", rendered)
                 self.assertIn(f"password={REDACTED}", rendered)
 
+    def test_redacts_a_positional_secret_whatever_its_conversion(self):
+        for message, arguments, expected in (
+            ("password=%*s", (20, "SECRETVALUE"), "password={0}"),
+            ("password=%-*.*s", (20, 20, "SECRETVALUE"), "password={0}"),
+            ("password=% s", ("SECRETVALUE",), "password={0}"),
+            ("n=%*d password=%s", (9, 3, "SECRETVALUE"), "n={0} password={0}"),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(
+                    self._render(message, *arguments), expected.format(REDACTED)
+                )
+
     def test_redacts_a_named_secret_whatever_its_key(self):
         self.assertEqual(
             self._render(

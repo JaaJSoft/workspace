@@ -6,7 +6,9 @@ separated by commas, ``none`` asks for the rows holding no value, ``q``
 searches ignoring case and accents, a relation is also found by the name a
 person gives it, ``ordering`` sorts on one declared field. A date range needs
 nothing of ours: django-filter's ``DateFromToRangeFilter`` already reads
-``<name>_after`` and ``<name>_before``.
+``<name>_after`` and ``<name>_before``. Its bounds are instants, so it is for a
+``DateTimeField``: over a ``DateField`` they slip to a neighbouring day outside
+UTC, and two ``DateFilter`` compare the days themselves.
 """
 
 import django_filters

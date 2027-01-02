@@ -156,6 +156,8 @@ function browser(options = {}) {
       TextDecoder: globalThis.TextDecoder,
       URLSearchParams: globalThis.URLSearchParams,
       AbortController: globalThis.AbortController,
+      getUserLocale: () => 'en-US',
+      getUserTimeZone: () => 'UTC',
       document: jsonScripts({
         'vault-uuid': VAULT_UUID,
         'entry-types': [{ id: 'login', label: 'Login', icon: 'key-round', fields: [] }],

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { loadScript } = require('../../../common/tests/js/loader');
+const { zoneGlobals } = require('../../../common/tests/js/zone');
 
 const SCRIPT = 'workspace/vault/ui/static/vault/ui/js/vault_export_interchange.js';
 
@@ -186,8 +187,12 @@ test('an entry filed nowhere lands on the vault-level folder', () => {
   assert.equal(json.items[0].folderId, vaultFolder.id);
 });
 
-test('interchangeFilename names the file after the given date', () => {
-  const { ctx } = loadCounting();
-  const name = ctx.vaultExportInterchange.interchangeFilename(new Date('2026-09-06T12:34:56Z'));
-  assert.equal(name, 'vault-export-2026-09-06.json');
+test('the filename carries the day of the export where its owner lives', () => {
+  // 09:00 on December 26 in Auckland, 15:00 on December 25 in New York.
+  const exported = new Date('2026-12-25T20:00:00Z');
+  const filename = (zone) =>
+    loadScript(SCRIPT, { vaultCrypto: {}, ...zoneGlobals(zone) })
+      .vaultExportInterchange.interchangeFilename(exported);
+  assert.equal(filename('Pacific/Auckland'), 'vault-export-2026-12-26.json');
+  assert.equal(filename('America/New_York'), 'vault-export-2026-12-25.json');
 });

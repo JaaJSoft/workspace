@@ -47,12 +47,28 @@
     return _dayKey(d, getUserTimeZone());
   }
 
+  // The day before a 'YYYY-MM-DD' key. Counted on the calendar: a day lasts
+  // 23 or 25 hours when the clocks change, so 24 hours earlier can be the
+  // same day, or two days before.
+  function _previousDayKey(key) {
+    const day = new Date(key);
+    day.setUTCDate(day.getUTCDate() - 1);
+    return day.toISOString().slice(0, 10);
+  }
+
+  // 'Feb 5', and 'Feb 5, 2023' when the year is not the current one in the zone.
+  function _shortDate(d, tz, clockOptions) {
+    const options = { timeZone: tz, month: 'short', day: 'numeric', ...clockOptions };
+    if (_dayKey(d, tz).slice(0, 4) !== _dayKey(new Date(), tz).slice(0, 4)) options.year = 'numeric';
+    return d.toLocaleDateString(getUserLocale(), options);
+  }
+
   function _dateLabelLocal(d, tz) {
-    const now = new Date();
     const target = _dayKey(d, tz);
-    if (target === _dayKey(now, tz)) return gettext('Today');
-    if (target === _dayKey(new Date(now.getTime() - 86400000), tz)) return gettext('Yesterday');
-    return d.toLocaleDateString(getUserLocale(), { timeZone: tz, month: 'short', day: 'numeric' });
+    const today = _dayKey(new Date(), tz);
+    if (target === today) return gettext('Today');
+    if (target === _previousDayKey(today)) return gettext('Yesterday');
+    return _shortDate(d, tz);
   }
 
   function _formatLocaltime(el) {
@@ -70,7 +86,7 @@
         el.textContent = _dateLabelLocal(d, tz);
         break;
       case 'datetime':
-        el.textContent = d.toLocaleDateString(getUserLocale(), { timeZone: tz, month: 'short', day: 'numeric', ...userClockOptions() });
+        el.textContent = _shortDate(d, tz, userClockOptions());
         break;
       case 'relative':
         el.textContent = window.formatTimeAgo(d);
@@ -79,7 +95,7 @@
         const isToday = _dayKey(d, tz) === _dayKey(new Date(), tz);
         el.textContent = isToday
           ? d.toLocaleTimeString(getUserLocale(), { timeZone: tz, ...userClockOptions() })
-          : d.toLocaleDateString(getUserLocale(), { timeZone: tz, month: 'short', day: 'numeric', ...userClockOptions() });
+          : _shortDate(d, tz, userClockOptions());
         break;
       }
       case 'full':

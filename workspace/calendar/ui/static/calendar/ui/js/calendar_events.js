@@ -610,9 +610,8 @@ window.calendarEventsMixin = function calendarEventsMixin() {
       const keyIn = (d, zone) => dayKeyFormatter(zone).format(d);
       const locale = userLocale();
 
-      const todayDate = new Date();
-      const todayKey = keyIn(todayDate, tz);
-      const tomorrowKey = keyIn(new Date(todayDate.getTime() + 86400000), tz);
+      const todayKey = keyIn(new Date(), tz);
+      const tomorrowKey = this._shiftDayLabel(todayKey, 1);
 
       const byDay = new Map();
       const add = (key, event) => {

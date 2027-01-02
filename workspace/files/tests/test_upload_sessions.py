@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from unittest.mock import patch
 
@@ -21,6 +21,7 @@ from workspace.common.tests.media import local_storage_only
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
 from workspace.files.models import File, UploadSession
 from workspace.files.services import quota, trash, tree, uploads
+from workspace.users.services.settings import set_setting
 
 User = get_user_model()
 
@@ -154,6 +155,24 @@ class OpenSessionTests(UploadSessionApiMixin, APITestCase):
                 self.assertEqual(response.status_code, 400, response.content)
                 self.assertIn("name", response.data)
         self.assertFalse(UploadSession.objects.exists())
+
+
+class SessionDatesTests(UploadSessionApiMixin, APITestCase):
+    def test_dates_are_in_utc_whatever_the_timezone_of_the_caller(self):
+        user = User.objects.create_user(username="paris", password="pass")
+        set_setting(user, "core", "timezone", "Europe/Paris")
+        # force_login: the middleware only activates the zone of a user it sees.
+        self.client.force_login(user)
+        opened = self._open()
+        self.assertEqual(opened.status_code, 201, opened.content)
+        self.assertTrue(opened.json()["created_at"].endswith("Z"), opened.json())
+        UploadSession.objects.filter(pk=opened.data["uuid"]).update(
+            created_at=datetime(2026, 12, 25, 16, 36, 35, tzinfo=UTC)
+        )
+
+        data = self.client.get(f"{UPLOADS}/{opened.data['uuid']}").json()
+
+        self.assertEqual(data["created_at"], "2026-12-25T16:36:35Z")
 
 
 @override_settings(STORAGE_QUOTA_BYTES=100 * KB)

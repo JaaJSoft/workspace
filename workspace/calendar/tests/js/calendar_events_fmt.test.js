@@ -2,6 +2,7 @@
 
 const assert = require('node:assert');
 const { test } = require('node:test');
+const { frozenDate } = require('../../../common/tests/js/frozen_date');
 const { loadScripts } = require('../../../common/tests/js/loader');
 const { sidebarPreferenceStub } = require('../../../core/tests/js/sidebar_preference_stub');
 const { clockGlobals } = require('../../../common/tests/js/clock');
@@ -29,7 +30,7 @@ function injectTzHelpers(ctx) {
   Object.assign(ctx, clockGlobals());
 }
 
-function makeEventsMixin(userTz) {
+function makeEventsMixin(userTz, extraGlobals = {}) {
   const ctx = loadScripts([
     'workspace/common/static/ui/js/zoned_formatter.js',
     'workspace/common/static/ui/js/uuid.js',
@@ -37,6 +38,7 @@ function makeEventsMixin(userTz) {
     'workspace/calendar/ui/static/calendar/ui/js/calendar_events.js',
   ], {
     document: { getElementById: () => null },
+    ...extraGlobals,
   });
   ctx.getUserTimeZone = () => userTz;
   injectTzHelpers(ctx);
@@ -90,6 +92,30 @@ test('agendaByDay groups timed events on the user-timezone day', () => {
   // 20:00 UTC on Jan 31 is already Feb 1 in Tokyo.
   assert.equal(groups[0].date, '2026-02-01');
   assert.match(groups[0].label, /February 1|1 février/);
+});
+
+test('agendaByDay names tomorrow by the calendar, whatever the length of the day', () => {
+  const labels = (now, days) => {
+    const { mixin } = makeEventsMixin('Europe/Paris', {
+      Date: frozenDate(now),
+      getUserLocale: () => 'en-US',
+    });
+    mixin.agenda = {
+      ongoing: [],
+      events: days.map((day) => ({ uuid: day, title: 'Call', start: `${day}T10:00:00Z`, is_all_day: false })),
+    };
+    return Array.from(mixin.agendaByDay(), (group) => group.label);
+  };
+  // Saturday March 28, 23:30 in Paris: 24 hours later is already Monday.
+  assert.deepStrictEqual(
+    labels('2026-03-28T22:30:00Z', ['2026-03-28', '2026-03-29', '2026-03-30']),
+    ['Today · Saturday, March 28', 'Tomorrow · Sunday, March 29', 'Monday, March 30'],
+  );
+  // Sunday October 25, 00:30 in Paris: 24 hours later is still Sunday.
+  assert.deepStrictEqual(
+    labels('2026-10-24T22:30:00Z', ['2026-10-25', '2026-10-26']),
+    ['Today · Sunday, October 25', 'Tomorrow · Monday, October 26'],
+  );
 });
 
 // Counts Intl.DateTimeFormat constructions. Shadows the context's own

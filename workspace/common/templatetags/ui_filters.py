@@ -51,6 +51,9 @@ def localtime_tag(value, fmt="time"):
       - ``relative``  → "just now", "5m ago", "3d ago", "Feb 01"
       - ``full``      → "Feb 5, 2025 · 2:30 PM"
 
+    ``date``, ``datetime`` and ``smart`` add the year when it is not the
+    current one: "Feb 5, 2023".
+
     Usage::
 
         {{ msg.created_at|localtime_tag }}

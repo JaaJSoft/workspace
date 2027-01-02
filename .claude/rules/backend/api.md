@@ -103,7 +103,7 @@ An invalid value answers 400 naming the parameter: a bad integer, UUID, date, en
   | Piece | Where | What it carries |
   |---|---|---|
   | `ListPagination` | `common/pagination.py` | `limit`, `offset`, `count`, the two headers. The default of every generic view; a list small by nature sets `pagination_class = None` |
-  | `BooleanFilter`, `MultiValueFilter`, `TextSearchFilter` | `common/filters.py` | Three states, several values with `none` and `me`, `q`. A date range is django-filter's own `DateFromToRangeFilter` |
+  | `BooleanFilter`, `MultiValueFilter`, `TextSearchFilter` | `common/filters.py` | Three states, several values with `none` and `me`, `q`. A date range is django-filter's own `DateFromToRangeFilter` over a `DateTimeField`; its bounds are instants, so a `DateField` takes two `DateFilter` (`due_after`, `due_before`) |
   | `KeyFilter` | `common/filters.py` | A relation by its readable key (`status_name`), matched whole through the `fiexact` lookup of `common/folding.py` |
   | `OrderingFilter` | `common/filters.py` | `ordering` on one declared field, empty values last, a tie-break that makes the order total |
   | `ApiModelSerializer`, `InstantField` | `common/serializers.py` | Instants in UTC with `Z`. Every model serializer of the API extends the first |

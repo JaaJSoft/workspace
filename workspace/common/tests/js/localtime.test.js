@@ -2,6 +2,7 @@
 
 const assert = require('node:assert');
 const { test } = require('node:test');
+const { frozenDate } = require('./frozen_date');
 const { loadScripts } = require('./loader');
 
 function docStub(tzAttr, lang = '', timeFormat = null) {
@@ -20,10 +21,11 @@ class ObserverStub {
   observe() {}
 }
 
-function load(tzAttr, timeFormat = null) {
+function load(tzAttr, timeFormat = null, extraGlobals = {}) {
   return loadScripts(['workspace/common/static/ui/js/zoned_formatter.js', 'workspace/common/static/ui/js/localtime.js'], {
     document: docStub(tzAttr, 'en', timeFormat),
     MutationObserver: ObserverStub,
+    ...extraGlobals,
   });
 }
 
@@ -95,11 +97,47 @@ test('date mode crosses the day boundary in the user timezone', () => {
 });
 
 test('date mode labels the current day Today and the previous day Yesterday', () => {
-  const ctx = load('Asia/Tokyo');
-  const now = new Date();
-  assert.equal(convert(ctx, mkEl(now.toISOString(), 'date')), 'Today');
-  const yesterday = new Date(now.getTime() - 86400000);
-  assert.equal(convert(ctx, mkEl(yesterday.toISOString(), 'date')), 'Yesterday');
+  const ctx = loadAt('2026-08-05T20:00:00Z', 'Asia/Tokyo');
+  // 20:00 UTC on Aug 5 is already Aug 6 in Tokyo.
+  assert.equal(convert(ctx, mkEl('2026-08-05T20:00:00Z', 'date')), 'Today');
+  assert.equal(convert(ctx, mkEl('2026-08-04T20:00:00Z', 'date')), 'Yesterday');
+  assert.equal(convert(ctx, mkEl('2026-08-03T20:00:00Z', 'date')), 'Aug 4');
+});
+
+function loadAt(iso, tzAttr) {
+  return load(tzAttr, null, { Date: frozenDate(iso) });
+}
+
+test('Yesterday is the previous day after the 23 hours of the spring change', () => {
+  // Monday March 30, 00:30 in Paris: 24 hours earlier is still Saturday.
+  const ctx = loadAt('2026-03-29T22:30:00Z', 'Europe/Paris');
+  assert.equal(convert(ctx, mkEl('2026-03-29T10:00:00Z', 'date')), 'Yesterday');
+  assert.equal(convert(ctx, mkEl('2026-03-28T10:00:00Z', 'date')), 'Mar 28');
+});
+
+test('Yesterday is the previous day at the end of the 25 hours of the autumn change', () => {
+  // Sunday October 25, 23:30 in Paris: 24 hours earlier is the same day.
+  const ctx = loadAt('2026-10-25T22:30:00Z', 'Europe/Paris');
+  assert.equal(convert(ctx, mkEl('2026-10-25T10:00:00Z', 'date')), 'Today');
+  assert.equal(convert(ctx, mkEl('2026-10-24T10:00:00Z', 'date')), 'Yesterday');
+});
+
+test('a date of another year carries its year, one of the current year does not', () => {
+  const ctx = loadAt('2026-08-05T12:00:00Z', 'Europe/Paris');
+  assert.equal(convert(ctx, mkEl('2023-02-05T12:00:00Z', 'date')), 'Feb 5, 2023');
+  assert.equal(convert(ctx, mkEl('2026-02-05T12:00:00Z', 'date')), 'Feb 5');
+  assert.equal(convert(ctx, mkEl('2027-02-05T12:00:00Z', 'date')), 'Feb 5, 2027');
+  for (const mode of ['datetime', 'smart']) {
+    assert.match(convert(ctx, mkEl('2023-02-05T12:00:00Z', mode)), /^Feb 5, 2023\b.*13:00$/);
+    assert.match(convert(ctx, mkEl('2026-02-05T12:00:00Z', mode)), /^Feb 5\b(?!.*2026).*13:00$/);
+  }
+});
+
+test('the year compared is the one of the user timezone', () => {
+  // 20:00 UTC on Dec 31 is already 2026 in Tokyo, and still 2025 in New York.
+  const newYear = '2025-12-31T20:00:00Z';
+  assert.equal(convert(loadAt('2026-08-05T12:00:00Z', 'Asia/Tokyo'), mkEl(newYear, 'date')), 'Jan 1');
+  assert.equal(convert(loadAt('2026-08-05T12:00:00Z', 'America/New_York'), mkEl(newYear, 'date')), 'Dec 31, 2025');
 });
 
 // Counts Intl.DateTimeFormat constructions. Shadows the context's own
@@ -231,9 +269,10 @@ test('dates are formatted in the interface language', () => {
 
 test('Today and Yesterday go through the translation catalog', () => {
   const catalog = { Today: 'Aujourd’hui', Yesterday: 'Hier' };
-  const ctx = loadLocalized('fr', { gettext: (msgid) => catalog[msgid] || msgid });
-  const now = new Date();
-  assert.equal(convert(ctx, mkEl(now.toISOString(), 'date')), 'Aujourd’hui');
-  const yesterday = new Date(now.getTime() - 86400000);
-  assert.equal(convert(ctx, mkEl(yesterday.toISOString(), 'date')), 'Hier');
+  const ctx = loadLocalized('fr', {
+    gettext: (msgid) => catalog[msgid] || msgid,
+    Date: frozenDate('2026-08-05T12:00:00Z'),
+  });
+  assert.equal(convert(ctx, mkEl('2026-08-05T12:00:00Z', 'date')), 'Aujourd’hui');
+  assert.equal(convert(ctx, mkEl('2026-08-04T12:00:00Z', 'date')), 'Hier');
 });

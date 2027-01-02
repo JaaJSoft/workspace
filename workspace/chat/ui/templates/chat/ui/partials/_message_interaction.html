@@ -6,6 +6,28 @@
     {# djlint:on #}
   {% endif %}
 {% endwith %}
+{% with preview=msg.interaction.payload.preview %}
+  {% if preview %}
+    {# What a yes approves, whole: nothing of it is cut or folded away. #}
+    <div
+      class="mt-2 {% if not embedded %}max-w-144{% endif %} rounded-lg border border-base-content/15 text-sm"
+    >
+      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-3 py-2">
+        {% for detail in preview.details %}
+          <dt class="text-base-content/60">{{ detail.label }}</dt>
+          <dd class="min-w-0 wrap-break-word">
+            {{ detail.value }}
+          </dd>
+        {% endfor %}
+      </dl>
+      {% if preview.text %}
+        {# djlint:off #}
+        <p class="border-t border-base-content/15 px-3 py-2 whitespace-pre-wrap wrap-break-word">{{ preview.text }}</p>
+        {# djlint:on #}
+      {% endif %}
+    </div>
+  {% endif %}
+{% endwith %}
 {% if not msg.interaction.interacted_at %}
   <div
     class="mt-3 flex flex-col gap-1.5"

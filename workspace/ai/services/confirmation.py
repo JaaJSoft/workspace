@@ -31,6 +31,7 @@ import uuid
 
 from django.core.cache import cache
 
+from workspace.ai.tool_registry import ToolError, asked_first
 from workspace.common.uuids import uuid_v7_or_v4
 
 CONFIRM_OPTIONS = ["Yes, go ahead", "No, cancel"]
@@ -60,7 +61,7 @@ def request_confirmation(context, question):
     # model to await an answer to a prompt nobody was shown invites it to
     # read the reply as approval of the wrong action.
     asked = context["question"]["question"]
-    return (
+    return asked_first(
         "Nothing has been changed yet — the user was asked to confirm: "
         f"{asked} Once they agree, repeat this exact call with "
         "confirm=true. If they decline, do not call it again."
@@ -72,7 +73,14 @@ def _pending_key(action, token):
 
 
 def request_bound_confirmation(
-    context, question, action, user, conversation_id, payload, options=None
+    context,
+    question,
+    action,
+    user,
+    conversation_id,
+    payload,
+    options=None,
+    preview=None,
 ):
     """Halt the round and pin *payload* to a single-use confirmation token.
 
@@ -82,17 +90,24 @@ def request_bound_confirmation(
     its uuid is set in ``context["question_uuid"]`` for the interaction the
     reply is posted with. The first of *options* is the one that approves.
 
-    Returns ``(token, blocked)``. ``blocked`` is a tool result to return
-    as-is when another question already holds the round: nothing is stored
-    in that case, because a token for a prompt nobody was shown is worse
-    than no token — the user's answer to the other question would look like
-    approval of this one.
+    *preview* is what the user approves, drawn between the question and its
+    options: ``{"details": [{"label", "value"}, ...], "text": "..."}``. What
+    the write will do and the question does not say belongs there, since
+    nobody opens a collapsed tool row before answering.
+
+    Returns the token, for the result of a call that asked first
+    (``asked_first``). Raises ``ToolError`` when another question already
+    holds the round: nothing is stored in that case, because a token for a
+    prompt nobody was shown is worse than no token — the user's answer to
+    the other question would look like approval of this one.
     """
     proposed = {"question": question, "options": list(options or CONFIRM_OPTIONS)}
+    if preview:
+        proposed["preview"] = preview
     context.setdefault("question", proposed)
     context["stop_after_round"] = True
     if context["question"] is not proposed:
-        return None, (
+        raise ToolError(
             "Another question is already waiting for the user's answer: "
             f"{context['question']['question']} Nothing was prepared for this "
             "call — make it again once they have replied."
@@ -111,7 +126,7 @@ def request_bound_confirmation(
         },
         PENDING_TTL,
     )
-    return token, None
+    return token
 
 
 def consume_bound_confirmation(action, user, conversation_id, token):

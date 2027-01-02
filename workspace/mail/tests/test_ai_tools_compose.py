@@ -7,8 +7,9 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import OperationalError
 from django.test import SimpleTestCase, TestCase
-from django.utils import timezone
+from django.utils import timezone, translation
 from pydantic import ValidationError
 
 from workspace.ai.models import BotProfile
@@ -17,7 +18,7 @@ from workspace.ai.services.confirmation import (
     consume_bound_confirmation,
     request_bound_confirmation,
 )
-from workspace.ai.tests.agents import tool_context
+from workspace.ai.tests.agents import asked_text, tool_context
 from workspace.ai.tests.confirmations import answer
 from workspace.ai.tool_registry import ToolError
 from workspace.mail import tasks as mail_tasks
@@ -160,33 +161,47 @@ class DraftEmailTests(MailComposeToolsTestCase):
         self.assertIn(b"Bcc: hidden@example.com", raw)
 
     def test_rejects_a_recipient_that_is_not_an_address(self):
-        result = self._call(
-            self.tools.draft_email,
-            DraftEmailParams(to=["Alice"], subject="Lunch", body="Friday?"),
-        )
-        self.assertIn("not a usable email address", result)
+        for addresses in (
+            {"to": ["Alice"]},
+            {"to": ["alice@example.com"], "cc": ["Bob"]},
+            {"to": ["alice@example.com"], "bcc": ["Bob"]},
+        ):
+            with (
+                self.subTest(addresses),
+                self.assertRaisesMessage(ToolError, "not a usable email address"),
+            ):
+                self._call(
+                    self.tools.draft_email,
+                    DraftEmailParams(subject="Lunch", body="Friday?", **addresses),
+                )
         self.assertFalse(MailDraft.objects.exists())
 
     def test_missing_drafts_folder_is_reported(self):
         self.drafts.delete()
-        result = self._call(
-            self.tools.draft_email,
-            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
-        )
-        self.assertIn("no Drafts folder", result)
+        with self.assertRaisesMessage(ToolError, "no Drafts folder"):
+            self._call(
+                self.tools.draft_email,
+                DraftEmailParams(
+                    to=["alice@example.com"], subject="Lunch", body="Friday?"
+                ),
+            )
 
     def test_a_draft_the_server_refuses_is_reported_unsaved(self):
         """The tool waits on the server: it must not tell the model a draft
         is in Drafts when it never got there."""
         self.server.fail("append")
 
-        result = self._call(
-            self.tools.draft_email,
-            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
-        )
+        with self.assertRaises(ToolError) as caught:
+            self._call(
+                self.tools.draft_email,
+                DraftEmailParams(
+                    to=["alice@example.com"], subject="Lunch", body="Friday?"
+                ),
+            )
 
         self.assertEqual(
-            result, "The mail server refused the draft. Nothing was saved."
+            caught.exception.reason,
+            "The mail server refused the draft. Nothing was saved.",
         )
         self.assertFalse(MailDraft.objects.exists())
 
@@ -245,12 +260,15 @@ class DraftEmailTests(MailComposeToolsTestCase):
             smtp_host="smtp.example.com",
             username="other@example.com",
         )
-        result = self._call(
-            self.tools.draft_email,
-            DraftEmailParams(to=["alice@example.com"], subject="Lunch", body="Friday?"),
-        )
-        self.assertIn("account argument is required", result)
-        self.assertIn("other@example.com", result)
+        with self.assertRaises(ToolError) as caught:
+            self._call(
+                self.tools.draft_email,
+                DraftEmailParams(
+                    to=["alice@example.com"], subject="Lunch", body="Friday?"
+                ),
+            )
+        self.assertIn("account argument is required", caught.exception.reason)
+        self.assertIn("other@example.com", caught.exception.reason)
         self.assertFalse(MailDraft.objects.exists())
 
     def test_named_account_is_honoured(self):
@@ -340,6 +358,17 @@ class ReplyToEmailTests(MailComposeToolsTestCase):
         )
         self.assertIn(b"To: support@example.com\r\n", self._raw())
 
+    def test_a_message_with_no_one_to_answer_fails_the_call(self):
+        self.parent.from_email = "me@example.com"
+        self.parent.to_addresses = []
+        self.parent.save(update_fields=["from_email", "to_addresses"])
+        with self.assertRaisesMessage(ToolError, "no one to answer"):
+            self._call(
+                self.tools.reply_to_email,
+                ReplyToEmailParams(uuid=self.parent.uuid, body="Hi"),
+            )
+        self.assertFalse(MailDraft.objects.exists())
+
     def test_another_users_message_is_not_reachable(self):
         stranger = User.objects.create_user(username="stranger", password="pw")
         other_account = MailAccount.objects.create(
@@ -390,21 +419,22 @@ class SendEmailTests(MailComposeToolsTestCase):
             "body": "Hello",
             **params,
         }
-        token = json.loads(self._send(SendEmailParams(**params), bot, context))[
-            "confirmation_token"
-        ]
+        returned = self._send(SendEmailParams(**params), bot, context)
+        token = json.loads(asked_text(returned))["confirmation_token"]
         answer(context, self.user, option_index)
         return token
 
     def test_a_bot_without_the_capability_cannot_send(self):
         context = {}
-        with patch("workspace.mail.services.smtp.send_email") as smtp:
-            result = self._send(
+        with (
+            patch("workspace.mail.services.smtp.send_email") as smtp,
+            self.assertRaisesMessage(ToolError, "not allowed to send email"),
+        ):
+            self._send(
                 SendEmailParams(to=["alice@example.com"], subject="Hi", body="Hello"),
                 self._bot(can_send_email=False),
                 context,
             )
-        self.assertIn("not allowed to send email", result)
         self.assertNotIn("stop_after_round", context)
         smtp.assert_not_called()
 
@@ -417,10 +447,9 @@ class SendEmailTests(MailComposeToolsTestCase):
                 context,
             )
 
-        payload = json.loads(result)
+        payload = json.loads(asked_text(result))
         self.assertEqual(payload["status"], "awaiting confirmation")
         self.assertTrue(context["stop_after_round"])
-        self.assertIn("alice@example.com", context["question"]["question"])
         self.assertGreaterEqual(len(context["question"]["options"]), 2)
         smtp.assert_not_called()
         answer(context, self.user)
@@ -429,6 +458,72 @@ class SendEmailTests(MailComposeToolsTestCase):
         )
         self.assertEqual(pinned["to"], ["alice@example.com"])
         self.assertEqual(pinned["subject"], "Hi")
+
+    def _preview(self, **params):
+        """What the question of a first call shows, its details by label."""
+        context = {}
+        self._send(SendEmailParams(**params), self._bot(can_send_email=True), context)
+        preview = context["question"]["preview"]
+        details = {row["label"]: row["value"] for row in preview["details"]}
+        return details, preview["text"]
+
+    def test_the_question_shows_everything_that_would_go_out(self):
+        # Instructions planted in an email can have the model add a hidden
+        # recipient: the user must see it before saying yes.
+        details, text = self._preview(
+            to=["alice@example.com", "bob@example.com"],
+            cc=["carol@example.com"],
+            bcc=["mallory@example.com"],
+            subject="Hi",
+            body="Hello\n\nsee you",
+        )
+        self.assertEqual(
+            details,
+            {
+                "From": "me@example.com",
+                "To": "alice@example.com, bob@example.com",
+                "Cc": "carol@example.com",
+                "Bcc": "mallory@example.com",
+                "Subject": "Hi",
+            },
+        )
+        self.assertEqual(text, "Hello\n\nsee you")
+
+    def test_the_question_says_what_the_email_lacks(self):
+        details, text = self._preview(to=["alice@example.com"])
+        self.assertEqual(
+            details,
+            {
+                "From": "me@example.com",
+                "To": "alice@example.com",
+                "Subject": "(no subject)",
+            },
+        )
+        self.assertEqual(text, "(no text)")
+
+    def test_the_question_is_asked_in_the_users_language(self):
+        with translation.override("fr"):
+            context = {}
+            self._send(
+                SendEmailParams(to=["alice@example.com"], bcc=["b@example.com"]),
+                self._bot(can_send_email=True),
+                context,
+            )
+        question = context["question"]
+        self.assertEqual(question["question"], "Envoyer cet e-mail ?")
+        self.assertEqual(question["options"][APPROVING_OPTION], "Oui, l’envoyer")
+        self.assertIn(
+            {"label": "Cci", "value": "b@example.com"}, question["preview"]["details"]
+        )
+
+    def _refused(self, token, bot, **options):
+        """The refusal of a confirming call, which must not reach SMTP."""
+        with (
+            patch("workspace.mail.services.smtp.send_email") as smtp,
+            self.assertRaisesMessage(ToolError, "cannot be used"),
+        ):
+            self._send(SendEmailParams(confirmation_token=token), bot, {}, **options)
+        smtp.assert_not_called()
 
     def test_confirmed_call_sends_what_the_user_was_shown(self):
         bot = self._bot(can_send_email=True)
@@ -476,10 +571,7 @@ class SendEmailTests(MailComposeToolsTestCase):
         ):
             self._send(SendEmailParams(confirmation_token=token), bot, {})
 
-        with patch("workspace.mail.services.smtp.send_email") as smtp:
-            result = self._send(SendEmailParams(confirmation_token=token), bot, {})
-        self.assertIn("cannot be used", result)
-        smtp.assert_not_called()
+        self._refused(token, bot)
 
     def test_a_declined_question_sends_nothing(self):
         # A model that calls again with the token after "No" - following
@@ -487,28 +579,21 @@ class SendEmailTests(MailComposeToolsTestCase):
         bot = self._bot(can_send_email=True)
         for declining in (1, 2):
             token = self._asked(bot, option_index=declining)
-            with patch("workspace.mail.services.smtp.send_email") as smtp:
-                result = self._send(SendEmailParams(confirmation_token=token), bot, {})
-            self.assertIn("cannot be used", result)
-            smtp.assert_not_called()
+            self._refused(token, bot)
 
     def test_an_unanswered_question_sends_nothing(self):
         bot = self._bot(can_send_email=True)
-        token = json.loads(
-            self._send(
-                SendEmailParams(to=["alice@example.com"], subject="Hi", body="Hello"),
-                bot,
-                {},
-            )
-        )["confirmation_token"]
-        with patch("workspace.mail.services.smtp.send_email") as smtp:
-            result = self._send(SendEmailParams(confirmation_token=token), bot, {})
-        self.assertIn("cannot be used", result)
-        smtp.assert_not_called()
+        returned = self._send(
+            SendEmailParams(to=["alice@example.com"], subject="Hi", body="Hello"),
+            bot,
+            {},
+        )
+        token = json.loads(asked_text(returned))["confirmation_token"]
+        self._refused(token, bot)
 
     def test_a_token_belonging_to_someone_else_is_unknown(self):
         stranger = User.objects.create_user(username="stranger", password="pw")
-        token, _ = request_bound_confirmation(
+        token = request_bound_confirmation(
             {},
             "Send this?",
             action=SEND_ACTION,
@@ -516,63 +601,76 @@ class SendEmailTests(MailComposeToolsTestCase):
             conversation_id=self.CONVERSATION,
             payload={"account_id": str(self.account.uuid), "to": ["alice@x.test"]},
         )
-        with patch("workspace.mail.services.smtp.send_email") as smtp:
-            result = self._send(
-                SendEmailParams(confirmation_token=token),
-                self._bot(can_send_email=True),
-                {},
-            )
-        self.assertIn("cannot be used", result)
-        smtp.assert_not_called()
+        self._refused(token, self._bot(can_send_email=True))
 
     def test_a_token_cannot_be_carried_into_another_conversation(self):
         bot = self._bot(can_send_email=True)
         token = self._asked(bot)
 
-        with patch("workspace.mail.services.smtp.send_email") as smtp:
-            result = self._send(
-                SendEmailParams(confirmation_token=token),
-                bot,
-                {},
-                conversation_id="22222222-2222-2222-2222-222222222222",
-            )
-        self.assertIn("cannot be used", result)
-        smtp.assert_not_called()
+        self._refused(
+            token, bot, conversation_id="22222222-2222-2222-2222-222222222222"
+        )
 
-    def test_smtp_failure_is_reported_rather_than_raised(self):
+    def _failed_send(self, error):
+        """The failure of an approved send SMTP answers with *error*."""
         bot = self._bot(can_send_email=True)
         token = self._asked(bot)
-        with patch(
-            "workspace.mail.services.smtp.send_email",
-            side_effect=TimeoutError("timed out"),
+        with (
+            patch("workspace.mail.services.smtp.send_email", side_effect=error),
+            self.assertRaises(ToolError) as caught,
         ):
-            result = self._send(SendEmailParams(confirmation_token=token), bot, {})
-        self.assertIn("did not complete the send", result)
+            self._send(SendEmailParams(confirmation_token=token), bot, {})
+        return caught.exception
+
+    def test_an_smtp_failure_fails_the_call(self):
+        failure = self._failed_send(TimeoutError("timed out"))
+        self.assertIn("did not complete the send", failure.reason)
+        # The token is spent: the same call again would only be refused.
+        self.assertFalse(failure.retryable)
+        self.assertIn("without a token", failure.reason)
 
     def test_an_unconfirmed_send_is_not_reported_as_unsent(self):
+        failure = self._failed_send(DeliveryUnknown("no reply"))
+        self.assertIn("may or may not have been sent", failure.reason)
+        self.assertNotIn("Nothing was changed", failure.reason)
+        self.assertNotIn("without a token", failure.reason)
+        self.assertFalse(failure.retryable)
+
+    def test_a_database_error_after_the_send_is_not_reported_as_unsent(self):
         bot = self._bot(can_send_email=True)
         token = self._asked(bot)
-        with patch(
-            "workspace.mail.services.smtp.send_email",
-            side_effect=DeliveryUnknown("no reply"),
+        with (
+            patch("workspace.mail.services.smtp.send_email") as smtp,
+            patch(
+                "workspace.mail.services.sending._archive",
+                side_effect=OperationalError("database is locked"),
+            ),
+            self.assertRaises(ToolError) as caught,
         ):
-            result = self._send(SendEmailParams(confirmation_token=token), bot, {})
-        self.assertIn("may or may not have been sent", result)
-        self.assertNotIn("Nothing was changed", result)
+            # A bare mock would swallow what is raised inside its block.
+            smtp.return_value.__exit__.return_value = False
+            self._send(SendEmailParams(confirmation_token=token), bot, {})
+        smtp.assert_called_once()
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("may have gone through", caught.exception.reason)
+        self.assertNotIn("without a token", caught.exception.reason)
 
     def test_a_pending_question_defers_the_confirmation(self):
         # The round halts on the question the user can actually see, and
         # nothing is pinned: a token for a prompt nobody was shown would turn
         # their answer to the other question into approval of this send.
         context = {"question": {"question": "Something else?", "options": ["a", "b"]}}
-        with patch("workspace.mail.services.smtp.send_email") as smtp:
-            result = self._send(
+        with (
+            patch("workspace.mail.services.smtp.send_email") as smtp,
+            self.assertRaises(ToolError) as caught,
+        ):
+            self._send(
                 SendEmailParams(to=["alice@example.com"], subject="Hi", body="Hello"),
                 self._bot(can_send_email=True),
                 context,
             )
-        self.assertIn("Another question is already waiting", result)
-        self.assertIn("Something else?", result)
+        self.assertIn("Another question is already waiting", caught.exception.reason)
+        self.assertIn("Something else?", caught.exception.reason)
         self.assertEqual(context["question"]["question"], "Something else?")
         self.assertTrue(context["stop_after_round"])
         smtp.assert_not_called()

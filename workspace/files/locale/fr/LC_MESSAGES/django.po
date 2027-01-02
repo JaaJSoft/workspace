@@ -64,6 +64,10 @@ msgstr "Changer l’icône"
 msgid "Create shortcut"
 msgstr "Créer un raccourci"
 
+#: ai_tools.py
+msgid "Asked to rewrite a file"
+msgstr "Demande de réécriture"
+
 #: apps.py
 msgid "Store, organize and share files."
 msgstr "Stockez, organisez et partagez vos fichiers."

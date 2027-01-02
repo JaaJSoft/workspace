@@ -13,10 +13,11 @@ from workspace.ai.services.confirmation import (
     request_confirmation,
 )
 from workspace.ai.services.responses import post_bot_message
+from workspace.ai.tool_registry import ToolError
 from workspace.chat.models import Conversation, ConversationMember, MessageInteraction
 from workspace.chat.services.interactions import answer_question
 
-from .agents import reply
+from .agents import asked_text, reply
 from .confirmations import answer
 from .test_responses import _run
 
@@ -27,7 +28,7 @@ CONVERSATION = "11111111-1111-1111-1111-111111111111"
 class RequestConfirmationTests(SimpleTestCase):
     def test_asks_the_question_and_halts_the_loop(self):
         context = {}
-        result = request_confirmation(context, "Cancel the standup?")
+        result = asked_text(request_confirmation(context, "Cancel the standup?"))
 
         self.assertEqual(context["question"]["question"], "Cancel the standup?")
         self.assertEqual(context["question"]["options"], CONFIRM_OPTIONS)
@@ -37,7 +38,7 @@ class RequestConfirmationTests(SimpleTestCase):
     def test_first_question_of_a_round_wins(self):
         context = {}
         request_confirmation(context, "First?")
-        result = request_confirmation(context, "Second?")
+        result = asked_text(request_confirmation(context, "Second?"))
 
         self.assertEqual(context["question"]["question"], "First?")
         self.assertTrue(context["stop_after_round"])
@@ -75,7 +76,7 @@ class BoundConfirmationTests(TestCase):
     def _approved(self, **payload):
         """A token whose question the user answered with its approving option."""
         context = {}
-        token, _ = self._pin(context, **payload)
+        token = self._pin(context, **payload)
         answer(context, self.user)
         return token
 
@@ -84,9 +85,8 @@ class BoundConfirmationTests(TestCase):
 
     def test_pinning_halts_the_loop_and_returns_the_payload_once_approved(self):
         context = {}
-        token, blocked = self._pin(context, to="alice@example.test")
+        token = self._pin(context, to="alice@example.test")
 
-        self.assertIsNone(blocked)
         self.assertTrue(context["stop_after_round"])
         self.assertEqual(context["question"]["question"], "Send this?")
         answer(context, self.user)
@@ -96,7 +96,7 @@ class BoundConfirmationTests(TestCase):
         # The user ignored the question and wrote something else: the token
         # is in the model's tool history, and nothing said yes.
         context = {}
-        token, _ = self._pin(context)
+        token = self._pin(context)
 
         self.assertIsNone(self._redeem(token))
         answer(context, self.user)
@@ -104,14 +104,14 @@ class BoundConfirmationTests(TestCase):
 
     def test_a_declined_question_redeems_nothing(self):
         context = {}
-        token, _ = self._pin(context)
+        token = self._pin(context)
         answer(context, self.user, option_index=1)
 
         self.assertIsNone(self._redeem(token))
 
     def test_only_the_user_the_token_was_minted_for_can_approve_it(self):
         context = {}
-        token, _ = self._pin(context)
+        token = self._pin(context)
         someone_else = User.objects.create_user(username="member", password="pw")
         answer(context, someone_else)
 
@@ -183,10 +183,11 @@ class BoundConfirmationTests(TestCase):
 
     def test_nothing_is_pinned_when_another_question_holds_the_round(self):
         context = {"question": {"question": "First?", "options": ["a", "b"]}}
-        token, blocked = self._pin(context)
+        with self.assertRaises(ToolError) as caught:
+            self._pin(context)
 
-        self.assertIsNone(token)
-        self.assertIn("First?", blocked)
+        self.assertIn("First?", caught.exception.reason)
+        self.assertNotIn("question_uuid", context)
         # The round still halts - the other question is the one the user sees.
         self.assertTrue(context["stop_after_round"])
         self.assertEqual(context["question"]["question"], "First?")
@@ -207,6 +208,20 @@ class BoundConfirmationTests(TestCase):
         )
         self.assertNotEqual(context["question"]["options"], CONFIRM_OPTIONS)
 
+    def test_the_question_carries_the_preview_of_what_it_approves(self):
+        preview = {"details": [{"label": "To", "value": "a@x.test"}], "text": "Hi"}
+        context = {}
+        request_bound_confirmation(
+            context,
+            "Send this?",
+            action="test.write",
+            user=self.user,
+            conversation_id=CONVERSATION,
+            payload={},
+            preview=preview,
+        )
+        self.assertEqual(context["question"]["preview"], preview)
+
 
 class ConfirmationThroughTheChatTests(TestCase):
     """The question a token was minted for, posted and answered for real."""
@@ -225,7 +240,7 @@ class ConfirmationThroughTheChatTests(TestCase):
 
     def _ask(self):
         context = {}
-        token, _ = request_bound_confirmation(
+        token = request_bound_confirmation(
             context,
             "Send this?",
             action="test.write",

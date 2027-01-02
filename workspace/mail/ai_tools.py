@@ -4,8 +4,9 @@ Reading tools (`read_email`, `search_emails`) touch the local mirror only.
 Everything below them reaches the account's IMAP or SMTP server, inline: the
 tool loop streams to a waiting user, so each call is bounded by the socket
 timeouts of the connection layer (`IMAP_TIMEOUT`, `SMTP_TIMEOUT`) and any
-failure comes back as a sentence the model can relay rather than an
-exception that would break the stream.
+failure is raised as a `ToolError`, whose sentence the model can relay, rather
+than as an exception that would break the stream. So is a refusal: what a tool
+returns is shown to the user as done.
 
 Sending is the one action no later turn can undo, so it is gated twice: the
 bot needs `BotProfile.can_send_email`, and the message has to survive a
@@ -19,14 +20,23 @@ import logging
 import uuid as uuid_mod
 from typing import Literal
 
+from django.db import DatabaseError
+from django.utils.translation import gettext, gettext_lazy
 from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
+from pydantic_ai.messages import ToolReturn
 
 from workspace.ai.services.confirmation import (
     consume_bound_confirmation,
     request_bound_confirmation,
 )
-from workspace.ai.tool_registry import ToolDeps, ToolError, ToolProvider, tool
+from workspace.ai.tool_registry import (
+    ToolDeps,
+    ToolError,
+    ToolProvider,
+    asked_first,
+    tool,
+)
 from workspace.common.logging import scrub
 from workspace.mail.queries import reachable_message, user_accounts, user_labels
 
@@ -45,7 +55,7 @@ READ_MAX_CHARS = 20000
 
 
 def _resolve_account(user, hint):
-    """Return ``(account, error)`` for the identity a tool should act as.
+    """Return the account a tool should act as.
 
     A user with one active account never has to name it. With several,
     guessing which identity to write as is the one mistake that cannot be
@@ -53,34 +63,34 @@ def _resolve_account(user, hint):
     """
     accounts = list(user_accounts(user).filter(is_active=True).order_by("email"))
     if not accounts:
-        return None, "No active mail account is configured on this workspace."
+        raise ToolError("No active mail account is configured on this workspace.")
 
     hint = (hint or "").strip()
     if hint:
         for account in accounts:
             if str(account.uuid) == hint or account.email.casefold() == hint.casefold():
-                return account, None
-        return None, (
+                return account
+        raise ToolError(
             f'No active mail account matches "{hint}". '
             f"Available: {', '.join(account.email for account in accounts)}."
         )
 
     if len(accounts) > 1:
-        return None, (
+        raise ToolError(
             "Several mail accounts are configured, so the account argument is "
             "required: " + ", ".join(account.email for account in accounts) + "."
         )
-    return accounts[0], None
+    return accounts[0]
 
 
 def _resolve_folder(account, hint):
-    """Return ``(folder, error)`` for a folder named by UUID or by name."""
+    """Return the folder of *account* named by UUID or by name."""
     from workspace.mail.models import MailFolder
     from workspace.mail.queries import canonical_folder
 
     hint = (hint or "").strip()
     if not hint:
-        return None, "A folder is required."
+        raise ToolError("A folder is required.")
 
     folders = list(
         MailFolder.objects.filter(account=account)
@@ -92,15 +102,15 @@ def _resolve_folder(account, hint):
     # to the folder that now owns their mail.
     for folder in folders:
         if str(folder.uuid) == hint:
-            return canonical_folder(folder), None
+            return canonical_folder(folder)
     # Names are not: an alias is absent from list_folders, so its name is not
     # something the model was ever offered as a target.
     for folder in folders:
         if folder.alias_of_id:
             continue
         if hint.casefold() in (folder.display_name.casefold(), folder.name.casefold()):
-            return folder, None
-    return None, (
+            return folder
+    raise ToolError(
         f'No folder named "{hint}" on {account.email}. '
         f"Call list_folders to see what exists."
     )
@@ -109,9 +119,9 @@ def _resolve_folder(account, hint):
 def _clean_addresses(values):
     """Strip, drop blanks, dedupe case-insensitively, reject non-addresses.
 
-    Returns ``(addresses, error)``. The check is deliberately shallow - a
-    local IMAP APPEND is not the place to re-litigate RFC 5322 - but it
-    catches the model handing over a display name or a sentence.
+    The check is deliberately shallow - a local IMAP APPEND is not the place
+    to re-litigate RFC 5322 - but it catches the model handing over a display
+    name or a sentence.
     """
     cleaned = {}
     for value in values or []:
@@ -119,36 +129,84 @@ def _clean_addresses(values):
         if not address:
             continue
         if "@" not in address or " " in address:
-            return None, f'"{address}" is not a usable email address.'
+            raise ToolError(f'"{address}" is not a usable email address.')
         cleaned.setdefault(address.casefold(), address)
-    return list(cleaned.values()), None
+    return list(cleaned.values())
+
+
+def _clean_recipients(args):
+    """The ``(to, cc, bcc)`` of a message to write, with someone to write to."""
+    to = _clean_addresses(args.to)
+    if not to:
+        raise ToolError("At least one recipient is required.")
+    return to, _clean_addresses(args.cc), _clean_addresses(args.bcc)
+
+
+def _send_preview(account, to, cc, bcc, subject, body):
+    """All of an email about to be sent, as the user approves it.
+
+    Every recipient is in it: one added by instructions the model read in
+    somebody's email must be seen before the yes, not after.
+    """
+    details = [
+        (gettext("From"), account.email),
+        (gettext("To"), ", ".join(to)),
+        (gettext("Cc"), ", ".join(cc)),
+        (gettext("Bcc"), ", ".join(bcc)),
+        (gettext("Subject"), subject or gettext("(no subject)")),
+    ]
+    return {
+        "details": [
+            {"label": label, "value": value} for label, value in details if value
+        ],
+        "text": body if body.strip() else gettext("(no text)"),
+    }
 
 
 def _run_remote(action, fn, *args, **kwargs):
-    """Run one IMAP/SMTP call, turning a failure into a readable message.
+    """Run one IMAP/SMTP call, turning a failure into a readable ``ToolError``.
 
-    Returns ``(result, error)``. Nothing raises out of here: the tool loop
-    is streaming, and an exception would end the response instead of
-    telling the user what did not happen.
+    Nothing else raises out of here: the tool loop is streaming, and any other
+    exception would end the response instead of telling the user what did not
+    happen.
     """
+    from workspace.mail.services.imap_messages import MoveUnconfirmed
     from workspace.mail.services.smtp import DeliveryUnknown
 
     try:
-        return fn(*args, **kwargs), None
+        return fn(*args, **kwargs)
     except DeliveryUnknown as exc:
         logger.warning("Unconfirmed %s: %s", scrub(action), scrub(str(exc)))
-        return None, (
+        raise ToolError(
             "The mail server took the message and dropped the connection before "
             "confirming it: it may or may not have been sent. Tell the user so, "
             "and do not send it again unless they ask for it knowing that the "
             "recipients may get it twice."
-        )
+        ) from None
+    except MoveUnconfirmed as exc:
+        logger.warning("Unconfirmed %s: %s", scrub(action), scrub(str(exc)))
+        raise ToolError(
+            "The mail server broke off in the middle of the move: the email may "
+            "be in its old folder, in the new one or in both. Tell the user so, "
+            "and do not move it again unless they ask for it knowing that it "
+            "may end up there twice."
+        ) from None
+    except DatabaseError as exc:
+        # The rows are written once the server has answered: what was asked of
+        # it is most likely done, and doing it again would do it twice.
+        logger.warning("Unrecorded %s: %s", scrub(action), scrub(str(exc)))
+        raise ToolError(
+            f"The {action} may have gone through on the mail server, but it "
+            "could not be recorded here. Tell the user so, and do not do it "
+            "again unless they ask for it once they have checked their mailbox."
+        ) from None
     except Exception as exc:
         logger.warning("Mail tool could not %s: %s", scrub(action), scrub(str(exc)))
-        return None, (
+        raise ToolError(
             f"The mail server did not complete the {action} — it may be "
-            "unreachable or too slow to answer. Nothing was changed."
-        )
+            "unreachable or too slow to answer. Nothing was changed.",
+            retryable=True,
+        ) from None
 
 
 class ReadEmailParams(BaseModel):
@@ -434,7 +492,7 @@ Use read_email with the returned UUID to get the full content."""
 
         folder = drafts.drafts_folder(account)
         if folder is None:
-            return (
+            raise ToolError(
                 f"{account.email} has no Drafts folder, so there is nowhere to "
                 "put this message. Nothing was saved."
             )
@@ -461,7 +519,7 @@ Use read_email with the returned UUID to get the full content."""
             # the content is still in the conversation, for the model to retry.
             failure = draft.get_failure_display() or "The draft was not stored."
             draft.delete()
-            return f"{failure} Nothing was saved."
+            raise ToolError(f"{failure} Nothing was saved.")
         # None when the folder's sync failed after the copy landed: it shows
         # up with the next one.
         copy = draft.copy
@@ -490,21 +548,8 @@ Nothing is sent: the user opens the draft in the mail app, edits it if needed, a
 Prefer this over send_email whenever the user asks you to write, prepare or draft a message. \
 Use reply_to_email instead when answering an existing message, so the reply threads properly."""
         user = ctx.deps.user
-        account, error = _resolve_account(user, args.account)
-        if error:
-            return error
-
-        to, error = _clean_addresses(args.to)
-        if error:
-            return error
-        if not to:
-            return "At least one recipient is required."
-        cc, error = _clean_addresses(args.cc)
-        if error:
-            return error
-        bcc, error = _clean_addresses(args.bcc)
-        if error:
-            return error
+        account = _resolve_account(user, args.account)
+        to, cc, bcc = _clean_recipients(args)
 
         return self._save_draft(
             account,
@@ -541,7 +586,7 @@ Call read_email first when you need the content you are answering."""
             body=args.body,
         )
         if not reply.to:
-            return (
+            raise ToolError(
                 "That message has no one to answer: it was sent from this "
                 "account itself, to no one else. Use draft_email to write a "
                 "new message."
@@ -560,9 +605,12 @@ Call read_email first when you need the content you are answering."""
         badge_icon="📤",
         badge_label="Sent an email",
         badge_running_label="Sending an email",
+        badge_asked_label=gettext_lazy("Asked to send an email"),
         detail_key="subject",
     )
-    def send_email(self, ctx: RunContext[ToolDeps], args: SendEmailParams) -> str:
+    def send_email(
+        self, ctx: RunContext[ToolDeps], args: SendEmailParams
+    ) -> str | ToolReturn:
         """Send an email immediately, in two steps. Call it first with the message and no \
 confirmation_token: the user is shown exactly what would go out and asked to approve it. \
 Once they agree, call it again passing back the token you were given — the message that gets \
@@ -577,7 +625,7 @@ and a sent email cannot be recalled."""
         )
         profile = getattr(bot, "bot_profile", None)
         if not (profile and profile.can_send_email):
-            return (
+            raise ToolError(
                 "This assistant is not allowed to send email. Use draft_email "
                 "or reply_to_email instead: the message lands in the user's "
                 "Drafts folder and they send it themselves."
@@ -587,30 +635,14 @@ and a sent email cannot be recalled."""
         if token:
             return self._send_confirmed(user, conversation_id, token)
 
-        account, error = _resolve_account(user, args.account)
-        if error:
-            return error
-
-        to, error = _clean_addresses(args.to)
-        if error:
-            return error
-        if not to:
-            return "At least one recipient is required."
-        cc, error = _clean_addresses(args.cc)
-        if error:
-            return error
-        bcc, error = _clean_addresses(args.bcc)
-        if error:
-            return error
+        account = _resolve_account(user, args.account)
+        to, cc, bcc = _clean_recipients(args)
 
         subject = args.subject.strip()
         body = args.body
-        token, blocked = request_bound_confirmation(
+        token = request_bound_confirmation(
             context,
-            (
-                f"Send this email to {', '.join(to)}?\n"
-                f"Subject: {subject or '(no subject)'}"
-            ),
+            gettext("Send this email?"),
             action=SEND_ACTION,
             user=user,
             conversation_id=conversation_id,
@@ -622,27 +654,32 @@ and a sent email cannot be recalled."""
                 "subject": subject,
                 "body": body,
             },
-            options=["Yes, send it", "No, keep it as a draft", "No, cancel"],
+            options=[
+                gettext("Yes, send it"),
+                gettext("No, keep it as a draft"),
+                gettext("No, cancel"),
+            ],
+            preview=_send_preview(account, to, cc, bcc, subject, body),
         )
-        if blocked:
-            return blocked
-        return json.dumps(
-            {
-                "status": "awaiting confirmation",
-                "confirmation_token": token,
-                "from": account.email,
-                "to": to,
-                "cc": cc,
-                "bcc": bcc,
-                "subject": subject or "(no subject)",
-                "body": body,
-                "note": (
-                    "Nothing has been sent. The user has been shown this "
-                    "message; call send_email again with confirmation_token "
-                    "only if they agree to send it."
-                ),
-            },
-            ensure_ascii=False,
+        return asked_first(
+            json.dumps(
+                {
+                    "status": "awaiting confirmation",
+                    "confirmation_token": token,
+                    "from": account.email,
+                    "to": to,
+                    "cc": cc,
+                    "bcc": bcc,
+                    "subject": subject or "(no subject)",
+                    "body": body,
+                    "note": (
+                        "Nothing has been sent. The user has been shown this "
+                        "message; call send_email again with confirmation_token "
+                        "only if they agree to send it."
+                    ),
+                },
+                ensure_ascii=False,
+            )
         )
 
     def _send_confirmed(self, user, conversation_id, token):
@@ -656,31 +693,35 @@ and a sent email cannot be recalled."""
 
         pending = consume_bound_confirmation(SEND_ACTION, user, conversation_id, token)
         if pending is None:
-            return (
+            raise ToolError(
                 "That confirmation cannot be used: the user did not pick the "
                 "option that approves it, or it expired or was already used. "
                 "Nothing was sent. If they want it sent, call send_email again "
                 "without a token to show them the message afresh."
             )
 
-        account, error = _resolve_account(user, pending["account_id"])
-        if error:
-            return error
-
-        delivery, error = _run_remote(
-            "send",
-            deliver_email,
-            account=account,
-            to=pending["to"],
-            subject=pending["subject"],
-            body_text=pending["body"],
-            cc=pending["cc"],
-            # Bcc stays in the SMTP envelope: deliver_email is the one that
-            # knows which of the two serializations carries the header.
-            bcc=pending["bcc"],
-        )
-        if error:
-            return error
+        account = _resolve_account(user, pending["account_id"])
+        try:
+            delivery = _run_remote(
+                "send",
+                deliver_email,
+                account=account,
+                to=pending["to"],
+                subject=pending["subject"],
+                body_text=pending["body"],
+                cc=pending["cc"],
+                # Bcc stays in the SMTP envelope: deliver_email is the one that
+                # knows which of the two serializations carries the header.
+                bcc=pending["bcc"],
+            )
+        except ToolError as error:
+            if not error.retryable:
+                raise
+            # The token is spent: the same call would be refused, not retried.
+            raise ToolError(
+                f"{error.reason} To try again, call send_email without a token "
+                "to show the user the message afresh."
+            ) from None
 
         return json.dumps(
             {
@@ -719,9 +760,7 @@ between providers, so a folder name you guessed is a call that fails."""
         user = ctx.deps.user
         from workspace.mail.models import MailFolder
 
-        account, error = _resolve_account(user, args.account)
-        if error:
-            return error
+        account = _resolve_account(user, args.account)
 
         folders = (
             MailFolder.objects.filter(account=account, alias_of__isnull=True)
@@ -805,9 +844,7 @@ To throw a message away, use delete_email instead."""
         if not message:
             raise ToolError("Email not found or access denied.")
 
-        target, error = _resolve_folder(message.account, args.folder)
-        if error:
-            raise ToolError(error)
+        target = _resolve_folder(message.account, args.folder)
         return self._move(message, target)
 
     @tool(
@@ -846,9 +883,7 @@ the user wants a message gone."""
         if canonical_folder_id(message.folder) == target.pk:
             return f'"{subject}" is already in {target.display_name}.'
 
-        _, error = _run_remote("move", move_to_folder, message, target)
-        if error:
-            return error
+        _run_remote("move", move_to_folder, message, target)
         return f'"{subject}" moved to {target.display_name}.'
 
     @tool(

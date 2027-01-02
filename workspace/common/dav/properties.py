@@ -84,13 +84,16 @@ def failed_dependency(response, tags):
 
 
 def parse_sync_token(token, prefix, current_revision):
-    """The revision a client's sync token names; 0 for an initial sync.
+    """The revision a client's sync token names; None for an initial sync.
+
+    Revision 0 is a real one: a collection nothing has changed in since its
+    changes are tracked hands it out, and its client is owed what comes next.
 
     A token this server never issued - another prefix, or a revision ahead
     of *current_revision* - is the ``valid-sync-token`` precondition failing.
     """
     if not token:
-        return 0
+        return None
     revision = token.removeprefix(prefix)
     if revision == token or not revision.isdigit() or int(revision) > current_revision:
         raise DavError(403, _d("valid-sync-token"))

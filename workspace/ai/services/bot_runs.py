@@ -44,7 +44,12 @@ from workspace.ai.services.stream_steps import (
     notify_tool_step_done,
     step_recipients,
 )
-from workspace.ai.tool_registry import ToolDeps, tool_registry
+from workspace.ai.tool_registry import (
+    ToolDeps,
+    ToolOutcome,
+    returned_outcome,
+    tool_registry,
+)
 from workspace.common.logging import scrub
 
 logger = logging.getLogger(__name__)
@@ -219,14 +224,15 @@ class BotLoop(AbstractCapability[ToolDeps]):
                 ctx.cancel()
                 raise ToolFailed("Not executed: the reply was cancelled.")
             await sync_to_async(self._announce)(call)
-            status = "error"
+            outcome = ToolOutcome.FAILED
             try:
                 result = await handler(args)
-                status = "ok"
+                outcome = returned_outcome(result)
                 return result
             finally:
+                status = "error" if outcome is ToolOutcome.FAILED else "ok"
                 AI_TOOL_CALLS.labels(tool=call.tool_name, status=status).inc()
-                await sync_to_async(self._announce_done)(call)
+                await sync_to_async(self._announce_done)(call, outcome)
 
     def count_unreached(self, results):
         """Count the calls of the round the library answered by itself.
@@ -254,8 +260,8 @@ class BotLoop(AbstractCapability[ToolDeps]):
     def _announce(self, call):
         self._show(notify_tool_step, call)
 
-    def _announce_done(self, call):
-        self._show(notify_tool_step_done, call)
+    def _announce_done(self, call, outcome):
+        self._show(notify_tool_step_done, call, outcome)
 
     def _show(self, notify, *what):
         # Watching only: by the time a step cannot be shown the tool may
@@ -274,7 +280,8 @@ def tool_rounds(messages: list[ModelMessage]) -> list[dict]:
 
     One entry per reply that called tools: what the model said, its
     reasoning, the calls and what each came back with, cut to
-    ``AI_TOOL_RESULT_STORE_MAX_CHARS``. The chat's timeline is drawn from
+    ``AI_TOOL_RESULT_STORE_MAX_CHARS``. A call that failed, or asked the user
+    instead of acting, carries its ``outcome``. The chat's timeline is drawn from
     it, and the next turn's history rebuilt from it.
     """
     rounds = []
@@ -318,7 +325,9 @@ def tool_rounds(messages: list[ModelMessage]) -> list[dict]:
                 ),
             }
             if part.outcome in ERROR_OUTCOMES:
-                result["outcome"] = "failed"
+                result["outcome"] = ToolOutcome.FAILED.value
+            elif returned_outcome(part) is ToolOutcome.ASKED:
+                result["outcome"] = ToolOutcome.ASKED.value
             rounds[-1]["results"].append(result)
     return rounds
 

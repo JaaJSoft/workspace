@@ -89,6 +89,18 @@ class MultistatusTests(SimpleTestCase):
             second.findtext(qname(DAV, "status")), "HTTP/1.1 404 Not Found"
         )
 
+    def test_no_property_at_all_is_an_empty_200(self):
+        ms = Multistatus()
+        response = ms.add_propstat("/dav/")
+        propstat = response.find(qname(DAV, "propstat"))
+        self.assertEqual(len(propstat.find(qname(DAV, "prop"))), 0)
+        self.assertEqual(propstat.findtext(qname(DAV, "status")), "HTTP/1.1 200 OK")
+
+    def test_refused_properties_come_without_a_200(self):
+        response = Multistatus().add_propstat("/dav/", forbidden=["{urn:x}color"])
+        statuses = [s.text for s in response.iter(qname(DAV, "status"))]
+        self.assertEqual(statuses, ["HTTP/1.1 403 Forbidden"])
+
     def test_error_names_its_precondition(self):
         response = DavError(403, qname(DAV, "valid-sync-token")).response()
         self.assertEqual(response.status_code, 403)

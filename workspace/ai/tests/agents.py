@@ -38,8 +38,11 @@ from workspace.ai.services.bot_runs import run_bot
 from workspace.ai.tool_registry import (
     ToolDeps,
     ToolError,
+    ToolOutcome,
     ToolProvider,
     ToolRegistry,
+    asked_first,
+    returned_outcome,
     tool,
     tool_registry,
 )
@@ -177,6 +180,15 @@ def run_tool(name, arguments=None, *, registry=tool_registry, **deps):
     return async_to_sync(call_it)()
 
 
+def asked_text(returned) -> str:
+    """What the model reads of a call that asked the user before acting.
+
+    Fails on any other return: shown to the user, it would read as done.
+    """
+    assert returned_outcome(returned) is ToolOutcome.ASKED, returned
+    return returned.return_value
+
+
 class UrlParams(BaseModel):
     url: str = "https://a.test"
 
@@ -228,6 +240,12 @@ class RecordingTools(ToolProvider):
         """Ask the user something and wait."""
         ctx.deps.context["stop_after_round"] = True
         return self._run(ctx, "asked")
+
+    @tool(badge_label="Deleted", badge_asked_label="Asked to delete")
+    def confirm_first(self, ctx: RunContext[ToolDeps]) -> str | ToolReturn:
+        """Ask the user to confirm and wait."""
+        ctx.deps.context["stop_after_round"] = True
+        return asked_first(self._run(ctx, "awaiting confirmation"))
 
     @tool()
     def fail(self, ctx: RunContext[ToolDeps]) -> str:

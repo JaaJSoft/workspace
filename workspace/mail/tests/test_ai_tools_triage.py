@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import OperationalError
 from django.test import TestCase
 
 from workspace.ai.tests.agents import tool_context
@@ -271,6 +272,26 @@ class MoveEmailTests(MailTriageToolsTestCase):
             )
         self.assertFalse(caught.exception.retryable)
         self.assertIn("in both", caught.exception.reason)
+        self.assertNotIn("Nothing was changed", caught.exception.reason)
+
+    def test_a_move_the_database_did_not_record_is_not_reported_as_undone(self):
+        with (
+            patch(
+                "workspace.mail.services.imap_messages.move_message", return_value=900
+            ) as move,
+            patch(
+                "workspace.mail.services.triage.refresh_folders_counts_bulk",
+                side_effect=OperationalError("database is locked"),
+            ),
+            self.assertRaises(ToolError) as caught,
+        ):
+            self._call(
+                self.tools.move_email,
+                MoveEmailParams(uuid=self.message.uuid, folder="Archive"),
+            )
+        move.assert_called_once()
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("may have gone through", caught.exception.reason)
         self.assertNotIn("Nothing was changed", caught.exception.reason)
 
     def test_moving_to_the_current_folder_is_a_no_op(self):

@@ -20,6 +20,7 @@ import logging
 import uuid as uuid_mod
 from typing import Literal
 
+from django.db import DatabaseError
 from django.utils.translation import gettext, gettext_lazy
 from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
@@ -189,6 +190,15 @@ def _run_remote(action, fn, *args, **kwargs):
             "be in its old folder, in the new one or in both. Tell the user so, "
             "and do not move it again unless they ask for it knowing that it "
             "may end up there twice."
+        ) from None
+    except DatabaseError as exc:
+        # The rows are written once the server has answered: what was asked of
+        # it is most likely done, and doing it again would do it twice.
+        logger.warning("Unrecorded %s: %s", scrub(action), scrub(str(exc)))
+        raise ToolError(
+            f"The {action} may have gone through on the mail server, but it "
+            "could not be recorded here. Tell the user so, and do not do it "
+            "again unless they ask for it once they have checked their mailbox."
         ) from None
     except Exception as exc:
         logger.warning("Mail tool could not %s: %s", scrub(action), scrub(str(exc)))

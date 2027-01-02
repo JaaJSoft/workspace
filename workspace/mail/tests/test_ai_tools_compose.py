@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import OperationalError
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone, translation
 from pydantic import ValidationError
@@ -634,6 +635,25 @@ class SendEmailTests(MailComposeToolsTestCase):
         self.assertNotIn("Nothing was changed", failure.reason)
         self.assertNotIn("without a token", failure.reason)
         self.assertFalse(failure.retryable)
+
+    def test_a_database_error_after_the_send_is_not_reported_as_unsent(self):
+        bot = self._bot(can_send_email=True)
+        token = self._asked(bot)
+        with (
+            patch("workspace.mail.services.smtp.send_email") as smtp,
+            patch(
+                "workspace.mail.services.sending._archive",
+                side_effect=OperationalError("database is locked"),
+            ),
+            self.assertRaises(ToolError) as caught,
+        ):
+            # A bare mock would swallow what is raised inside its block.
+            smtp.return_value.__exit__.return_value = False
+            self._send(SendEmailParams(confirmation_token=token), bot, {})
+        smtp.assert_called_once()
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("may have gone through", caught.exception.reason)
+        self.assertNotIn("without a token", caught.exception.reason)
 
     def test_a_pending_question_defers_the_confirmation(self):
         # The round halts on the question the user can actually see, and

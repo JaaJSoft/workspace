@@ -64,10 +64,7 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
     },
 
     vaultIsDegraded: function (vault) {
-      return !!(
-        vault
-        && (vault.tampered || vault.unopenable || vault.unreadable || vault.unsupported)
-      );
+      return window.vaultReader.isDegraded(vault);
     },
 
     // Struck through: a vault nothing on this account can repair. One written
@@ -133,10 +130,15 @@ window.vaultSwitcherMixin = function vaultSwitcherMixin() {
     // Both favourite verbs come back: the registry answers what the caller may
     // do, not what the row is. Choosing between two exclusives from a flag the
     // client already holds is not a rule copied from the server.
+    //
+    // Nor is narrowing a degraded vault to its deletion: only this browser
+    // knows the row did not verify, and every other action re-signs it.
     vaultActionsFor: function (vault) {
       const actions = (vault && this.vaultActions[vault.uuid]) || [];
       const favorite = vault && vault.is_favorite;
+      const degraded = this.vaultIsDegraded(vault);
       return actions.filter(function (action) {
+        if (degraded) return action.id === 'delete';
         if (action.id === 'favorite') return !favorite;
         if (action.id === 'unfavorite') return !!favorite;
         return true;

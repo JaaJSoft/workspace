@@ -14,7 +14,8 @@ const AppDialog = {
     }
   },
 
-  confirm({ title = gettext('Confirm'), message = pgettext('confirm dialog', 'Are you sure?'), okLabel = gettext('OK'), cancelLabel = gettext('Cancel'), okClass = 'btn-primary', icon = '', iconClass = '' } = {}) {
+  // `signal` withdraws the question: aborting it closes the dialog and answers no.
+  confirm({ title = gettext('Confirm'), message = pgettext('confirm dialog', 'Are you sure?'), okLabel = gettext('OK'), cancelLabel = gettext('Cancel'), okClass = 'btn-primary', icon = '', iconClass = '', signal = null } = {}) {
     return new Promise((resolve) => {
       const dialog = document.getElementById('app-dialog-confirm');
       const iconEl = document.getElementById('app-dialog-confirm-icon');
@@ -34,6 +35,7 @@ const AppDialog = {
         okBtn.removeEventListener('click', onOk);
         dialog.removeEventListener('close', onClose);
         dialog.removeEventListener('keydown', onKeydown);
+        signal?.removeEventListener('abort', onAbort);
       };
 
       const onOk = () => {
@@ -44,6 +46,12 @@ const AppDialog = {
 
       const onClose = () => {
         cleanup();
+        resolve(false);
+      };
+
+      const onAbort = () => {
+        cleanup();
+        dialog.close();
         resolve(false);
       };
 
@@ -61,6 +69,7 @@ const AppDialog = {
       okBtn.addEventListener('click', onOk);
       dialog.addEventListener('close', onClose);
       dialog.addEventListener('keydown', onKeydown);
+      signal?.addEventListener('abort', onAbort);
       dialog.showModal();
       okBtn.focus();
     });

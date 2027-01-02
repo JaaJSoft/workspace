@@ -155,6 +155,7 @@ function browser(options = {}) {
       TextEncoder: globalThis.TextEncoder,
       TextDecoder: globalThis.TextDecoder,
       URLSearchParams: globalThis.URLSearchParams,
+      AbortController: globalThis.AbortController,
       document: jsonScripts({
         'vault-uuid': VAULT_UUID,
         'entry-types': [{ id: 'login', label: 'Login', icon: 'key-round', fields: [] }],
@@ -2416,6 +2417,76 @@ test('a dialog that says no stops the action', async () => {
   component.setView('trash');
   await component.runAction(TRASH_ACTIONS.delete_forever, component.entries[0]);
   assert.deepStrictEqual(Array.from(purged), []);
+});
+
+// A trash of one, its question left open until the test answers it.
+async function askedInTrash() {
+  const sent = [];
+  const questions = [];
+  const { component, ctx } = browser({
+    api: {
+      listTrash: async () => [trashed('e-1')],
+      fetchEntryActions: async () => ({ 'e-1': [TRASH_ACTIONS.delete_forever] }),
+      batchEntries: async (action, uuids) => { sent.push(...uuids); return null; },
+      emptyTrash: async (uuid) => { sent.push(uuid); return null; },
+    },
+  });
+  ctx.AppDialog = {
+    confirm: (options) => new Promise((resolve) => {
+      questions.push({ signal: options.signal, answer: resolve });
+    }),
+  };
+  component.init();
+  await component.load();
+  component.setView('trash');
+  return { component, ctx, sent, questions };
+}
+
+const DESTRUCTIONS = {
+  'one entry': (component) =>
+    component.runAction(TRASH_ACTIONS.delete_forever, component.entries[0]),
+  'the whole trash': (component) => component.emptyTrash(),
+};
+
+test('a lock withdraws the question, and a yes that still comes destroys nothing', async () => {
+  for (const [name, destroy] of Object.entries(DESTRUCTIONS)) {
+    const { component, sent, questions } = await askedInTrash();
+    const running = destroy(component);
+    assert.equal(questions[0].signal.aborted, false, name);
+
+    component.onLocked();
+    assert.equal(questions[0].signal.aborted, true, name);
+    // The session stub stays open, as after a second unlock: a yes from
+    // before the lock is worth nothing in the session that follows.
+    questions[0].answer(true);
+    await running;
+
+    assert.deepStrictEqual(sent, [], name);
+    assert.equal(component.error, '', name);
+  }
+});
+
+test('a question asked after an unlock is answered as usual', async () => {
+  const { component, sent, questions } = await askedInTrash();
+  component.onLocked();
+  await component.load();
+  component.setView('trash');
+
+  const running = component.emptyTrash();
+  questions[0].answer(true);
+  await running;
+
+  assert.deepStrictEqual(sent, [VAULT_UUID]);
+});
+
+test('without the dialog script nothing is destroyed, and the page says why', async () => {
+  for (const [name, destroy] of Object.entries(DESTRUCTIONS)) {
+    const { component, ctx, sent } = await askedInTrash();
+    delete ctx.AppDialog;
+    await destroy(component);
+    assert.deepStrictEqual(sent, [], name);
+    assert.match(component.error, /nothing was done/, name);
+  }
 });
 
 // --- a row that does not verify -------------------------------------------

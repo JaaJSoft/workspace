@@ -60,7 +60,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The preferences on a page holding one vault of the user's and one shared
 // with them, `count` entries of which are already past the chosen delay.
-function retention({ reply = { ok: true, status: 200 }, count = 0, confirms = true } = {}) {
+function retention({
+  reply = { ok: true, status: 200 }, count = 0, confirms = true, isUnlocked = () => true,
+} = {}) {
   const calls = [];
   const counted = [];
   const asked = [];
@@ -73,6 +75,7 @@ function retention({ reply = { ok: true, status: 200 }, count = 0, confirms = tr
       calls.push(JSON.parse(options.body).value);
       return Promise.resolve(reply);
     },
+    vaultSession: { isUnlocked },
     userTzDayKey: (date) => date.toISOString().slice(0, 10),
     vaultApi: {
       countTrashedBefore: (day, uuids) => {
@@ -118,6 +121,24 @@ test('a retention turned down is put back and never sent', async () => {
   assert.equal(prefs.prefs.trashRetentionDays, null);
   assert.equal(prefs.error, undefined);
   assert.equal(prefs.savingTrashRetention, false);
+});
+
+test('a lock while the victims are counted drops the choice without asking', async () => {
+  let unlocked = true;
+  let answerCount;
+  const { prefs, calls, counted, asked } = retention({
+    count: new Promise((resolve) => { answerCount = resolve; }),
+    isUnlocked: () => unlocked,
+  });
+  const updating = prefs.updateTrashRetention(7);
+  assert.equal(counted.length, 1);
+  unlocked = false;
+  answerCount(3);
+  await updating;
+
+  assert.equal(asked.length, 0);
+  assert.deepEqual(calls, []);
+  assert.equal(prefs.prefs.trashRetentionDays, null);
 });
 
 test('a retention whose victims cannot be counted is not turned on', async () => {

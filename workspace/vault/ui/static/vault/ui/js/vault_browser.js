@@ -124,6 +124,9 @@ window.vaultBrowser = (function () {
     // the store's own, and a spread copies the function rather than leaving a
     // way back to it.
     const store = window.vaultStore();
+    // Aborted by the lock, then replaced: withdraws the questions asked since
+    // the one before.
+    let untilLock = new AbortController();
 
     return {
       ...window.vaultUnlockMixin(),
@@ -319,6 +322,8 @@ window.vaultBrowser = (function () {
       },
 
       onLocked: function () {
+        untilLock.abort();
+        untilLock = new AbortController();
         this.migrationWarning = false;
         this.unlockedWithPrevious = false;
         this.migrationGeneration += 1;
@@ -464,7 +469,7 @@ window.vaultBrowser = (function () {
       // could have made it earlier.
       resolveLandingVault: function (vaults) {
         const openable = vaults.filter(function (vault) {
-          return !(vault.tampered || vault.unopenable || vault.unreadable || vault.unsupported);
+          return !window.vaultReader.isDegraded(vault);
         });
         if (!openable.length) return null;
         const remembered = String(devicePrefs.read(LAST_VAULT_KEY) || '');
@@ -1330,16 +1335,27 @@ window.vaultBrowser = (function () {
 
       // The bare global, not window.AppDialog: dialogs.js declares it with a
       // top-level `const`, which lives in the global lexical scope and never
-      // becomes a property of window. Reading it through window returns
-      // undefined, and this function would then answer yes to every question
-      // without asking one. Every other module calls it bare; so does this.
+      // becomes a property of window. Every other module calls it bare; so
+      // does this. Missing altogether, nothing can be asked and the answer is
+      // no: what comes through here destroys something.
       //
       // AppDialog.confirm takes an options object rather than a string, and
       // handing it one leaves every field on its default - the user is then
       // asked "Are you sure?" about an entry they are about to destroy.
-      confirm: function (message, options) {
-        if (typeof AppDialog === 'undefined') return Promise.resolve(true);
-        return AppDialog.confirm(Object.assign({ message: message }, options || {}));
+      //
+      // A yes is only worth something in the session it was asked in. The
+      // signal is read again after the answer because a lock can land between
+      // the click and this line.
+      confirm: async function (message, options) {
+        if (typeof AppDialog === 'undefined') {
+          this.error = gettext('The confirmation could not be shown, so nothing was done. Reload the page and try again.');
+          return false;
+        }
+        const signal = untilLock.signal;
+        const confirmed = await AppDialog.confirm(
+          Object.assign({ message: message, signal: signal }, options || {})
+        );
+        return confirmed && !signal.aborted;
       },
 
       // The one moment a secret is decrypted. It is opened, handed to the

@@ -89,6 +89,8 @@ window.vaultPrefsMixin = function vaultPrefsMixin() {
         owned.map((vault) => vault.uuid),
       );
       if (!count) return true;
+      // Locked while counting: the question would open over the unlock form.
+      if (!window.vaultSession.isUnlocked()) return false;
       return this.confirm(
         interpolate(
           ngettext(

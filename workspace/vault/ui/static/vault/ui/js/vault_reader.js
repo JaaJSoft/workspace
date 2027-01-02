@@ -221,6 +221,14 @@ window.vaultReader = (function () {
 
   return {
     readVault: readVault,
+    // Whether readVault gave the vault up: it then has an empty name and
+    // nothing vouches for its columns, so it is neither opened nor re-signed.
+    isDegraded: function (vault) {
+      return !!(
+        vault
+        && (vault.tampered || vault.unopenable || vault.unreadable || vault.unsupported)
+      );
+    },
     readEntries: function (session, vault, rows) {
       return readAll(rows, function (row) { return readEntry(session, vault, row); });
     },

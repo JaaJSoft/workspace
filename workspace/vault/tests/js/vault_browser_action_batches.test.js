@@ -36,6 +36,7 @@ function browser(options = {}) {
       TextEncoder: globalThis.TextEncoder,
       TextDecoder: globalThis.TextDecoder,
       URLSearchParams: globalThis.URLSearchParams,
+      AbortController: globalThis.AbortController,
       document: {
         getElementById: (id) =>
           id === 'vault-uuid' ? { textContent: JSON.stringify(VAULT_UUID) } : null,

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: workspace\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 16:26+0000\n"
+"POT-Creation-Date: 2027-01-01 20:14+0000\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -207,6 +207,14 @@ msgstr ""
 msgid "Some entries could not be changed. The list above is up to date."
 msgstr ""
 "Certains éléments n’ont pas pu être modifiés. La liste affichée est à jour."
+
+#: ui/static/vault/ui/js/vault_browser.js
+msgid ""
+"The confirmation could not be shown, so nothing was done. Reload the page "
+"and try again."
+msgstr ""
+"La confirmation n’a pas pu s’afficher, rien n’a été fait. Rechargez la page "
+"et réessayez."
 
 #: ui/static/vault/ui/js/vault_browser.js
 #: ui/static/vault/ui/js/vault_generator.js

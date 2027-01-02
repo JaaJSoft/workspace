@@ -32,6 +32,7 @@ function switcher(overrides = {}) {
   const bodies = [];
   const ctx = loadScripts(
     [
+      'workspace/vault/ui/static/vault/ui/js/vault_reader.js',
       'workspace/vault/ui/static/vault/ui/js/vault_switcher.js',
     ],
     {
@@ -51,9 +52,6 @@ function switcher(overrides = {}) {
         Object.assign({ uuid: vault.uuid }, changes),
       buildVaultCreateRequest: async (session, draft, uuid) =>
         Object.assign({ uuid: uuid }, draft),
-      vaultReader: {
-        readVault: async (session, row) => Object.assign({ name: 'Created' }, row),
-      },
       vaultCrypto: { uuidV7: () => 'v-new' },
       vaultSession: { isUnlocked: () => true, accountUuid: () => 'account-1' },
       localStorage: {
@@ -67,6 +65,8 @@ function switcher(overrides = {}) {
       },
     },
   );
+
+  ctx.vaultReader.readVault = async (session, row) => Object.assign({ name: 'Created' }, row);
 
   // The host component, reduced to what the mixin actually reaches for. The
   // real one is vaultBrowser(); spreading the mixin over a stand-in is what
@@ -149,6 +149,26 @@ test('an action the menu no longer offers is never carried out', async () => {
   await component.loadVaultActions();
   await component.runVaultAction(ACTION.delete, VAULT);
   assert.deepStrictEqual(Array.from(calls), []);
+});
+
+test('a vault that could not be read offers its deletion and nothing else', async () => {
+  // Everything else re-signs the row, which would make whatever was altered
+  // look legitimate.
+  for (const flag of ['tampered', 'unopenable', 'unreadable', 'unsupported']) {
+    const degraded = Object.assign({}, VAULT, { name: '', [flag]: true });
+    const { component, calls } = switcher({ component: { vaults: [degraded] } });
+    await component.loadVaultActions();
+    assert.deepStrictEqual(
+      Array.from(component.vaultActionsFor(degraded), (action) => action.id), ['delete'], flag,
+    );
+    assert.equal(component.canFavoriteVault(degraded), false, flag);
+
+    await component.toggleVaultFavorite(degraded);
+    await component.runVaultAction(ACTION.rename, degraded);
+    await component.runVaultAction(ACTION.set_appearance, degraded);
+    assert.deepStrictEqual(Array.from(calls), [], flag);
+    assert.equal(component.vaultDialog, null, flag);
+  }
 });
 
 // --- switching, which is not a navigation -----------------------------------

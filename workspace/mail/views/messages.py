@@ -1,6 +1,6 @@
 import logging
-import re
 
+import regex
 from django.db import DatabaseError
 from django.http import HttpResponse
 from django.utils.http import content_disposition_header
@@ -300,7 +300,7 @@ def _fetch_original(message, headers_only):
 
 
 # What a file name may not hold on Windows, macOS or Linux.
-_FILENAME_UNSAFE = re.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]+')
+_FILENAME_UNSAFE = regex.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]+')
 
 
 def eml_filename(subject):

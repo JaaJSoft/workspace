@@ -7,9 +7,9 @@ exactly like one naming no task, so the page never tells the two apart.
 """
 
 import bisect
-import re
 from collections import defaultdict
 
+import regex
 from django.db.models import CharField, Value
 from django.db.models.functions import Cast, Concat
 from django.utils.html import format_html
@@ -19,11 +19,11 @@ from ..queries import visible_tasks
 # Uppercase keys only: in running text "covid-19" or "utf-8" is not a task.
 # Not inside a path, after a dot, a # or an @ (a file name, an anchor, a
 # mention), and not glued to a following word or to a file extension.
-REFERENCE_IN_TEXT_RE = re.compile(
+REFERENCE_IN_TEXT_RE = regex.compile(
     r"(?<![\w/#@.-])([A-Z][A-Z0-9]{1,9})-([0-9]{1,9})(?![\w/-]|\.\w)"
 )
 # A plain-text comment leaves its addresses unlinked; a query value is no task.
-_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+_URL_RE = regex.compile(r"(?:https?://|www\.)\S+", regex.IGNORECASE)
 
 # What a reference inside them would mean is the author's business: code shows
 # the text as written, and a link already goes somewhere.
@@ -34,8 +34,8 @@ _INLINE_ELEMENTS = frozenset(
     {"a", "abbr", "b", "code", "del", "em", "i", "mark", "s", "small", "span"}
     | {"strong", "sub", "sup", "u"}
 )
-_TAG_RE = re.compile(r"(<[^>]*>)")
-_TAG_NAME_RE = re.compile(r"^<(/?)([a-zA-Z][a-zA-Z0-9]*)")
+_TAG_RE = regex.compile(r"(<[^>]*>)")
+_TAG_NAME_RE = regex.compile(r"^<(/?)([a-zA-Z][a-zA-Z0-9]*)")
 
 
 def canonical_reference(key, number):

@@ -29,8 +29,9 @@ meaning retroactively. ``dims`` is frozen there too: switching to an embedding
 model of another size is a schema change plus a reindex.
 """
 
-import re
 from dataclasses import dataclass
+
+import regex
 
 # pgvector cannot build an HNSW index over a `vector` wider than this.
 MAX_DIMS = 2000
@@ -52,7 +53,7 @@ _PARTITION_TYPES = {"integer": "integer", "uuid": "text"}
 
 # Every name below is interpolated into SQL unquoted, so every name is checked,
 # and PostgreSQL's reserved words are refused: unquoted, `user` is CURRENT_USER.
-_IDENTIFIER_RE = re.compile(r"[a-z_][a-z0-9_]*")
+_IDENTIFIER_RE = regex.compile(r"[a-z_][a-z0-9_]*")
 _MAX_IDENTIFIER_BYTES = 63
 _RESERVED = frozenset(
     """all analyse analyze and any array as asc asymmetric both case cast check

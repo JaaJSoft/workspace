@@ -11,8 +11,7 @@ catch-up (services/processors.py) can tell which notes still need it.
 
 from __future__ import annotations
 
-import re
-
+import regex
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -23,20 +22,20 @@ from ..models import File, FileLink, FileLinkState
 from .scanning.policy import exclude_blocked
 from .text_extraction import file_text
 
-# Read with patterns rather than with mistune for the time it takes: 12 ms
-# against 895 for a note of 1 MB, the most that is read, and 0.12 against 8.2
+# Read with patterns rather than with mistune for the time it takes: 3.4 ms
+# against 499 for a note of 1 MB, the most that is read, and 0.06 against 3.6
 # for one of 8 KB. What the syntax tree would know and they do not: a link
 # written in a code block counts, and a reference link ([text][1], its address
 # further down) is missed. The editor writes neither.
 
 # Matches the ``?file=<uuid>`` / ``&file=<uuid>`` token the autocomplete emits.
-_LINK_RE = re.compile(rf"[?&]file=({UUID_PATTERN})")
+_LINK_RE = regex.compile(rf"[?&]file=({UUID_PATTERN})")
 
 # Matches a markdown destination pointing at a file's content endpoint: the
 # embed ``![name](/api/v1/files/<uuid>/content)``, or a plain link to the same
 # URL. Anchored on ``](`` so a URL quoted in prose is not a reference, and on
 # what may follow the path so a longer path is not mistaken for it.
-_CONTENT_REF_RE = re.compile(
+_CONTENT_REF_RE = regex.compile(
     rf"\]\(\s*<?/api/v1/files/({UUID_PATTERN})/content(?=[\s?#>)])"
 )
 

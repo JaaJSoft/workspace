@@ -15,11 +15,11 @@ handful of mapped properties here sidesteps that.
 import base64
 import datetime
 import quopri
-import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from io import StringIO
 
+import regex
 import vobject
 from vobject.base import (
     ContentLine,
@@ -63,7 +63,7 @@ _CONSUMED = frozenset(
 RESERVED_PROPERTIES = (_CONSUMED - {"N", "BDAY"}) | {"BEGIN", "END"}
 
 # What a property, a parameter or a group may be called.
-VCARD_NAME = re.compile(r"^[A-Za-z0-9_-]+\Z")
+VCARD_NAME = regex.compile(r"^[A-Za-z0-9_-]+\Z")
 
 _TEL_URI_PREFIX = "tel:"
 UUID_URN_PREFIX = "urn:uuid:"
@@ -196,7 +196,7 @@ def _param_values(line, name):
 
 def _unescape(raw):
     """A single text value, unescaped without the comma split of a list."""
-    return re.sub(
+    return regex.sub(
         r"\\(.)", lambda m: {"n": "\n", "N": "\n"}.get(m.group(1), m.group(1)), raw
     )
 

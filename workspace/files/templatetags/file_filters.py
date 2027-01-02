@@ -1,5 +1,4 @@
-import re
-
+import regex
 from django import template
 from django.utils.html import conditional_escape, format_html_join
 from django.utils.safestring import mark_safe
@@ -170,7 +169,7 @@ def highlight(text, needle, autoescape=True):
     text = str(text or "")
     if not needle:
         return conditional_escape(text) if autoescape else text
-    parts = re.split(f"({re.escape(str(needle))})", text, flags=re.IGNORECASE)
+    parts = regex.split(f"({regex.escape(str(needle))})", text, flags=regex.IGNORECASE)
     needle_lower = str(needle).lower()
     return format_html_join(
         "",

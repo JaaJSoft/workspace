@@ -1,8 +1,8 @@
 """Reaching a contact through what no other module handles: a phone, a map."""
 
-import re
 from urllib.parse import quote, urlencode
 
+import regex
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 
@@ -13,7 +13,7 @@ _OPENSTREETMAP_SEARCH = "https://www.openstreetmap.org/search"
 # "ext. 12", "x12", ";ext=12", ",12": what is dialed once the call is answered.
 # The keys of a phone.
 _DIALED = frozenset("0123456789+*#")
-_EXTENSION = re.compile(r"[;,].*|(?:ext|x)[.: ]*[0-9]+$", re.DOTALL)
+_EXTENSION = regex.compile(r"[;,].*|(?:ext|x)[.: ]*[0-9]+$", regex.DOTALL)
 
 
 def dialable(number):

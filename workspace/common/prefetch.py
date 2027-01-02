@@ -13,8 +13,8 @@ speculative request for every other view before it runs, whatever asked for it.
 """
 
 import functools
-import re
 
+import regex
 from django.conf import settings
 from django.http import HttpResponse
 from django.urls import URLResolver, get_resolver, reverse
@@ -24,7 +24,7 @@ from django.urls import URLResolver, get_resolver, reverse
 # here only costs that wasted prefetch.
 AJAX_LINK_SELECTOR = r"[x-target], [x-target\.push], [x-target\.replace]"
 
-_URL_PATTERN_SYNTAX = re.compile(r"([\\:*?+(){}\[\]])")
+_URL_PATTERN_SYNTAX = regex.compile(r"([\\:*?+(){}\[\]])")
 
 PREFETCHABLE_ATTRIBUTE = "prefetchable"
 

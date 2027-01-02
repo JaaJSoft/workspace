@@ -24,12 +24,12 @@ The year always comes first. A name that puts the day first (``15-04-2023``)
 cannot be told apart from one that puts the month first, and is not read.
 """
 
-import re
 from datetime import UTC, datetime, timedelta
 
+import regex
 from django.utils import timezone
 
-_DATE_RE = re.compile(
+_DATE_RE = regex.compile(
     r"""
     (?<!\d)
     (?P<year>(?:19|20)\d{2}) (?P<date_sep>[-_. ]?) (?P<month>\d{2}) (?P=date_sep) (?P<day>\d{2})
@@ -47,7 +47,7 @@ _DATE_RE = re.compile(
     )?
     (?!\d)
     """,
-    re.VERBOSE,
+    regex.VERBOSE,
 )
 
 # Pixel phones name their pictures after the UTC time, not the local one.

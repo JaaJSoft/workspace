@@ -27,12 +27,12 @@ icalendar still does the semantic reading (dates, zones, text unescaping).
 
 import functools
 import logging
-import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import icalendar
+import regex
 import x_wr_timezone
 from django.db.models import BigIntegerField
 from icalendar.parser import Contentlines
@@ -72,7 +72,7 @@ _DATES = ("RDATE", "EXDATE", "RECURRENCE-ID")
 # Components that only ever sit at the top of a body, never inside another.
 _TOP_LEVEL = frozenset({"VCALENDAR", "VEVENT", "VTODO", "VJOURNAL", "VTIMEZONE"})
 
-_NAME_RE = re.compile(r"[A-Za-z0-9-]+")
+_NAME_RE = regex.compile(r"[A-Za-z0-9-]+")
 
 _BYTE_ORDER_MARK = "\ufeff"
 

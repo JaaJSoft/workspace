@@ -1,14 +1,20 @@
 """@username mention parsing and badge rendering, shared across modules."""
 
-import re
-
+import regex
 from django.utils.html import escape
+
+# The characters Django's UnicodeUsernameValidator allows, to put in a class.
+# Not \w: the validator runs on `re`, whose \w has no combining mark and has
+# the numbers written as signs ("²").
+USERNAME_CHARACTERS = r"\p{L}\p{N}_.@+-"
 
 # A mention starts at the beginning of a line or after whitespace; foo@bar
 # (emails, handles inside words) must stay literal text. The token charset is
-# Django's username charset, so it swallows separators a name may contain -
+# the username's, so it swallows separators a name may contain -
 # _candidate_prefixes resolves the resulting ambiguity.
-_MENTION_RE = re.compile(r"(?:(?<=\s)|(?<=^))@([\w.@+-]+)", re.MULTILINE)
+_MENTION_RE = regex.compile(
+    rf"(?:(?<=\s)|(?<=^))@([{USERNAME_CHARACTERS}]+)", regex.MULTILINE
+)
 
 # Username characters a name may also end before, so a token can split there.
 _PREFIX_BOUNDARIES = ".@+-"

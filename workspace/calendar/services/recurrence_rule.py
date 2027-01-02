@@ -22,12 +22,12 @@ that reorders freely - its output goes straight to dateutil and is discarded.
 """
 
 import logging
-import re
 from datetime import UTC, datetime, time, timedelta
 from itertools import islice
 from math import prod
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import regex
 from dateutil.rrule import rrulestr
 from django.utils import timezone
 from django.utils.dates import WEEKDAYS, WEEKDAYS_ABBR
@@ -91,7 +91,7 @@ _SIMPLE_FREQ_INVERSE = {value: key for key, value in _SIMPLE_FREQ.items()}
 # Steps the dtstart re-anchoring optimization can compute algebraically.
 _FIXED_STEP_FREQ = {"DAILY", "WEEKLY"}
 
-_INTERVAL_RE = re.compile(r"(?:^|;)\s*INTERVAL\s*=([^;]*)", re.IGNORECASE)
+_INTERVAL_RE = regex.compile(r"(?:^|;)\s*INTERVAL\s*=([^;]*)", regex.IGNORECASE)
 
 # describe()'s summary for each picker frequency: (interval of 1, interval
 # of N). Whole sentences rather than "Every" + unit, because the French

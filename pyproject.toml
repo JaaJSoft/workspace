@@ -51,8 +51,8 @@ dependencies = [
     "cryptography>=51.0.1",
     "nh3>=0.3.8",
     "python-dateutil>=2.9",
-    # the patterns of the mail rules, run with a timeout the standard library's
-    # engine does not have
+    # every pattern of the application, those of the mail rules included, run
+    # with a timeout the standard library's engine does not have
     "regex>=2026.12.32",
     "icalendar>=7.3.3",
     # calendar: feeds that publish UTC times plus an X-WR-TIMEZONE (LGPL-3.0+,

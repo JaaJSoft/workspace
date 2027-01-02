@@ -9,12 +9,12 @@ knowledge in the integration - everything else is the protocol.
 
 import hashlib
 import logging
-import re
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 import httpx2
+import regex
 from django.conf import settings
 from django.core.cache import cache
 
@@ -40,7 +40,7 @@ def _reset_process_memo():
 
 # ``urlsrc`` embeds optional-parameter placeholders such as ``<ui=UI_LLCC&>``;
 # hosts that don't use them must strip them before appending WOPISrc.
-_PLACEHOLDER_RE = re.compile(r"<[^>]*>")
+_PLACEHOLDER_RE = regex.compile(r"<[^>]*>")
 
 
 def _cache_key() -> str:

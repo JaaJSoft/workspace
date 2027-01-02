@@ -5,13 +5,14 @@ import email.policy
 import html
 import io
 import logging
-import re
 import smtplib
 import tempfile
 import uuid
 from email.generator import BytesGenerator
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
+
+import regex
 
 from workspace.common.logging import scrub
 from workspace.common.url_guard import UnsafeUrl
@@ -223,7 +224,7 @@ def _build_mime(
     return msg, placeholders
 
 
-_MIME_TOKEN = re.compile(r"[a-z0-9!#$&^_.+-]+")
+_MIME_TOKEN = regex.compile(r"[a-z0-9!#$&^_.+-]+")
 
 
 def _content_type(attachment):

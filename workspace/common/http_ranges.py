@@ -25,8 +25,7 @@ Typical usage:
         )
 """
 
-import re
-
+import regex
 from django.utils.http import content_disposition_header
 
 from .stored_content import is_active_content, protect_stored_content
@@ -36,7 +35,7 @@ from .stored_content import is_active_content, protect_stored_content
 # at the call site, internal whitespace inside the directive is not
 # allowed by RFC 7233 and the redundant `\s*` opens a polynomial
 # backtracking surface (CodeQL py/polynomial-redos).
-_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+_RANGE_RE = regex.compile(r"^bytes=(\d*)-(\d*)$")
 
 
 def parse_byte_range(range_header, file_size):

@@ -2,11 +2,11 @@
 external reference, drawn to a bounded number of pixels."""
 
 import math
-import re
 import subprocess
 import sys
 from pathlib import Path
 
+import regex
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import ParseError, fromstring
 
@@ -22,10 +22,10 @@ _DRAW_SCRIPT = Path(__file__).with_name("svg_draw.py")
 
 # Each character can only be read one way: a pattern that splits a run of
 # digits or spaces between two quantifiers takes seconds on 20 000 of them.
-_NUMBER = re.compile(
+_NUMBER = regex.compile(
     r"^\s*((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?)"
     r"\s*(?:(px|in|cm|mm|pt|pc)\s*)?$",
-    re.IGNORECASE,
+    regex.IGNORECASE,
 )
 # CSS pixels per absolute unit.
 _UNITS = {

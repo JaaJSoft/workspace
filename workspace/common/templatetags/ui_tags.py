@@ -1,6 +1,6 @@
 import json
-import re
 
+import regex
 from django import template
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -9,7 +9,7 @@ from workspace.common.prefetch import speculation_rules as site_speculation_rule
 
 register = template.Library()
 
-_ITEM_SEP = re.compile(r"^\s*---\s*$", re.MULTILINE)
+_ITEM_SEP = regex.compile(r"^\s*---\s*$", regex.MULTILINE)
 
 
 class HelpItemsNode(template.Node):

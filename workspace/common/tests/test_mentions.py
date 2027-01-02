@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+from django.contrib.auth.validators import UnicodeUsernameValidator
+from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
 
 from workspace.common.services.mentions import (
@@ -36,6 +38,20 @@ class ExtractMentionsTests(SimpleTestCase):
     def test_mention_at_line_start_is_extracted(self):
         usernames, _ = extract_mentions("first line\n@alice hello")
         self.assertEqual(usernames, {"alice"})
+
+    def test_a_mention_holds_what_a_username_may(self):
+        """Django's validator decides: a name it takes can be mentioned whole,
+        and a character it refuses ends the mention."""
+        accepts = UnicodeUsernameValidator()
+        for character in "\u00e9\u6f22\u0663\u00b2\u00bd\u0301\u093e\u200d\u2460 !":
+            name = f"al{character}ce"
+            with self.subTest(character=f"U+{ord(character):04X}"):
+                try:
+                    accepts(name)
+                    expected = name
+                except ValidationError:
+                    expected = "al"
+                self.assertEqual(extract_mentions(f"hi @{name}")[0], {expected})
 
 
 class ExtractMentionsCandidateTests(SimpleTestCase):

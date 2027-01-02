@@ -163,10 +163,23 @@ class PatternBoundsTests(SimpleTestCase):
             r"(?V1)(?:\p{L}|_){4999}",  # an alternation the engine makes a class
             r"(?f)(?:(?:\p{L}|_)|-){3000}",
             r"(?V1)[\x01-\U0010ffff]{4999}",  # a class of one range
+            r"(?V1)[[^\p{L}--a--\p{L}]_]{4000}",  # all but a difference, and "_"
             f"(?:(?:a){{e<=1:[{wide}]}}){{3000}}",  # what a typo may be
         ):
             with self.subTest(pattern=pattern[:20]):
                 self.assertFalse(pattern_within_bounds(pattern))
+
+    def test_a_class_costs_no_folding_it_does_not_need(self):
+        # Under full case folding the engine writes strings for the members of
+        # a class that fold to several characters, and for these it has none.
+        for pattern in (
+            "(?V1)[a-z]{100}",
+            r"(?V1)\p{L}{100}",  # a class on its own is matched as it is
+            "(?V1)[^<>]{100}",  # and so is one that says what it is not
+            r"(?V1)^[\w.+-]{1,64}@[a-z0-9-]{1,63}\.com$",
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertTrue(pattern_within_bounds(pattern))
 
     def test_a_deep_nesting_is_counted_at_every_level(self):
         # One letter and 90 groups around it: 4,000 letters, and 180 MB.

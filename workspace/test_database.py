@@ -23,12 +23,13 @@ import ast
 import contextlib
 import hashlib
 import os
-import re
 import shutil
 import sqlite3
 import sys
 import tempfile
 from pathlib import Path
+
+import regex
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = ROOT / ".cache" / "test-db"
@@ -52,8 +53,8 @@ SCHEMA_CODE = (
 # The environment variables a migration behaves differently without: the default
 # AI assistant is only created where AI is configured.
 SCHEMA_ENVIRONMENT = ("AI_API_KEY",)
-_INDEX_DECLARATION = re.compile(r"\b\w*(?:Fulltext|Vector)Index\(")
-_PROJECT_IMPORT = re.compile(r"^\s*(?:from|import)\s+workspace\.", re.M)
+_INDEX_DECLARATION = regex.compile(r"\b\w*(?:Fulltext|Vector)Index\(")
+_PROJECT_IMPORT = regex.compile(r"^\s*(?:from|import)\s+workspace\.", regex.M)
 
 
 def _project_imports(source, root):

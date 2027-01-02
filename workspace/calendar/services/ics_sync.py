@@ -2,9 +2,9 @@
 
 import hashlib
 import logging
-import re
 
 import httpx2
+import regex
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -39,8 +39,8 @@ MAX_FEED_REDIRECTS = 5
 
 # The lines a server may write anew at each request in an event that did not
 # change. Nothing the calendar shows comes from them.
-_STAMPS = re.compile(
-    r"^(?:DTSTAMP|CREATED|LAST-MODIFIED)[;:].*$", re.MULTILINE | re.IGNORECASE
+_STAMPS = regex.compile(
+    r"^(?:DTSTAMP|CREATED|LAST-MODIFIED)[;:].*$", regex.MULTILINE | regex.IGNORECASE
 )
 
 

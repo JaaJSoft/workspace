@@ -84,5 +84,5 @@ Accepted true values: `true`, `1`, `yes`, `on`, `t`, `y` (case-insensitive). Eve
 Each language has one definition of what a UUID looks like. Never spell the format into a regex (`[0-9a-f-]{36}`, `[0-9a-f]{8}-...`): every copy accepts a slightly different set of strings, so the same id parses in one place and not in the next.
 
 - **Python, a value on its own** (a query param, a body field): `parse_uuid_or_none` from `workspace/common/uuids.py` - see the section above.
-- **Python, a UUID inside a longer string** (a URL, a note's text, a cursor, a DRF `lookup_value_regex`): `UUID_PATTERN` from the same module, interpolated into the regex - `re.compile(rf"/files/({UUID_PATTERN})/content")`, `lookup_value_regex = UUID_PATTERN`.
+- **Python, a UUID inside a longer string** (a URL, a note's text, a cursor, a DRF `lookup_value_regex`): `UUID_PATTERN` from the same module, interpolated into the regex - `regex.compile(rf"/files/({UUID_PATTERN})/content")`, `lookup_value_regex = UUID_PATTERN`.
 - **JS**: `isValidUuid(s)` from `common/static/ui/js/uuid.js`. Capture the segment loosely, then check it: `/^\/chat\/([^/]+)\/?$/` and `window.isValidUuid(match[1])`. `base.html` loads `uuid.js` on every page; a page that does not extend it (`files/ui/shared_base.html`) loads it itself, and a JS test loads it next to the script under test (`loadScripts([...uuid.js, ...])`).

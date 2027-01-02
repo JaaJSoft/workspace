@@ -10,7 +10,7 @@ browser is measured against. Sharing one implementation would make their
 agreement circular.
 """
 
-import re
+import regex
 
 from ..models import EntryField
 
@@ -37,7 +37,7 @@ MAX_CUSTOM_LABEL = EntryField._meta.get_field("field_id").max_length - len(
 # ASCII, and no colon: the colon is the prefix separator, and a non-ASCII label
 # would build associated data the reference implementation refuses to encode -
 # the browser would seal a value nothing else can open.
-_CUSTOM_LABEL = re.compile(rf"^[A-Za-z0-9._~-]{{1,{MAX_CUSTOM_LABEL}}}\Z")
+_CUSTOM_LABEL = regex.compile(rf"^[A-Za-z0-9._~-]{{1,{MAX_CUSTOM_LABEL}}}\Z")
 
 
 def qualify_field_id(field_id: str) -> str:

@@ -1,7 +1,6 @@
 """The plain text of a piece of HTML, laid out as its blocks were."""
 
-import re
-
+import regex
 from lxml import etree
 from lxml import html as lxml_html
 
@@ -27,8 +26,8 @@ _CELL_TAGS = {"td", "th"}
 # Elements whose text is for the browser.
 _UNSHOWN_TAGS = {"script", "style"}
 
-_SPACES = re.compile(r"\s+")
-_BLANK_LINES = re.compile(r"\n{3,}")
+_SPACES = regex.compile(r"\s+")
+_BLANK_LINES = regex.compile(r"\n{3,}")
 
 
 class _TextBuilder:

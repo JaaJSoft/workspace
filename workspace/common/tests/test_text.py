@@ -79,6 +79,15 @@ class WordsTests(SimpleTestCase):
             words("l'été, foo_bar-12 (x)"), ["l", "été", "foo_bar", "12", "x"]
         )
 
+    def test_a_number_written_as_a_sign_is_a_word(self):
+        self.assertEqual(
+            words("m\u00b2 \u00bd \u2460"), ["m\u00b2", "\u00bd", "\u2460"]
+        )
+
+    def test_an_accent_typed_apart_stays_in_its_word(self):
+        word = unicodedata.normalize("NFD", "été")
+        self.assertEqual(words(f"{word} 2026"), [word, "2026"])
+
     def test_nothing_gives_nothing(self):
         self.assertEqual(words(None), [])
         self.assertEqual(words(" - "), [])

@@ -10,7 +10,6 @@ metadata.
 """
 
 import json
-import re
 import shutil
 import subprocess
 import threading
@@ -18,6 +17,8 @@ import time
 from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 from itertools import pairwise
+
+import regex
 
 from workspace.common.storage.backend import BlobTooLarge
 
@@ -382,7 +383,7 @@ def _selection(interval, slack, scene, scene_gap):
     )
 
 
-_PTS_TIME = re.compile(rb"\bpts_time:\s*(-?[0-9.]+)")
+_PTS_TIME = regex.compile(rb"\bpts_time:\s*(-?[0-9.]+)")
 
 
 def sample_frames(

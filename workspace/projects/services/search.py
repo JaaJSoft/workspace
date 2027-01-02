@@ -1,5 +1,4 @@
-import re
-
+import regex
 from django.db.models import Q
 
 from workspace.common.search import apply_fulltext
@@ -54,7 +53,7 @@ def search_tasks_qs(user, query):
     return fts_tasks(qs, query).order_by("-search_rank", "-created_at")
 
 
-NUMBER_RE = re.compile(r"^#?([0-9]{1,9})$")
+NUMBER_RE = regex.compile(r"^#?([0-9]{1,9})$")
 
 
 def reference_q(query):

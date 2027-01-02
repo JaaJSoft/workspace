@@ -2,7 +2,8 @@
 
 import dataclasses
 import logging
-import re
+
+import regex
 
 from workspace.common.documents.extraction import ExtractedDocument, extract_document
 from workspace.common.logging import scrub
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 # again to its own budget; this is the ceiling on what is read at all.
 MAX_CHARS = 200_000
 
-_BLANK_RUN_RE = re.compile(r"\n{3,}")
+_BLANK_RUN_RE = regex.compile(r"\n{3,}")
 
 
 def extract_pdf(data: bytes, *, max_chars: int = MAX_CHARS) -> ExtractedDocument:

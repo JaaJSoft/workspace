@@ -35,7 +35,6 @@ read again by position: a capture date and an upload date do, an album's
 manual order moves with every drag, so a hand-sorted album has no span.
 """
 
-import re
 import uuid
 from calendar import monthrange
 from collections import Counter
@@ -43,6 +42,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import takewhile
 
+import regex
 from django.db.models import (
     BooleanField,
     Case,
@@ -78,13 +78,13 @@ UNDATED = "undated"
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # d: dated, u: undated (the timeline), a: added (Recently added).
-_CURSOR_RE = re.compile(
+_CURSOR_RE = regex.compile(
     rf"^(?P<bucket>[dua])(?P<micros>-?\d{{1,20}})\.(?P<uuid>{UUID_PATTERN})$"
 )
-_MANUAL_CURSOR_RE = re.compile(
+_MANUAL_CURSOR_RE = regex.compile(
     rf"^m(?P<position>-?\d{{1,20}})\.(?P<uuid>{UUID_PATTERN})$"
 )
-_DATE_RE = re.compile(r"^(?P<year>\d{4})(?:-(?P<month>\d{2})(?:-(?P<day>\d{2}))?)?$")
+_DATE_RE = regex.compile(r"^(?P<year>\d{4})(?:-(?P<month>\d{2})(?:-(?P<day>\d{2}))?)?$")
 
 
 @dataclass(frozen=True)

@@ -1,8 +1,8 @@
 """The filters of the module's lists."""
 
-import re
 from datetime import date
 
+import regex
 from django import forms
 from django.db.models import Q
 from django.utils import timezone
@@ -23,7 +23,7 @@ from .models import Calendar, Event, Poll
 from .queries import undeclined_events, visible_calendar_ids
 from .services.timezones import local_day_start
 
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DAY = regex.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 class DayOrInstantField(IsoDateTimeField):

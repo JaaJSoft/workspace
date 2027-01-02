@@ -1,9 +1,11 @@
 """Text normalization: substring search, caseless name matching."""
 
-import re
 import unicodedata
 
-_WORD = re.compile(r"\w+")
+import regex
+
+# \p{No} is the numbers written as signs ("½", "²"), which \w leaves out.
+_WORD = regex.compile(r"[\w\p{No}]+")
 
 
 def words(text):

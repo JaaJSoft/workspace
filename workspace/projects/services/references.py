@@ -1,12 +1,12 @@
-import re
+import regex
 
 from ..models import Project
 
 KEY_MAX_LENGTH = 10
-KEY_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
+KEY_RE = regex.compile(r"^[A-Z][A-Z0-9]{1,9}$")
 # WR-42 style; the key part is matched case-insensitively and normalized
 # to uppercase by callers.
-REFERENCE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,9})-([0-9]{1,9})$")
+REFERENCE_RE = regex.compile(r"^([A-Za-z][A-Za-z0-9]{1,9})-([0-9]{1,9})$")
 FALLBACK_KEY = "PROJ"
 PERSONAL_KEY_PREFIX = "PERS"
 
@@ -17,7 +17,7 @@ def _word_signature(text):
     Empty when *text* holds no ASCII alphanumerics (accented-only names
     included - callers decide what to fall back to).
     """
-    words = re.findall(r"[A-Za-z0-9]+", text)
+    words = regex.findall(r"[A-Za-z0-9]+", text)
     if len(words) >= 2:
         return "".join(word[0] for word in words[:5]).upper()
     if words:

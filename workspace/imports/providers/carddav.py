@@ -8,11 +8,11 @@ same multistatus parsing. The provider hands it the user's address book home.
 
 import logging
 import posixpath
-import re
 from urllib.parse import quote, unquote, urlparse
 from xml.etree import ElementTree
 
 import httpx2
+import regex
 
 from workspace.common.logging import scrub
 
@@ -34,7 +34,7 @@ CARDDAV = "{urn:ietf:params:xml:ns:carddav}"
 
 # A linked photo past this size is not an avatar, and is not read to the end.
 _MAX_PHOTO_BYTES = 5 * 1024 * 1024
-_IMAGE_TYPE_RE = re.compile(r"^image/([a-z0-9.+-]+)$")
+_IMAGE_TYPE_RE = regex.compile(r"^image/([a-z0-9.+-]+)$")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 _BOOKS_BODY = (

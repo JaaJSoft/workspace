@@ -5,22 +5,22 @@ history's own markers imitated back. A stored tool result is cut to a
 budget. Neither depends on which model answered.
 """
 
-import re
+import regex
 
 # Backends spell their inline reasoning tag differently. The backreference keeps
 # an opening tag from being closed by a different one, and the body refuses to
 # cross a further opening tag so a mismatched closer cannot merge two blocks -
 # and with them the answer in between - into a single one.
 _THINK_TAGS = "think|thinking|thought|thoughts|reasoning"
-_THINK_RE = re.compile(
+_THINK_RE = regex.compile(
     rf"<({_THINK_TAGS})>((?:(?!<(?:{_THINK_TAGS})>)[\s\S])*?)</\1>\s*",
-    re.IGNORECASE,
+    regex.IGNORECASE,
 )
-_RAW_TOOL_CALL_RE = re.compile(r"</?tool_call>", re.IGNORECASE)
+_RAW_TOOL_CALL_RE = regex.compile(r"</?tool_call>", regex.IGNORECASE)
 # Matches the history header leaked by the LLM: the bracketed line
 # conversation_history puts before each message ("[2026-04-10 20:07 | Your
 # reply.] ..."), or a bare timestamp with or without brackets.
-_TIMESTAMP_PREFIX_RE = re.compile(
+_TIMESTAMP_PREFIX_RE = regex.compile(
     r"^(?:\[\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}[^\]\n]*\]"
     r"|\[?\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\]?)\s*"
 )
@@ -30,14 +30,14 @@ _TIMESTAMP_PREFIX_RE = re.compile(
 # image whose alt text starts with "image:". The closing bracket is optional so
 # that a run of markers left open is read once: each would otherwise be tried
 # again up to the end of the line. _drop_image_marker keeps those.
-_IMAGE_MARKER_RE = re.compile(
+_IMAGE_MARKER_RE = regex.compile(
     r"(?<!!)\[(?:Images sent by the assistant in the message above"
     r"|image:[^\]\n]*)(?P<closing>\][ \t]*\n*)?",
-    re.IGNORECASE,
+    regex.IGNORECASE,
 )
 
 
-def _drop_image_marker(match: re.Match) -> str:
+def _drop_image_marker(match: regex.Match) -> str:
     return "" if match["closing"] else match[0]
 
 

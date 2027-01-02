@@ -5,9 +5,9 @@ Each viewer class is responsible for generating the HTML to display
 a specific type of file in the browser.
 """
 
-import re
 from abc import ABC, abstractmethod
 
+import regex
 from django.conf import settings
 from django.utils.html import escape
 from django.utils.translation import gettext_lazy as _
@@ -23,7 +23,7 @@ VIEWER_PANEL_ID = "viewer-panel"
 
 # What an alpine-ajax target id may look like before it is written back into
 # markup: the response wraps the viewer in the id the request names.
-_TARGET_ID_RE = re.compile(r"[A-Za-z][\w-]{0,63}")
+_TARGET_ID_RE = regex.compile(r"[A-Za-z][\w-]{0,63}")
 
 
 def requested_target(request):

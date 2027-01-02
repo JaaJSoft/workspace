@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import logging
 import posixpath
-import re
 
+import regex
 from django.core import signing
 
 from workspace.common.link_access import access_cookie_name, set_access_cookie
@@ -20,7 +20,7 @@ from ..models import File, tree_q
 logger = logging.getLogger(__name__)
 
 # Anything the filesystem or a log line would rather not carry.
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_CHARS = regex.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_NAME_LENGTH = 255
 FALLBACK_NAME = "upload"
 # Longer than this and the tail is not an extension worth preserving.

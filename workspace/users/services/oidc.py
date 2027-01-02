@@ -11,8 +11,8 @@ OP endpoints without defaults and raises ImproperlyConfigured otherwise.
 """
 
 import logging
-import re
 
+import regex
 from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.exceptions import SuspiciousOperation
@@ -20,13 +20,13 @@ from django.db import transaction
 from mozilla_django_oidc.auth import OIDCAuthenticationBackend
 
 from workspace.common.logging import scrub
+from workspace.common.services.mentions import USERNAME_CHARACTERS
 
 from ..validators import PATH_SEGMENT_USERNAMES
 
 logger = logging.getLogger(__name__)
 
-# Django's UnicodeUsernameValidator allows letters, digits and @ . + - _ .
-_USERNAME_DISALLOWED = re.compile(r"[^\w.@+-]", re.UNICODE)
+_USERNAME_DISALLOWED = regex.compile(rf"[^{USERNAME_CHARACTERS}]")
 
 
 class WorkspaceOIDCBackend(OIDCAuthenticationBackend):

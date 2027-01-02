@@ -5,7 +5,7 @@ from django.conf import settings as dj_settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.models import Group
 from django.core.cache import cache
-from django.core.exceptions import SuspiciousOperation
+from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -110,6 +110,20 @@ class GenerateUsernameTests(TestCase):
     def test_sanitizes_disallowed_chars(self):
         u = self.backend._generate_username({"preferred_username": "jean dupont!"})
         self.assertEqual(u, "jeandupont")
+
+    def test_keeps_the_characters_django_accepts_and_no_other(self):
+        # A name its own validator refuses could not be saved again from a form.
+        username = User._meta.get_field("username")
+        for character in "\u00e9\u6f22\u0663\u00b2\u00bd\u0301\u093e\u200d\u2460 !":
+            name = f"al{character}ce"
+            with self.subTest(character=f"U+{ord(character):04X}"):
+                try:
+                    username.run_validators(name)
+                    expected = name
+                except ValidationError:
+                    expected = "alce"
+                u = self.backend._generate_username({"preferred_username": name})
+                self.assertEqual(u, expected)
 
     def test_a_path_segment_claim_falls_back_to_user(self):
         # The username is a segment of the account's storage paths.

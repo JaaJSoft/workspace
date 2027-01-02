@@ -11,8 +11,8 @@ the client handles both the same way.
 """
 
 import io
-import re
 
+import regex
 from django.utils.translation import gettext, gettext_lazy
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -44,7 +44,7 @@ from ..serializers import (
 )
 from ..services.names import NameTaken
 
-_CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
+_CONTENT_RANGE = regex.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 
 FOLDER_GONE = gettext_lazy("The folder this upload goes to no longer exists.")
 

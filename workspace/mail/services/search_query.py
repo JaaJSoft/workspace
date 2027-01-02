@@ -1,10 +1,10 @@
 """The search box's language: operators such as ``from:`` and ``has:attachment``
 taken out of a query, the words left going to the full-text index."""
 
-import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+import regex
 from django.db.models import Q
 from django.utils.translation import gettext as _
 
@@ -16,7 +16,7 @@ from ..queries import merged_group_ids
 # `name:value`, the value quoted when it holds spaces; any other run of
 # non-blank characters is a word. A quoted phrase is words like any other:
 # the full-text index matches each of them.
-_TOKEN_RE = re.compile(r'(?P<name>\w+):(?:"(?P<quoted>[^"]*)"|(?P<bare>\S+))|\S+')
+_TOKEN_RE = regex.compile(r'(?P<name>\w+):(?:"(?P<quoted>[^"]*)"|(?P<bare>\S+))|\S+')
 
 _DAY_FORMATS = ("%Y-%m-%d", "%Y/%m/%d")
 # Past either end, the bounds of a day in some timezone fall outside what a

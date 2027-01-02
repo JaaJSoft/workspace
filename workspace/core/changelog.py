@@ -4,16 +4,16 @@ The file ships with the deployed code and only changes with a restart, so both
 readers below are memoized for the life of the process.
 """
 
-import re
 from functools import cache
 from itertools import batched
 from pathlib import Path
 
 import mistune
+import regex
 from django.conf import settings
 
 _CHANGELOG_PATH = Path(settings.BASE_DIR) / "CHANGELOG.md"
-_VERSION_HEADING = re.compile(r"^## +(.+)$", re.MULTILINE)
+_VERSION_HEADING = regex.compile(r"^## +(.+)$", regex.MULTILINE)
 _TITLE_SEPARATORS = (" \u2014 ", " \u2013 ", " - ", ": ")
 
 
@@ -57,7 +57,7 @@ def _parse_changelog():
     """Parse CHANGELOG.md into a list of ``{version, title, html}`` dicts."""
     raw = _read_changelog()
     entries = []
-    # re.split with a capturing group yields [preamble, heading1, body1, ...],
+    # split with a capturing group yields [preamble, heading1, body1, ...],
     # so dropping the preamble leaves clean (heading, body) pairs. batched
     # tolerates a missing trailing body without any bounds arithmetic.
     sections = _VERSION_HEADING.split(raw)[1:]

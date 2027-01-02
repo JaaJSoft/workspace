@@ -14,8 +14,9 @@ says about itself:
   ``.fb2``: a zip of anything says nothing about being a book.
 """
 
-import re
 import zipfile
+
+import regex
 
 # Label -> MIME type, extensions, description. The MIME types are the
 # shared-mime-info names, which foliate-js also reads to tell the formats
@@ -39,7 +40,7 @@ _MOBI_LABEL_BY_EXTENSION = {"azw": "azw", "azw3": "azw3"}
 _SNIFF_SIZE = 4096
 # Unprefixed: the reader's converter matches element names as written, so a
 # FictionBook whose elements carry a namespace prefix would not open.
-_FB2_ROOT = re.compile(rb"<FictionBook[\s>]")
+_FB2_ROOT = regex.compile(rb"<FictionBook[\s>]")
 # Content labels a FictionBook comes out as.
 _XML_LIKE_LABELS = frozenset({"xml", "html", "txt", "unknown"})
 # A central directory past this many entries is not read to find one image.

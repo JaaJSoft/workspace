@@ -347,6 +347,7 @@ A binary format is read, and a protocol spoken, by a maintained library, never b
 - **A regular expression is the last resort**, in Python and in JS: a string method, the standard library, Django or the browser, a library already here, then a new one come first. The one exception is a real performance gain, with its figures in a comment above it.
 - A structured text (HTML, XML, Markdown, CSS, a URL, a date, an email address, a vCard) is read by its parser, never with a pattern, not even for one attribute of it.
 - One that stays is a named constant, stays linear on hostile input, validates with `fullmatch`, and is tested on what breaks it.
+- Application code matches with `regex`, never `re`, whose `\w` and `\s` are not quite the same. Tests, migrations and `scripts/` keep `re`.
 
 ### Python - `backend/python.md`
 

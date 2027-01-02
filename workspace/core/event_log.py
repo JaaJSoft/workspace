@@ -22,11 +22,12 @@ holds both to the same contract:
 """
 
 import json
-import re
 import threading
 import time
 from abc import ABC, abstractmethod
 from collections import defaultdict, deque
+
+import regex
 
 from workspace.common.compact_json import dump_compact
 
@@ -49,7 +50,7 @@ START = "0-0"
 # How often the in-memory store looks for logs to forget.
 _SWEEP_SECONDS = 60
 
-_POSITION = re.compile(r"\d{1,19}-\d{1,19}")
+_POSITION = regex.compile(r"\d{1,19}-\d{1,19}")
 
 
 def parse_position(raw):

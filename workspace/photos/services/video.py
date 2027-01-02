@@ -19,10 +19,10 @@ Muxers with no clock write the epochs of their formats (1904 for QuickTime,
 1970 for Unix) instead of leaving the field out; those read as no date.
 """
 
-import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import regex
 from django.utils import timezone
 
 from workspace.files.services import ffmpeg
@@ -34,7 +34,7 @@ _CREATION_DATE = _APPLE + "creationdate"
 _CREATION_TIME = "creation_time"
 # ISO 6709 as phones write it: "+48.8584+002.2945+035.000/". Only the
 # latitude and longitude are read; the altitude, when there is one, follows.
-_ISO6709_RE = re.compile(
+_ISO6709_RE = regex.compile(
     r"^(?P<lat>[+-]\d{1,2}(?:\.\d+)?)(?P<lon>[+-]\d{1,3}(?:\.\d+)?)"
 )
 _LOCATION_KEYS = (_APPLE + "location.iso6709", "location", "location-eng")

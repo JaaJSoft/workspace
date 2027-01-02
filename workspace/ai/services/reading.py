@@ -21,9 +21,9 @@ asking for the next one when the outline shows the answer lies past the cut.
 """
 
 import logging
-import re
 from concurrent.futures import ThreadPoolExecutor
 
+import regex
 from django.conf import settings
 from pydantic import BaseModel
 from pydantic_ai import NativeOutput
@@ -51,7 +51,7 @@ OUTLINE_BUDGET_RATIO = 0.25
 QUERY_ECHO_MAX_CHARS = 120
 MISSING_MAX_CHARS = 300
 
-_BLANK_LINE_RE = re.compile(r"\n[ \t]*\n+")
+_BLANK_LINE_RE = regex.compile(r"\n[ \t]*\n+")
 
 _SYSTEM = (
     "You are given part of a document and what a reader is looking for in it. "

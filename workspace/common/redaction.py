@@ -18,9 +18,9 @@ need the handler taught about this filter as well.
 """
 
 import logging
-import re
 from collections.abc import Mapping
 
+import regex
 from django.views.debug import SafeExceptionReporterFilter
 
 REDACTED = "[redacted]"
@@ -32,32 +32,33 @@ REDACTED = "[redacted]"
 # legible, while access_token, refresh_token and oauth2_data_encrypted do not.
 # Signatures and public keys (`sig_public`, `metadata_sig`) are public by
 # design: the server hands them to every account that verifies them.
-_SENSITIVE_NAME = re.compile(
+_SENSITIVE_NAME = regex.compile(
     r"(password|secret_key|session_key|^wrapped_|^previous_wrapped_"
     r"|^expected_wrapped_|^encrypted_|token$|_encrypted$)",
-    re.IGNORECASE,
+    regex.IGNORECASE,
 )
 
 # Names that talk about a secret without holding one: whether a share link has
 # a password, whether the visitor proved it, the timestamp a Celery claim
 # compares against. Redacting them only blinds the log line that explains why
 # an access was refused.
-_DESCRIBES_A_SECRET = re.compile(
+_DESCRIBES_A_SECRET = regex.compile(
     r"(^(has|is|needs|requires)_|_(ok|verified)$|^claim_token$)",
-    re.IGNORECASE,
+    regex.IGNORECASE,
 )
 
 # name=value in a message, whether already formatted or still a format string.
 # A name is looked for from its first letter only: tried from each letter of a
-# long run of them, the scan would be quadratic.
-_ASSIGNMENT = re.compile(
+# long run of them, the scan would be quadratic. \s leaves U+001C to U+001F out:
+# a value read past one would take the secret that follows along.
+_ASSIGNMENT = regex.compile(
     r"(?<![A-Za-z0-9_])(?P<digits>[0-9]*)"
-    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>[^\s,;]+)"
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>[^\s\x1c-\x1f,;]+)"
 )
 
 # A printf conversion, so an assignment whose value is still a placeholder can
 # be told apart from one carrying a literal.
-_CONVERSION = re.compile(r"%(?:\([A-Za-z0-9_]+\))?[-+ #0-9.]*[a-zA-Z%]")
+_CONVERSION = regex.compile(r"%(?:\([A-Za-z0-9_]+\))?[-+ #0-9.]*[a-zA-Z%]")
 
 
 def is_sensitive_name(name) -> bool:

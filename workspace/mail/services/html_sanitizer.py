@@ -12,7 +12,6 @@ package: it imports nothing of the project.
 import json
 import logging
 import math
-import re
 import subprocess
 import sys
 import time
@@ -21,6 +20,7 @@ from html.parser import HTMLParser
 from urllib.parse import unquote
 
 import nh3
+import regex
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +106,7 @@ _BREAKS = frozenset("blockquote br div h1 h2 h3 h4 h5 h6 hr li p pre table tr".s
 _HIDDEN = frozenset(("script", "style"))
 # A decimal reference to no character. Python refuses to read a number of more
 # than 4300 digits, and html.parser lets that error through.
-_ENDLESS_REFERENCE = re.compile(r"&#[0-9]{20,};?")
+_ENDLESS_REFERENCE = regex.compile(r"&#[0-9]{20,};?")
 
 
 def sanitize_mail_html(html, inline_images=None, *, resolve=False):

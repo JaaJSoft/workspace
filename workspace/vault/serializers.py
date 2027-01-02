@@ -12,8 +12,7 @@ display nothing of a vault, a folder or a tag, whose names are ciphertext, and
 the value goes as it is into the payload the browser signs.
 """
 
-import re
-
+import regex
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -251,16 +250,16 @@ class AccountRotateSerializer(serializers.Serializer):
 # The trailing anchor is \Z, not $: $ also matches before a final newline,
 # and RegexField validates with search(), so an icon ending in one would
 # pass a pattern that looks closed.
-_ICON = re.compile(r"^[a-z0-9-]{1,64}\Z")
+_ICON = regex.compile(r"^[a-z0-9-]{1,64}\Z")
 # A vault's colour is a daisyUI role name, because the icon picker it shares
 # with the rest of the application works in CSS classes.
-_COLOR = re.compile(r"^[a-z0-9-]{1,32}\Z")
+_COLOR = regex.compile(r"^[a-z0-9-]{1,32}\Z")
 # A tag's is the shared hex palette every other tag in the application
 # already uses, so <tag-chip> and its colour picker are reusable as they
 # are. Kept apart from the vault's rather than widened into it: one alphabet
 # per vocabulary, and both are covered by metadata_sig - the day a row is
 # signed, changing either means every client re-signing.
-_TAG_COLOR = re.compile(r"^(#[0-9a-f]{6}|[a-z0-9-]{1,32})\Z")
+_TAG_COLOR = regex.compile(r"^(#[0-9a-f]{6}|[a-z0-9-]{1,32})\Z")
 
 
 def validate_hpke_suite(value):

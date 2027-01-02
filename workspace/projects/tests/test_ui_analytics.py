@@ -267,6 +267,16 @@ class SprintReportsContentTests(ProjectTestMixin, TestCase):
         self.assertIn("Start a sprint to see its burndown here.", html)
         self.assertIn("Velocity appears once a sprint has been completed.", html)
 
+    def test_a_running_sprint_without_a_start_date_asks_for_one(self):
+        sprint = self.scrum.sprints.create(name="Sprint 1")
+        create_task(self.scrum, self.admin, title="Work", sprint=sprint)
+        sprint = start_sprint(sprint, actor=self.admin)
+        sprint.start_date = None
+        sprint.save(update_fields=["start_date"])
+        html = self.client.get(self.url).content.decode()
+        self.assertIn("This sprint has no start date.", html)
+        self.assertNotIn("Start a sprint to see its burndown here.", html)
+
     def test_running_sprint_is_the_default_burndown(self):
         self._closed_sprint("Sprint 1")
         active = self.scrum.sprints.create(name="Sprint 2")

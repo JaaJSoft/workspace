@@ -241,6 +241,8 @@
           </div>
           {% translate "Remaining effort per sprint day against the ideal pace" as burndown_aria_label %}
           {% include "ui/partials/line_chart.html" with chart=burndown_chart aria_label=burndown_aria_label %}
+        {% elif report_sprint %}
+          <p class="text-sm text-base-content/50 italic mt-2">{% translate "This sprint has no start date. Set one to see its burndown." %}</p>
         {% else %}
           <p class="text-sm text-base-content/50 italic mt-2">{% translate "Start a sprint to see its burndown here." %}</p>
         {% endif %}

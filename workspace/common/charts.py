@@ -1,6 +1,7 @@
 import math
 from datetime import timedelta
 
+from django.template.defaultfilters import floatformat
 from django.utils import dateformat
 from django.utils.translation import pgettext
 
@@ -68,7 +69,7 @@ def _bars(categories, series, plot_h, slot, bar_w, top):
                     "width": _n(bar_w),
                     "height": _n(height),
                     "css_class": serie["css_class"],
-                    "tooltip": f"{categories[i]}: {value} {serie['name'].lower()}",
+                    "tooltip": f"{categories[i]}: {_fmt(value)} {serie['name'].lower()}",
                 }
             )
     return bars
@@ -264,10 +265,9 @@ def _segments(upper, lower, x_of, y_of, baseline):
 
 
 def _fmt(value):
-    """Tooltip number: whole values without a trailing ".0"."""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
+    """Tooltip number: one decimal at most and no trailing ".0", written like
+    the figures a template prints with ``|floatformat:"-1"``."""
+    return floatformat(value, -1)
 
 
 # Gantt: unlike the charts above, the SVG has a real pixel width so a long

@@ -1,6 +1,7 @@
 from datetime import date
 
 from django.test import SimpleTestCase
+from django.utils import translation
 
 from workspace.common.charts import column_chart, gantt_chart, line_chart
 
@@ -99,6 +100,21 @@ class ColumnChartTests(SimpleTestCase):
     def test_bar_tooltip_names_its_category_and_series(self):
         chart = column_chart(["Mar 03"], _series(name="Completed", values=(7,)))
         self.assertEqual(chart["bars"][0]["tooltip"], "Mar 03: 7 completed")
+
+    def test_bar_tooltip_rounds_to_one_decimal(self):
+        chart = column_chart(
+            ["S1", "S2", "S3"], _series(name="Average", values=(7.0, 22 / 3, 0))
+        )
+        self.assertEqual(
+            [bar["tooltip"] for bar in chart["bars"]],
+            ["S1: 7 average", "S2: 7.3 average", "S3: 0 average"],
+        )
+
+    def test_bar_tooltip_follows_the_language_but_not_the_geometry(self):
+        with translation.override("fr"):
+            chart = column_chart(["S1"], _series(name="Average", values=(7.5,)))
+        self.assertEqual(chart["bars"][0]["tooltip"], "S1: 7,5 average")
+        self.assertNotIn(",", chart["bars"][0]["height"])
 
 
 class DonutChartTests(SimpleTestCase):
@@ -205,6 +221,10 @@ class LineChartTests(SimpleTestCase):
         chart = line_chart(["D1", "D2"], [_line(values=(3.0, 1.5))])
         tooltips = [m["tooltip"] for m in chart["series"][0]["markers"]]
         self.assertEqual(tooltips, ["D1: 3 remaining", "D2: 1.5 remaining"])
+
+    def test_point_tooltips_round_to_one_decimal(self):
+        chart = line_chart(["D1"], [_line(name="Ideal", values=(20 / 3,))])
+        self.assertEqual(chart["series"][0]["markers"][0]["tooltip"], "D1: 6.7 ideal")
 
     def test_crowded_categories_thin_their_labels_but_keep_the_first(self):
         labels = [f"D{i}" for i in range(84)]

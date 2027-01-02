@@ -2281,6 +2281,21 @@ test('refreshContent keeps the sprint scope on backlog refreshes', () => {
   ]);
 });
 
+test('refreshContent keeps the sprint picked for the burndown', () => {
+  const calls = [];
+  const board = sprintBoard(calls, null);
+  board.currentView = 'analytics';
+  ctx.location = {
+    href: 'http://x.test/projects/p/analytics?sprint=s1',
+    origin: 'http://x.test',
+  };
+  board.$ajax = (url, opts) => calls.push(url + ' -> ' + opts.target);
+  board.refreshContent();
+  assert.deepStrictEqual(Array.from(calls), [
+    '/projects/p/analytics?sprint=s1 -> project-content',
+  ]);
+});
+
 test('bulkActionIntersection keeps only bulk-capable ids every task offers', () => {
   const map = {
     u1: [

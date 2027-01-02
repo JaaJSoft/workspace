@@ -374,13 +374,19 @@ def _render_project_view(request, context):
     return render(request, "projects/ui/project.html", context)
 
 
+# Activity rows the task panel lists, newest first.
+PANEL_EVENT_LIMIT = 20
+
+
 def _task_panel_context(user, project, role, task, *, members=None):
+    visible_events = task.events.filter(visible_task_events_q(user))
     events = [
         serialize_task_event(ev)
-        for ev in task.events.filter(visible_task_events_q(user)).select_related(
-            "actor", "project"
-        )[:20]
+        for ev in visible_events.select_related("actor", "project")[:PANEL_EVENT_LIMIT]
     ]
+    event_count = len(events)
+    if event_count == PANEL_EVENT_LIMIT:
+        event_count = visible_events.count()
     for event in events:
         event["source_color"] = registry.get("projects").color
     annotate_time_ago(events)
@@ -402,6 +408,7 @@ def _task_panel_context(user, project, role, task, *, members=None):
     return {
         "panel_task": task,
         "panel_events": events,
+        "panel_event_count": event_count,
         "panel_action_ids": action_ids,
         "panel_watch_state": (
             "" if mine is None else ("muted" if mine.muted else "watching")
@@ -568,9 +575,16 @@ def board(request, project_uuid):
     _record_visit(request.user, project_uuid)
     context = _base_context(request, project, role, VIEW_BOARD)
     context.update(_sprint_context(request, project))
+    board_tasks = project.tasks.exclude(status__category=TaskStatus.Category.BACKLOG)
+    if project.type == Project.Type.SCRUM:
+        if context["selected_sprint"] is not None:
+            board_tasks = board_tasks.filter(sprint=context["selected_sprint"])
+        else:
+            # No sprint to show: the template renders the empty state, and
+            # an unfiltered queryset must not leak into the columns.
+            board_tasks = board_tasks.none()
     tasks_qs = annotate_blocked(
-        project.tasks.exclude(status__category=TaskStatus.Category.BACKLOG)
-        .select_related("status", "epic")
+        board_tasks.select_related("status", "epic")
         .prefetch_related("assignees", "labels")
         # distinct=True: the task filters may join M2Ms, and duplicated rows
         # would otherwise inflate the checklist counters on the cards.
@@ -583,13 +597,6 @@ def board(request, project_uuid):
         .order_by("position", "created_at"),
         request.user,
     )
-    if project.type == Project.Type.SCRUM:
-        if context["selected_sprint"] is not None:
-            tasks_qs = tasks_qs.filter(sprint=context["selected_sprint"])
-        else:
-            # No sprint to show: the template renders the empty state, and
-            # an unfiltered queryset must not leak into the columns.
-            tasks_qs = tasks_qs.none()
     hidden_counts = {}
     # A closed sprint is browsed as history: retention hiding would blank
     # out exactly the done tasks the reader came to see.
@@ -599,7 +606,7 @@ def board(request, project_uuid):
         # never matches and stays visible.
         expired = Q(status__category=TaskStatus.Category.DONE, completed_at__lt=cutoff)
         hidden_counts = dict(
-            project.tasks.filter(expired)
+            board_tasks.filter(expired)
             .values_list("status_id")
             .annotate(n=Count("uuid"))
             .values_list("status_id", "n")
@@ -944,14 +951,9 @@ def _day_label(date):
 
 
 def _plain_number(value):
-    """Chart-friendly number: whole values as int so tooltips read "3", not
-    "3.0"; Decimals as float because the chart geometry mixes them with
-    floats. None passes through as a gap."""
-    if value is None:
-        return None
-    if value == int(value):
-        return int(value)
-    return float(value)
+    """Chart-friendly number: Decimals as float because the chart geometry
+    mixes them with floats. None passes through as a gap."""
+    return None if value is None else float(value)
 
 
 def _with_bar_maximum(entries):

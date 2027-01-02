@@ -1263,6 +1263,11 @@ msgid "Remaining effort per sprint day against the ideal pace"
 msgstr "Effort restant par jour de sprint par rapport au rythme idéal"
 
 #: ui/templates/projects/ui/partials/analytics.html
+msgid "This sprint has no start date. Set one to see its burndown."
+msgstr ""
+"Ce sprint n’a pas de date de début. Ajoutez-en une pour voir son burndown."
+
+#: ui/templates/projects/ui/partials/analytics.html
 msgid "Start a sprint to see its burndown here."
 msgstr "Démarrez un sprint pour voir son burndown ici."
 
@@ -2171,6 +2176,14 @@ msgstr "Aucune pièce jointe."
 #: ui/templates/projects/ui/partials/task_panel.html
 msgid "Attach"
 msgstr "Joindre"
+
+#: ui/templates/projects/ui/partials/task_panel.html
+#, python-format
+msgid "Only the latest event is shown."
+msgid_plural "Only the latest %(counter)s events are shown."
+msgstr[0] "Seul le dernier événement est affiché."
+msgstr[1] "Seuls les %(counter)s derniers événements sont affichés."
+msgstr[2] "Seuls les %(counter)s derniers événements sont affichés."
 
 #: ui/templates/projects/ui/partials/task_panel.html
 #, python-format

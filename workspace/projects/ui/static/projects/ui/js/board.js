@@ -947,9 +947,10 @@ function projectBoard(config) {
       let full = window.location.origin + url;
       const current = new URL(window.location.href).searchParams;
       const keep = new URLSearchParams();
-      if (this.currentView === 'board' || this.currentView === 'backlog') {
-        // The sprint selection (board switcher, backlog scope) lives in the
-        // URL like the filters; a refresh must keep pointing at it.
+      if (['board', 'backlog', 'analytics'].includes(this.currentView)) {
+        // The sprint selection (board switcher, backlog scope, burndown)
+        // lives in the URL like the filters; a refresh must keep pointing
+        // at it.
         const sprint = current.get('sprint');
         if (sprint) keep.set('sprint', sprint);
       } else if (this.currentView === 'timeline') {

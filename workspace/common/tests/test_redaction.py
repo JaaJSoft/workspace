@@ -250,9 +250,56 @@ class SecretRedactingFilterTests(TestCase):
                     f"status=ok{separator}password={REDACTED}",
                 )
 
-    def test_a_long_word_is_read_in_one_pass(self):
-        with deadline(5):
-            self._render("a" * 60_000 + " x=1")
+    def test_redacts_a_secret_spelled_inside_another_value(self):
+        for message, expected in (
+            ("status=ok&password=SECRETVALUE", "status=ok&password={}"),
+            ("status=ok|password=SECRETVALUE", "status=ok|password={}"),
+            ("url=https://host/x?token=SECRETVALUE", "url=https://host/x?token={}"),
+            ("filter=(password=SECRETVALUE", "filter=(password={}"),
+            ("a=b=password=SECRETVALUE", "a=b=password={}"),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self._render(message), expected.format(REDACTED))
+
+    def test_redacts_a_secret_that_holds_a_separator_to_its_end(self):
+        self.assertEqual(
+            self._render("password=SECRET&VALUE|password=MORE done"),
+            f"password={REDACTED} done",
+        )
+
+    def test_redacts_a_positional_secret_next_to_other_characters(self):
+        """A placeholder taken out of the message while its argument stays
+        makes the formatting raise: the line is lost, and logging prints the
+        arguments to stderr."""
+        for message, arguments in (
+            ("status=%s&password=%s", ("ok", "SECRETVALUE")),
+            ("password=%s&status=%s", ("SECRETVALUE", "ok")),
+            ("login refused (password=%s)", ("SECRETVALUE",)),
+            ("password=prefix-%s", ("SECRETVALUE",)),
+        ):
+            with self.subTest(message=message):
+                rendered = self._render(message, *arguments)
+                self.assertNotIn("SECRETVALUE", rendered)
+                self.assertIn(f"password={REDACTED}", rendered)
+
+    def test_redacts_a_named_secret_whatever_its_key(self):
+        self.assertEqual(
+            self._render(
+                "password=%(value)s state=%(state)s",
+                {"value": "SECRETVALUE", "state": "pending"},
+            ),
+            f"password={REDACTED} state=pending",
+        )
+
+    def test_a_long_message_is_read_in_one_pass(self):
+        for message in (
+            "a" * 60_000 + " x=1",
+            "a=" * 30_000,
+            "password=" * 7_000,
+            "password=x " * 6_000,
+        ):
+            with self.subTest(message=message[:12]), deadline(5):
+                self._render(message)
 
     def test_leaves_an_ordinary_message_untouched(self):
         self.assertEqual(self._render("synced %s folders", 3), "synced 3 folders")

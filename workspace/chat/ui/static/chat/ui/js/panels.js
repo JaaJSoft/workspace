@@ -80,7 +80,7 @@ window.chatPanelsMixin = function chatPanelsMixin() {
         const stats = resp.ok ? await resp.json() : null;
         // Another conversation may have been opened meanwhile.
         if (this.activeConversation?.uuid !== conversationId) return;
-        this.conversationStats = stats;
+        if (stats) this.conversationStats = stats;
       } catch (e) {
         console.error('Failed to load conversation stats', e);
       } finally {

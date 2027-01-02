@@ -424,9 +424,8 @@ window.chatConversationsMixin = function chatConversationsMixin() {
       // Wait for Alpine to render the x-if="activeConversation" template
       // so that #messages-container exists in the DOM
       await this.$nextTick();
-      if (!isOpen()) return;
 
-      const shown = await this.loadMessages({ message });
+      const shown = isOpen() ? await this.loadMessages({ message }) : null;
       // Kept even when it was left at once: nothing else lists it.
       if (!isOpen()) {
         if (conv.is_temporary) await this._keepConversation(conv);

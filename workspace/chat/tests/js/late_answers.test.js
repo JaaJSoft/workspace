@@ -337,6 +337,21 @@ test('a temporary conversation left before it loaded is kept all the same', asyn
   assert.deepStrictEqual(kept, ['a']);
 });
 
+test('a temporary conversation left before it was even drawn is kept too', async () => {
+  const { app, a, b, calls } = buildApp();
+  const kept = [];
+  app._keepConversation = async (conv) => { kept.push(conv.uuid); };
+  a.is_temporary = true;
+
+  const opening = app.selectConversation(a);
+  app.activeConversation = b;
+  await opening;
+
+  assert.deepStrictEqual(kept, ['a']);
+  assert.deepStrictEqual(calls.loaded, []);
+  assert.deepStrictEqual(calls.read, []);
+});
+
 // ── Info panel ─────────────────────────────────────────────
 
 const SECTIONS = [
@@ -378,6 +393,21 @@ test('a section answered last for the previous conversation is dropped', async (
     await first;
 
     assert.equal(app[shown][0].uuid, 'of b', load);
+  }
+});
+
+test('a refusal that comes late leaves what the panel opened again shows', async () => {
+  for (const [load, shown] of SECTIONS) {
+    const { app, requests, ok } = buildApp();
+
+    const first = app[load]('a');
+    const second = app[load]('a');
+    requests[1].answer(ok([{ uuid: 'of a' }]));
+    await second;
+    requests[0].answer({ ok: false });
+    await first;
+
+    assert.equal(app[shown]?.[0]?.uuid, 'of a', load);
   }
 });
 

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadScript } = require('../../../common/tests/js/loader');
+const { loadScript, loadScripts } = require('../../../common/tests/js/loader');
 
 const CONV_UUID = 'conv-1';
 
@@ -13,7 +13,10 @@ const CONV_UUID = 'conv-1';
  */
 function buildApp({ isBot = true } = {}) {
   const scrolled = [];
-  const ctx = loadScript('workspace/chat/ui/static/chat/ui/js/panels.js', {
+  const ctx = loadScripts([
+    'workspace/common/static/ui/js/latest_only.js',
+    'workspace/chat/ui/static/chat/ui/js/panels.js',
+  ], {
     // The panel's two copies: the docked one hidden, the overlay shown.
     document: {
       querySelectorAll: (selector) => [

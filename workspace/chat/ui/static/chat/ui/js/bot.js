@@ -208,6 +208,7 @@ window.chatBotMixin = function chatBotMixin() {
 
     async retryBotResponse(uuid) {
       if (!this.activeConversation) return;
+      const conversation = this.activeConversation.uuid;
 
       // Off the page at once, in every surface that renders it. A message
       // that shares its group is only hidden: the group is drawn again when
@@ -235,9 +236,11 @@ window.chatBotMixin = function chatBotMixin() {
         console.error('Bot retry failed', e);
       }
       if (res?.ok) return;
-      this.botTyping = false;
+      // Another conversation opened meanwhile has its own typing indicator.
+      const isOpen = () => this.activeConversation?.uuid === conversation;
+      if (isOpen()) this.botTyping = false;
       window.AppAlert.error(await window.apiErrorFrom(res, gettext('Failed to ask for another reply.')));
-      await this._refreshCurrentMessages();
+      if (isOpen()) await this._refreshCurrentMessages();
     },
 
     async cancelBotResponse() {
@@ -277,17 +280,22 @@ window.chatBotMixin = function chatBotMixin() {
     async loadBotMemories() {
       const botMember = this._getBotMember();
       if (!botMember) return;
+      const conversation = this.activeConversation.uuid;
       this.loadingBotMemories = true;
       this.botMemories = [];
       try {
         const resp = await fetch(`/api/v1/ai/memories?bot=${botMember.user.id}&limit=1000`, {
           credentials: 'same-origin',
         });
-        if (resp.ok) this.botMemories = await resp.json();
+        const memories = resp.ok ? await resp.json() : null;
+        // Another assistant may have been opened meanwhile.
+        if (this.activeConversation?.uuid !== conversation) return;
+        if (memories) this.botMemories = memories;
       } catch (e) {
         console.error('Failed to load bot memories', e);
+      } finally {
+        if (this.activeConversation?.uuid === conversation) this.loadingBotMemories = false;
       }
-      this.loadingBotMemories = false;
     },
 
     async editMemory(mem) {
@@ -498,13 +506,15 @@ window.chatBotMixin = function chatBotMixin() {
         const resp = await fetch(`/api/v1/chat/conversations/${conversationId}/schedules`, {
           credentials: 'same-origin',
         });
-        if (resp.ok) {
-          this.scheduledMessages = await resp.json();
-        }
+        const schedules = resp.ok ? await resp.json() : null;
+        // Another assistant may have been opened meanwhile.
+        if (this.activeConversation?.uuid !== conversationId) return;
+        if (schedules) this.scheduledMessages = schedules;
       } catch (e) {
         console.error('Failed to load schedules', e);
+      } finally {
+        if (this.activeConversation?.uuid === conversationId) this.loadingSchedules = false;
       }
-      this.loadingSchedules = false;
     },
 
     scheduleTimingLabel(sched) {

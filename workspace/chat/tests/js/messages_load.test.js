@@ -79,6 +79,22 @@ test('loadMessages swaps the surface load targets from the conversation endpoint
   assert.equal(app.loadingMessages, false);
 });
 
+test('the spinner stays until the conversation on screen has loaded', async () => {
+  const landings = [];
+  const { app } = buildApp({ ajax: () => new Promise((resolve) => { landings.push(resolve); }) });
+
+  const first = app.loadMessages();
+  app.activeConversation = { uuid: 'c2' };
+  const second = app.loadMessages();
+  landings[0]([]);
+  await first;
+  assert.equal(app.loadingMessages, true);
+
+  landings[1]([]);
+  await second;
+  assert.equal(app.loadingMessages, false);
+});
+
 test('loadMessages reads where the page sits off the state element after the merge', async () => {
   const { app } = buildApp();
   await app.loadMessages();

@@ -18,6 +18,7 @@ import time
 
 from playwright.sync_api import expect
 
+from workspace.ai.models import BotProfile
 from workspace.chat.models import Conversation, ConversationMember, Message
 from workspace.chat.services.rendering import render_message_body
 from workspace.common.tests.e2e.base import PlaywrightTestCase
@@ -97,3 +98,75 @@ class RapidConversationSwitchTests(PlaywrightTestCase):
             held[str(self.conv_b.uuid)].continue_()
         expect(flow.get_by_text("message from bravo conversation")).to_be_visible()
         expect(flow.get_by_text("message from alpha conversation")).to_have_count(0)
+
+
+class SwitchWithADialogUpTests(PlaywrightTestCase):
+    """The keyboard opens the next unread conversation under an open dialog."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = self.create_user(username="switch-tester", password="pass12345")
+        self.first = self._assistant_conversation("first-bot")
+        self.second = self._assistant_conversation("second-bot")
+
+    def _assistant_conversation(self, name):
+        bot = self.create_user(username=name)
+        BotProfile.objects.create(user=bot, system_prompt="x")
+        conv = Conversation.objects.create(
+            kind=Conversation.Kind.DM, title=name, created_by=self.user
+        )
+        ConversationMember.objects.create(
+            conversation=conv, user=self.user, unread_count=1
+        )
+        ConversationMember.objects.create(conversation=conv, user=bot)
+        body = f"message from {name}"
+        Message.objects.create(
+            conversation=conv,
+            author=bot,
+            body=body,
+            body_html=render_message_body(body),
+        )
+        return conv
+
+    def _open_first_and_ask(self, button):
+        self.login_as(self.user)
+        self.page.goto(f"{self.live_server_url}/chat/{self.first.uuid}")
+        self.page.evaluate("document.getElementById('djDebugRoot')?.remove()")
+        flow = self.page.locator("#messages-container")
+        expect(flow.get_by_text("message from first-bot")).to_be_visible()
+        self.page.evaluate(
+            "Alpine.$data(document.getElementById('messages-container')).openInfoPanel()"
+        )
+        self.page.get_by_role("button", name=button, exact=True).locator(
+            "visible=true"
+        ).click()
+        dialog = self.page.locator("#app-dialog-confirm")
+        expect(dialog).to_be_visible()
+        return flow, dialog
+
+    def test_clear_all_empties_the_conversation_it_was_asked_for(self):
+        flow, dialog = self._open_first_and_ask("Clear")
+        self.page.keyboard.press("Alt+Shift+ArrowDown")
+        expect(flow.get_by_text("message from second-bot")).to_be_visible()
+
+        with self.page.expect_response(
+            lambda response: response.request.method == "DELETE"
+        ) as cleared:
+            dialog.get_by_role("button", name="Clear all").click()
+
+        self.assertIn(str(self.first.uuid), cleared.value.url)
+        self.assertFalse(self.first.messages.filter(deleted_at__isnull=True).exists())
+        self.assertTrue(self.second.messages.filter(deleted_at__isnull=True).exists())
+        expect(flow.get_by_text("message from second-bot")).to_be_visible()
+
+    def test_the_leave_dialog_names_the_conversation_it_leaves(self):
+        flow, dialog = self._open_first_and_ask("Leave")
+        self.page.keyboard.press("Alt+Shift+ArrowDown")
+        expect(flow.get_by_text("message from second-bot")).to_be_visible()
+        expect(dialog).to_contain_text("first-bot")
+
+        dialog.get_by_role("button", name="Leave").click()
+
+        expect(self.page.locator(f"#conv-item-{self.first.uuid}")).to_have_count(0)
+        expect(self.page.locator(f"#conv-item-{self.second.uuid}")).to_be_visible()
+        expect(flow.get_by_text("message from second-bot")).to_be_visible()

@@ -77,7 +77,7 @@ test('changing someone else leaves the reader role alone', async () => {
 test('a member the server answers that the list did not hold is added to it', () => {
   const { app } = buildApp();
 
-  app._applyMember(member(3, 'member'));
+  app._applyMember(CONV_UUID, member(3, 'member'));
 
   assert.deepStrictEqual(Array.from(app.activeConversation.members, m => m.user.id), [1, 2, 3]);
   assert.deepStrictEqual(Array.from(app.conversations[0].members, m => m.user.id), [1, 2, 3]);

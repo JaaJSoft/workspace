@@ -47,6 +47,7 @@ function buildApp({ fetched = null, fetchOk = true, shown = [], answer = null } 
     hasNewerMessages: false,
     _messageIdPrefix: () => 'msg',
     _showLatestPreservingScroll: async () => { calls.messageRefreshes += 1; },
+    conversationName: (conv) => conv.uuid,
     closeConversation: () => { calls.closed += 1; },
     refreshConversationList: () => { calls.listRefreshes += 1; },
     // Copied out of the script's realm, which the assertions compare across.

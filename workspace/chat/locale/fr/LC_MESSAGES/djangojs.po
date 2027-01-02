@@ -280,8 +280,8 @@ msgid "Leave conversation"
 msgstr "Quitter la conversation"
 
 #: ui/static/chat/ui/js/members.js
-msgid "Are you sure you want to leave this conversation?"
-msgstr "Voulez-vous vraiment quitter cette conversation ?"
+msgid "Are you sure you want to leave the conversation \"%(name)s\"?"
+msgstr "Voulez-vous vraiment quitter la conversation « %(name)s » ?"
 
 #: ui/static/chat/ui/js/members.js
 msgctxt "conversation"

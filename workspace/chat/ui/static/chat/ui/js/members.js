@@ -10,13 +10,27 @@ window.chatMembersMixin = function chatMembersMixin() {
     addMemberShowDropdown: false,
     addMemberHighlight: -1,
     addMemberSaving: false,
+    // The conversation the dialog was opened for.
+    addMemberConversation: null,
 
     // ── Group avatar cropper state ───────────────────────────
     _cropper: null,
     _cropFile: null,
+    // The conversation the picture was picked for.
+    _cropConversation: null,
     _cropUploading: false,
 
     _linkCopied: false,
+
+    // The conversation an action began on, as the page holds it: open, and in
+    // the list. Another one may be open by the time a dialog or the server
+    // answers: an action keeps the uuid it started from, and changes these.
+    _copiesOf(uuid) {
+      return [
+        this.activeConversation?.uuid === uuid ? this.activeConversation : null,
+        this.conversations.find(c => c.uuid === uuid),
+      ].filter(Boolean);
+    },
 
     // ── Roles ────────────────────────────────────────────────
     // The server is the gate: these only hide what it would refuse. In a group
@@ -34,11 +48,9 @@ window.chatMembersMixin = function chatMembersMixin() {
     },
 
     // A membership the server answered: it takes its place among the
-    // members of the open conversation and of its row in the list.
-    _applyMember(member) {
-      const listed = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
-      for (const conv of [this.activeConversation, listed]) {
-        if (!conv) continue;
+    // members of its conversation.
+    _applyMember(uuid, member) {
+      for (const conv of this._copiesOf(uuid)) {
         const others = (conv.members || []).filter(m => m.user.id !== member.user.id);
         const at = (conv.members || []).findIndex(m => m.user.id === member.user.id);
         conv.members = at === -1
@@ -50,15 +62,16 @@ window.chatMembersMixin = function chatMembersMixin() {
 
     async setMemberRole(userId, role) {
       if (!this.isGroupAdmin()) return;
+      const { uuid } = this.activeConversation;
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/members/${userId}`, {
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/members/${userId}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
           body: JSON.stringify({ role }),
         });
         if (resp.ok) {
-          this._applyMember(await resp.json());
+          this._applyMember(uuid, await resp.json());
         }
       } catch (e) {
         console.error('Failed to change member role', e);
@@ -68,7 +81,7 @@ window.chatMembersMixin = function chatMembersMixin() {
     // ── Conversation rename / description / clear / leave ───
     async renameConversation() {
       if (!this.activeConversation) return;
-      const isBot = this.activeConversation.is_bot_conversation;
+      const { uuid, is_bot_conversation: isBot } = this.activeConversation;
       if (!isBot && !this.isGroupAdmin()) return;
       const current = this.activeConversation.title || '';
       const title = await AppDialog.prompt({
@@ -85,16 +98,14 @@ window.chatMembersMixin = function chatMembersMixin() {
       if (!trimmed || trimmed === current) return;
 
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}`, {
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
           body: JSON.stringify({ title: trimmed }),
         });
         if (resp.ok) {
-          this.activeConversation.title = trimmed;
-          const conv = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
-          if (conv) conv.title = trimmed;
+          for (const conv of this._copiesOf(uuid)) conv.title = trimmed;
           this.refreshConversationList();
         }
       } catch (e) {
@@ -104,6 +115,7 @@ window.chatMembersMixin = function chatMembersMixin() {
 
     async editDescription() {
       if (!this.canEditConversationDetails()) return;
+      const { uuid } = this.activeConversation;
       const current = this.activeConversation.description || '';
       const description = await AppDialog.prompt({
         title: gettext('Edit description'),
@@ -120,16 +132,14 @@ window.chatMembersMixin = function chatMembersMixin() {
       if (trimmed === current) return;
 
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}`, {
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
           body: JSON.stringify({ description: trimmed }),
         });
         if (resp.ok) {
-          this.activeConversation.description = trimmed;
-          const conv = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
-          if (conv) conv.description = trimmed;
+          for (const conv of this._copiesOf(uuid)) conv.description = trimmed;
         }
       } catch (e) {
         console.error('Failed to update description', e);
@@ -139,6 +149,7 @@ window.chatMembersMixin = function chatMembersMixin() {
 
     async clearConversation() {
       if (!this.activeConversation?.can_clear) return;
+      const { uuid } = this.activeConversation;
       const ok = await AppDialog.confirm({
         title: gettext('Clear conversation'),
         message: gettext('This will permanently delete all messages and media in this conversation. This cannot be undone.'),
@@ -150,13 +161,13 @@ window.chatMembersMixin = function chatMembersMixin() {
       if (!ok) return;
 
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/messages`, {
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/messages`, {
           method: 'DELETE',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
         if (resp.ok) {
-          await this._refreshCurrentMessages();
+          if (this.activeConversation?.uuid === uuid) await this._refreshCurrentMessages();
           this.refreshConversationList();
         }
       } catch (e) {
@@ -173,9 +184,14 @@ window.chatMembersMixin = function chatMembersMixin() {
     async leaveConversation() {
       if (!this.activeConversation) return;
       if (this.isGroupLinkedConversation()) return;
+      const { uuid } = this.activeConversation;
       const ok = await AppDialog.confirm({
         title: gettext('Leave conversation'),
-        message: gettext('Are you sure you want to leave this conversation?'),
+        message: interpolate(
+          gettext('Are you sure you want to leave the conversation "%(name)s"?'),
+          { name: this.conversationName(this.activeConversation) },
+          true,
+        ),
         okLabel: pgettext('conversation', 'Leave'),
         okClass: 'btn-error',
         icon: 'log-out',
@@ -183,9 +199,6 @@ window.chatMembersMixin = function chatMembersMixin() {
       });
       if (!ok) return;
 
-      // Kept from before the request: its echo on the stream can close the
-      // conversation ahead of the answer, and another may be open by then.
-      const uuid = this.activeConversation.uuid;
       try {
         // Leaving is taking oneself off the members.
         const resp = await fetch(
@@ -223,6 +236,7 @@ window.chatMembersMixin = function chatMembersMixin() {
     async addMembersToConversation() {
       if (!this.isGroupAdmin()) return;
       if (this.isGroupLinkedConversation()) return;
+      this.addMemberConversation = this.activeConversation;
       this.addMemberSelected = [];
       this.addMemberSearchQuery = '';
       this.addMemberResults = [];
@@ -249,7 +263,7 @@ window.chatMembersMixin = function chatMembersMixin() {
         });
         if (resp.ok) {
           const users = await resp.json();
-          const existingIds = new Set((this.activeConversation.members || []).map(m => m.user.id));
+          const existingIds = new Set((this.addMemberConversation.members || []).map(m => m.user.id));
           const selectedIds = new Set(this.addMemberSelected.map(u => u.id));
           this.addMemberResults = (users || [])
             .filter(u => u.id !== this.currentUserId)
@@ -300,10 +314,11 @@ window.chatMembersMixin = function chatMembersMixin() {
     },
 
     async confirmAddMembers() {
-      if (!this.addMemberSelected.length || !this.activeConversation) return;
+      if (!this.addMemberSelected.length || !this.addMemberConversation) return;
+      const { uuid } = this.addMemberConversation;
       this.addMemberSaving = true;
       // One request per person: each answers the membership it made.
-      const url = `/api/v1/chat/conversations/${this.activeConversation.uuid}/members`;
+      const url = `/api/v1/chat/conversations/${uuid}/members`;
       const refused = [];
       // What the server said of the first person it refused.
       let refusal = null;
@@ -316,7 +331,7 @@ window.chatMembersMixin = function chatMembersMixin() {
             body: JSON.stringify({ user: user.id }),
           });
           if (resp.ok) {
-            this._applyMember(await resp.json());
+            this._applyMember(uuid, await resp.json());
           } else {
             refused.push(user);
             refusal ??= await resp.json().catch(() => null);
@@ -337,6 +352,7 @@ window.chatMembersMixin = function chatMembersMixin() {
     async removeMember(userId) {
       if (!this.isGroupAdmin()) return;
       if (this.isGroupLinkedConversation()) return;
+      const { uuid } = this.activeConversation;
       const member = this.activeConversation.members?.find(m => m.user.id === userId);
       const ok = await AppDialog.confirm({
         title: gettext('Remove member'),
@@ -351,15 +367,15 @@ window.chatMembersMixin = function chatMembersMixin() {
       if (!ok) return;
 
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/members/${userId}`, {
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/members/${userId}`, {
           method: 'DELETE',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
         if (resp.ok) {
-          this.activeConversation.members = this.activeConversation.members.filter(m => m.user.id !== userId);
-          const conv = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
-          if (conv) conv.members = this.activeConversation.members;
+          for (const conv of this._copiesOf(uuid)) {
+            conv.members = (conv.members || []).filter(m => m.user.id !== userId);
+          }
           this.refreshConversationList();
         }
       } catch (e) {
@@ -373,6 +389,7 @@ window.chatMembersMixin = function chatMembersMixin() {
       const file = fileInput.files?.[0];
       if (!file) return;
       this._cropFile = file;
+      this._cropConversation = this.activeConversation;
 
       const reader = new FileReader();
       reader.onload = async (e) => {
@@ -401,7 +418,8 @@ window.chatMembersMixin = function chatMembersMixin() {
     },
 
     async confirmAvatarCrop() {
-      if (!this._cropper || !this._cropFile || !this.activeConversation) return;
+      if (!this._cropper || !this._cropFile || !this._cropConversation) return;
+      const { uuid } = this._cropConversation;
       this._cropUploading = true;
 
       const data = window.avatarCropper.crop(this._cropper);
@@ -413,7 +431,7 @@ window.chatMembersMixin = function chatMembersMixin() {
       formData.append('crop_h', data.height);
 
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/avatar`, {
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/avatar`, {
           method: 'PUT',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
@@ -421,10 +439,10 @@ window.chatMembersMixin = function chatMembersMixin() {
         });
         if (resp.ok) {
           const bust = String(Date.now());
-          this.activeConversation.has_avatar = true;
-          this.activeConversation._avatar_bust = bust;
-          const conv = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
-          if (conv) { conv.has_avatar = true; conv._avatar_bust = bust; }
+          for (const conv of this._copiesOf(uuid)) {
+            conv.has_avatar = true;
+            conv._avatar_bust = bust;
+          }
           this.refreshConversationList();
         }
       } catch (e) {
@@ -437,6 +455,7 @@ window.chatMembersMixin = function chatMembersMixin() {
           this._cropper = null;
         }
         this._cropFile = null;
+        this._cropConversation = null;
       }
     },
 
@@ -447,10 +466,12 @@ window.chatMembersMixin = function chatMembersMixin() {
         this._cropper = null;
       }
       this._cropFile = null;
+      this._cropConversation = null;
     },
 
     async removeGroupAvatar() {
       if (!this.isGroupAdmin()) return;
+      const { uuid } = this.activeConversation;
 
       const ok = await AppDialog.confirm({
         title: gettext('Remove avatar'),
@@ -463,16 +484,16 @@ window.chatMembersMixin = function chatMembersMixin() {
       if (!ok) return;
 
       try {
-        const resp = await fetch(`/api/v1/chat/conversations/${this.activeConversation.uuid}/avatar`, {
+        const resp = await fetch(`/api/v1/chat/conversations/${uuid}/avatar`, {
           method: 'DELETE',
           headers: { 'X-CSRFToken': getCSRFToken() },
           credentials: 'same-origin',
         });
         if (resp.ok) {
-          this.activeConversation.has_avatar = false;
-          this.activeConversation._avatar_bust = null;
-          const conv = this.conversations.find(c => c.uuid === this.activeConversation.uuid);
-          if (conv) { conv.has_avatar = false; conv._avatar_bust = null; }
+          for (const conv of this._copiesOf(uuid)) {
+            conv.has_avatar = false;
+            conv._avatar_bust = null;
+          }
           this.refreshConversationList();
         }
       } catch (e) {

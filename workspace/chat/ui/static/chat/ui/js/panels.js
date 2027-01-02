@@ -5,6 +5,8 @@
 // most one may be open. Every opener closes the other two; enforcing that in
 // only one direction leaves two panels side by side on desktop.
 window.chatPanelsMixin = function chatPanelsMixin() {
+  const mediaRequests = window.latestOnly();
+  const searchRequests = window.latestOnly();
   return {
     // ── Info panel state ─────────────────────────────────────
     showInfoPanel: false,
@@ -75,20 +77,26 @@ window.chatPanelsMixin = function chatPanelsMixin() {
         const resp = await fetch(`/api/v1/chat/conversations/${conversationId}/stats`, {
           credentials: 'same-origin',
         });
-        if (resp.ok) {
-          this.conversationStats = await resp.json();
-        }
+        const stats = resp.ok ? await resp.json() : null;
+        // Another conversation may have been opened meanwhile.
+        if (this.activeConversation?.uuid !== conversationId) return;
+        if (stats) this.conversationStats = stats;
       } catch (e) {
         console.error('Failed to load conversation stats', e);
+      } finally {
+        if (this.activeConversation?.uuid === conversationId) this.loadingStats = false;
       }
-      this.loadingStats = false;
     },
 
+    // Another filter or another conversation supersedes what is still out,
+    // the next page of the list included.
     async loadConversationMedia(conversationId, append = false) {
+      const request = append ? mediaRequests.join() : mediaRequests.start();
       if (append) {
         this.loadingMoreMedia = true;
       } else {
         this.loadingMedia = true;
+        this.loadingMoreMedia = false;
         this.conversationMedia = [];
         this.conversationMediaTotal = 0;
       }
@@ -107,6 +115,7 @@ window.chatPanelsMixin = function chatPanelsMixin() {
         );
         if (resp.ok) {
           const page = await resp.json();
+          if (!request.isCurrent()) return;
           if (append) {
             this.conversationMedia.push(...page);
           } else {
@@ -117,6 +126,7 @@ window.chatPanelsMixin = function chatPanelsMixin() {
       } catch (e) {
         console.error('Failed to load conversation media', e);
       }
+      if (!request.isCurrent()) return;
       this.loadingMedia = false;
       this.loadingMoreMedia = false;
     },
@@ -152,6 +162,7 @@ window.chatPanelsMixin = function chatPanelsMixin() {
     },
 
     closeSearchPanel() {
+      searchRequests.cancel();
       this.showSearchPanel = false;
       this.searchQuery = '';
       this.searchResults = [];
@@ -196,11 +207,14 @@ window.chatPanelsMixin = function chatPanelsMixin() {
       const q = (this.searchQuery || '').trim();
       const filtersActive = this.hasActiveSearchFilters();
       if (q.length < 2 && !filtersActive) {
+        searchRequests.cancel();
         this.searchResults = [];
+        this.searchLoading = false;
         return;
       }
       if (!this.activeConversation) return;
 
+      const request = searchRequests.start();
       this.searchLoading = true;
       try {
         // The search is the message list, filtered: what was deleted is left out.
@@ -218,12 +232,15 @@ window.chatPanelsMixin = function chatPanelsMixin() {
           { credentials: 'same-origin' }
         );
         if (resp.ok) {
-          this.searchResults = await resp.json();
+          const results = await resp.json();
+          if (!request.isCurrent()) return;
+          this.searchResults = results;
           this.searchHighlight = -1;
         }
       } catch (e) {
         console.error('Failed to search messages', e);
       }
+      if (!request.isCurrent()) return;
       this.searchLoading = false;
     },
 

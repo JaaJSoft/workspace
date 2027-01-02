@@ -41,6 +41,9 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     // ── State ────────────────────────────────────────────────
     messageBody: '',
     loadingMessages: false,
+    // The number of the last loadMessages: the one that says when the list is
+    // no longer loading.
+    _messagesLoadSeq: 0,
     // Loads of the message list still waiting on the server, full ones and
     // refreshes alike, and who waits for the last of them to land.
     _messagesRefreshing: 0,
@@ -204,6 +207,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
     async loadMessages({ message = null } = {}) {
       const none = { targetUuid: null, targetThreadRoot: null };
       if (this._surfaceGone()) return none;
+      const load = ++this._messagesLoadSeq;
       this.loadingMessages = true;
       // Drop the previous content so a conversation switch does not show the
       // old conversation under the spinner. Only the items are cleared: the
@@ -237,7 +241,7 @@ window.chatMessagesMixin = function chatMessagesMixin() {
       } finally {
         this._messagesLoadSettled();
       }
-      this.loadingMessages = false;
+      if (load === this._messagesLoadSeq) this.loadingMessages = false;
       return shown;
     },
 

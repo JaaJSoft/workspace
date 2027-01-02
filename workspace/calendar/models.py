@@ -132,7 +132,7 @@ class Event(models.Model):
 
     # iCalendar integration (RFC 5545 / iTIP)
     ical_uid = models.CharField(max_length=512, null=True, blank=True, default=None)
-    ical_sequence = models.IntegerField(default=0)
+    ical_sequence = models.BigIntegerField(default=0)
     external_organizer = models.EmailField(null=True, blank=True, default=None)
     source_message = models.ForeignKey(
         "mail.MailMessage",

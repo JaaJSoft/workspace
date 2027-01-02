@@ -126,12 +126,22 @@ def _ical_utc(value):
     return value.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
+def stored_lines(text):
+    """The content lines of a stored *text*, without the blank ones.
+
+    Not ``splitlines()``, which also breaks a line at characters that are part
+    of its text in iCalendar: a vertical tab, U+2028...
+    """
+    lines = (text or "").replace("\r", "\n").split("\n")
+    return [line for line in lines if line.strip()]
+
+
 def _rule_lines(rule_text):
     """The recurrence lines, each a complete property.
 
     A line that names no property is an RRULE, as dateutil reads it.
     """
-    lines = filter(None, map(str.strip, rule_text.splitlines()))
+    lines = map(str.strip, stored_lines(rule_text))
     return [line if ":" in line else f"RRULE:{line}" for line in lines]
 
 
@@ -283,6 +293,46 @@ def _date_list_instants(value, params, zone):
         return []
     value_zone = _zone_or_utc(params["TZID"]) if "TZID" in params else zone
     return [_value_instant(parsed, value_zone) for parsed in vDDDLists.from_ical(text)]
+
+
+def _utc_values(body, slots):
+    """The value of an RDATE or EXDATE whose dates are now *slots*, in UTC.
+
+    *body* is the value they come from: a PERIOD keeps its length.
+    """
+    values = vDDDLists.from_ical(body.strip().strip(","))
+    written = []
+    for slot, value in zip(slots, values, strict=True):
+        text = _ical_utc(slot)
+        if isinstance(value, tuple):
+            start, end = value
+            if isinstance(end, timedelta):
+                # Days are the calendar's, hours are elapsed time, whatever
+                # the clock does meanwhile (RFC 5545 3.3.6).
+                finish = (slot + timedelta(days=end.days)).astimezone(UTC)
+                finish += timedelta(seconds=end.seconds)
+            else:
+                finish = slot + (end - start)
+            text += f"/{_ical_utc(finish)}"
+        written.append(text)
+    return ",".join(written)
+
+
+def without_zone(line, zone):
+    """*line*, a date property in *zone*, with its dates as UTC instants.
+
+    For a zone its TZID alone does not name: nothing reading the stored line
+    later could resolve it. A line of bare days, which no zone moves, is left
+    as it is.
+    """
+    name, params, body = contentline(line)
+    values = vDDDLists.from_ical(body.strip().strip(","))
+    if not all(isinstance(value, datetime | tuple) for value in values):
+        return line
+    slots = [_value_instant(value, zone) for value in values]
+    del params["TZID"]
+    head = ";".join(filter(None, [name, params.to_ical().decode()]))
+    return f"{head}:{_utc_values(body, slots)}"
 
 
 def _normalized_rrule_body(value, zone):
@@ -1130,15 +1180,8 @@ def _moved_dates(body, params, move, zone):
     slots = [move(slot) for slot in _date_list_instants(body, params, zone)]
     if move.all_day:
         return ";VALUE=DATE:" + ",".join(f"{slot:%Y%m%d}" for slot in slots)
-    values = vDDDLists.from_ical(body.strip().strip(","))
-    if not any(isinstance(value, tuple) for value in values):
-        return ":" + ",".join(map(_ical_utc, slots))
-    periods = []
-    for slot, value in zip(slots, values, strict=True):
-        start, end = value
-        length = end if isinstance(end, timedelta) else end - start
-        periods.append(f"{_ical_utc(slot)}/{_ical_utc(slot + length)}")
-    return ";VALUE=PERIOD:" + ",".join(periods)
+    values = _utc_values(body, slots)
+    return f";VALUE=PERIOD:{values}" if "/" in values else f":{values}"
 
 
 def is_simple_stepping(rule_text):

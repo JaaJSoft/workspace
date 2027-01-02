@@ -8,6 +8,7 @@ of them. Handlers run for real, on the thread the run gives them.
 import threading
 import time
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -22,6 +23,7 @@ from pydantic_ai.messages import (
 from workspace.ai.models import AITask, BotProfile, UserMemory
 from workspace.ai.services.bot_runs import StopReason
 from workspace.ai.tasks.chat import generate_chat_response
+from workspace.ai.tool_registry import ToolOutcome
 from workspace.chat.models import Conversation, ConversationMember, Message
 from workspace.users.services.settings import set_setting
 
@@ -54,7 +56,15 @@ class AnsweredTests(BotRunCase):
         self.assertEqual(len(self.script.requests), 1)
         self.assertEqual(
             self.script.tools,
-            ["ask_user", "explode", "fail", "read_webpage", "show_image", "write_note"],
+            [
+                "ask_user",
+                "confirm_first",
+                "explode",
+                "fail",
+                "read_webpage",
+                "show_image",
+                "write_note",
+            ],
         )
 
     def test_the_conversation_carries_each_round(self):
@@ -247,7 +257,15 @@ class RoundCapTests(BotRunCase):
         self.assertIs(run.stop, StopReason.ANSWERED)
         self.assertEqual(
             self.script.tools,
-            ["ask_user", "explode", "fail", "read_webpage", "show_image", "write_note"],
+            [
+                "ask_user",
+                "confirm_first",
+                "explode",
+                "fail",
+                "read_webpage",
+                "show_image",
+                "write_note",
+            ],
         )
 
 
@@ -362,6 +380,44 @@ class AwaitingUserTests(BotRunCase):
         self.assertEqual(
             run.tool_data[0]["results"], [{"tool_call_id": "c1", "content": "asked"}]
         )
+
+    def test_a_call_that_only_asked_to_confirm_is_recorded_as_such(self):
+        with patch("workspace.ai.services.bot_runs.notify_tool_step_done") as finished:
+            run = self.run_bot(
+                reply("Sure?", call("confirm_first", {}, "c1")),
+                repeat=True,
+                conversation_id=uuid4(),
+            )
+
+        self.assertEqual(
+            run.tool_data[0]["results"],
+            [
+                {
+                    "tool_call_id": "c1",
+                    "content": "awaiting confirmation",
+                    "outcome": "asked",
+                }
+            ],
+        )
+        self.assertIs(finished.call_args.args[-1], ToolOutcome.ASKED)
+
+    def test_the_end_of_a_call_says_whether_it_failed(self):
+        for name, outcome in (
+            ("write_note", ToolOutcome.DONE),
+            ("fail", ToolOutcome.FAILED),
+        ):
+            with (
+                self.subTest(name),
+                patch(
+                    "workspace.ai.services.bot_runs.notify_tool_step_done"
+                ) as finished,
+            ):
+                self.run_bot(
+                    reply("", call(name, {}, "c1")),
+                    reply("done"),
+                    conversation_id=uuid4(),
+                )
+                self.assertIs(finished.call_args.args[-1], outcome)
 
     def test_a_question_without_a_word_is_still_a_reply(self):
         run = self.run_bot(reply("", call("ask_user", {}, "c1")), repeat=True)

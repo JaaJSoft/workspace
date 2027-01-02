@@ -23,6 +23,18 @@ msgstr "Événement créé"
 msgid "Event updated"
 msgstr "Événement modifié"
 
+#: ai_tools.py
+msgid "Asked to update event"
+msgstr "Demande de modification"
+
+#: ai_tools.py
+msgid "Asked to cancel event"
+msgstr "Demande d’annulation"
+
+#: ai_tools.py
+msgid "Asked to answer invitation"
+msgstr "Demande de réponse à l’invitation"
+
 #: ai_tools.py services/polls.py
 #, python-format
 msgid "Poll invitation: \"%(title)s\""

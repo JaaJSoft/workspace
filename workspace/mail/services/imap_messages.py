@@ -100,6 +100,12 @@ def fetch_original(account, message, headers_only=False):
     return bytes(item[key])
 
 
+class MoveUnconfirmed(Exception):
+    """A move that broke off once its copy was asked for: the target may hold
+    the message while the source still does, and moving it again may leave the
+    target with two."""
+
+
 def delete_message(account, message):
     """Remove a message from the IMAP server for good."""
     with imap_session(account) as client:
@@ -134,20 +140,27 @@ def move_message(account, message, target_folder):
 
     Returns the UID the message got in `target_folder`, or None when the
     server did not say (no UIDPLUS) and no single copy carrying its
-    Message-ID turned up there either.
+    Message-ID turned up there either. Raises `MoveUnconfirmed` when the
+    target may have taken the message all the same; any other error left it
+    where it was.
     """
     uid = message.imap_uid
     with imap_session(account) as client:
         uid_next = _uid_next(client, target_folder.name)
         client.select_folder(message.folder.name)
         last_response_code(client, "COPYUID")
-        if client.has_capability("MOVE"):
-            client.move([uid], target_folder.name)
-            copied_uid = _copied_uid(client, uid)
-        else:
-            client.copy([uid], target_folder.name)
-            copied_uid = _copied_uid(client, uid)
-            _expunge(client, [uid])
+        in_one_command = client.has_capability("MOVE")
+        transfer = client.move if in_one_command else client.copy
+        try:
+            transfer([uid], target_folder.name)
+        except ConnectionLost as error:
+            raise MoveUnconfirmed(str(error)) from error
+        copied_uid = _copied_uid(client, uid)
+        if not in_one_command:
+            try:
+                _expunge(client, [uid])
+            except (IMAPClientError, OSError) as error:
+                raise MoveUnconfirmed(str(error)) from error
         if copied_uid is None:
             copied_uid = _find_copy(
                 account, target_folder.name, message.message_id, uid_next

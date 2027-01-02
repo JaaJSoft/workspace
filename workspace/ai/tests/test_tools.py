@@ -90,6 +90,26 @@ class BadgeLabelTests(TestCase):
         badge = tool_registry.get_badge("nope_tool")
         self.assertEqual(badge["label"], "nope_tool")
         self.assertEqual(badge["running_label"], "nope_tool")
+        self.assertEqual(badge["asked_label"], "nope_tool")
+
+    def test_every_tool_that_asks_to_confirm_names_the_asking(self):
+        # Without it, a question reads in the timeline as the thing done.
+        asking = {
+            registered.name
+            for registered in tool_registry.get_all()
+            if {"confirm", "confirmation_token"}
+            & set(
+                json.dumps(registered.function_schema.json_schema)
+                .replace('"', " ")
+                .split()
+            )
+        }
+        self.assertGreaterEqual(
+            asking, {"send_email", "update_file", "update_event", "cancel_event"}
+        )
+        for name in asking:
+            badge = tool_registry.get_badge(name)
+            self.assertNotEqual(badge["asked_label"], badge["label"], name)
 
     def test_running_label_defaults_to_the_declared_label(self):
         registry = ToolRegistry()

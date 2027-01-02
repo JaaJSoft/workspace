@@ -72,7 +72,7 @@ have its tools turned off entirely.
 | Mail | `search_emails`, `read_email`, `list_folders`, `list_labels` | Find and read messages. |
 | | `draft_email`, `reply_to_email` | Write a message or a threaded reply into your Drafts folder. |
 | | `mark_email`, `move_email`, `delete_email`, `label_email` | Triage: star, read, file, trash or label. |
-| | `send_email` | Send a message. Off unless the bot may send mail, and always shown to you for confirmation first. |
+| | `send_email` | Send a message. Off unless the bot may send mail, and always shown to you for confirmation first: the account, every recipient, the subject and the text. |
 | Calendar | `list_calendars`, `list_upcoming_events`, `search_events`, `check_availability` | Read your schedule. |
 | | `create_event`, `update_event`, `cancel_event`, `respond_to_invitation` | Book, move or cancel events and answer invitations. Cancelling a whole series or one occurrence is always an explicit choice. |
 | | `create_poll`, `get_poll_results` | Run a scheduling poll and read its votes. |

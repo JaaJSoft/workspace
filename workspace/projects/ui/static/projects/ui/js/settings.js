@@ -1107,6 +1107,8 @@ function projectSprints(config) {
     error: '',
     // The reading of the list asked last, a promise.
     loading: null,
+    // Whether the add form is to open once that list is there.
+    addAwaited: false,
 
     init() {
       return this.load();
@@ -1149,11 +1151,14 @@ function projectSprints(config) {
     // They come from the list as it stands: opening the dialog has just
     // asked for it again.
     async openAdd() {
+      this.addAwaited = true;
       await this.loading;
-      if (!this.adding) this.toggleAdd();
+      // Opened by hand meanwhile, and maybe cancelled since.
+      if (this.addAwaited && !this.adding) this.toggleAdd();
     },
 
     toggleAdd() {
+      this.addAwaited = false;
       if (this.adding) {
         this.adding = false;
         return;

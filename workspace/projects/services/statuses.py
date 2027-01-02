@@ -103,6 +103,10 @@ def delete_status(status, *, move_to=None, actor=None):
     """
     project = status.project
     with transaction.atomic():
+        # Before the columns, as complete_sprint does: the moved tasks may join
+        # the running sprint, and their foreign key waits for its row.
+        # no_key: a full lock would in turn hold back a task moved by hand.
+        list(project.sprints.select_for_update(no_key=True))
         # Locking every column row serializes two concurrent deletions the
         # same way _other_active_admins_locked does for admin removals.
         statuses = list(project.statuses.select_for_update())

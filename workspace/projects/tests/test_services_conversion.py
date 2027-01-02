@@ -14,7 +14,7 @@ from workspace.projects.services.projects import (
 )
 from workspace.projects.services.tasks import create_task
 
-from .base import ProjectTestMixin
+from .base import ProjectTestMixin, tokyo_day_ahead_of_utc
 
 
 class ConversionTestCase(ProjectTestMixin, TestCase):
@@ -148,15 +148,16 @@ class ToKanbanTests(ConversionTestCase):
 
     def test_closes_a_sprint_started_ahead_of_its_plan_with_ordered_dates(self):
         project = self.scrum_project()
-        sprint = project.sprints.create(
-            name="Sprint 1",
-            state=Sprint.State.ACTIVE,
-            start_date=timezone.localdate() + timedelta(days=3),
-        )
-        convert_project_type(project, Project.Type.KANBAN, actor=self.admin)
+        with tokyo_day_ahead_of_utc() as today:
+            sprint = project.sprints.create(
+                name="Sprint 1",
+                state=Sprint.State.ACTIVE,
+                start_date=today + timedelta(days=3),
+            )
+            convert_project_type(project, Project.Type.KANBAN, actor=self.admin)
         sprint.refresh_from_db()
-        self.assertEqual(sprint.start_date, timezone.localdate())
-        self.assertEqual(sprint.end_date, timezone.localdate())
+        self.assertEqual(sprint.start_date, today)
+        self.assertEqual(sprint.end_date, today)
 
     def test_keeps_closed_sprints_as_history(self):
         project = self.scrum_project()

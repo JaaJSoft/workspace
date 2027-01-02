@@ -290,3 +290,19 @@ class DeleteScrumStatusTests(ProjectTestMixin, TestCase):
         task.refresh_from_db()
         self.assertEqual(task.status, self.backlog)
         self.assertEqual(task.sprint, self.planned)
+
+    def test_locks_the_sprints_before_the_columns(self):
+        """In the order complete_sprint takes them: each would otherwise hold
+        what the other waits for on PostgreSQL. ``no_key`` lets a task move
+        meanwhile, whose foreign key only reads the sprint's identifier."""
+        locks = []
+        real_select_for_update = QuerySet.select_for_update
+
+        def select_for_update(queryset, *args, **kwargs):
+            locks.append((queryset.model, kwargs.get("no_key", False)))
+            return real_select_for_update(queryset, *args, **kwargs)
+
+        create_task(self.scrum, self.admin, title="A", status=self.icebox)
+        with mock.patch.object(QuerySet, "select_for_update", select_for_update):
+            delete_status(self.icebox, move_to=self.todo, actor=self.admin)
+        self.assertEqual(locks, [(Sprint, True), (TaskStatus, False), (Task, False)])

@@ -26,7 +26,7 @@ from workspace.projects.services.tasks import (
 )
 from workspace.projects.services.watchers import set_watch_state
 
-from .base import ProjectTestMixin
+from .base import ProjectTestMixin, tokyo_day_ahead_of_utc
 
 
 class SprintServiceTestCase(ProjectTestMixin, TestCase):
@@ -82,17 +82,19 @@ class StartSprintTests(SprintServiceTestCase):
             start_sprint(sprint)
 
     def test_starting_ahead_of_the_plan_starts_the_sprint_today(self):
-        sprint = self.scrum.sprints.create(
-            name="Sprint 1", start_date=timezone.localdate() + timedelta(days=3)
-        )
-        start_sprint(sprint)
+        with tokyo_day_ahead_of_utc() as today:
+            sprint = self.scrum.sprints.create(
+                name="Sprint 1", start_date=today + timedelta(days=3)
+            )
+            start_sprint(sprint)
         sprint.refresh_from_db()
-        self.assertEqual(sprint.start_date, timezone.localdate())
+        self.assertEqual(sprint.start_date, today)
 
     def test_start_never_defaults_past_the_end_date(self):
-        yesterday = timezone.localdate() - timedelta(days=1)
-        sprint = self.scrum.sprints.create(name="Sprint 1", end_date=yesterday)
-        start_sprint(sprint)
+        with tokyo_day_ahead_of_utc() as today:
+            yesterday = today - timedelta(days=1)
+            sprint = self.scrum.sprints.create(name="Sprint 1", end_date=yesterday)
+            start_sprint(sprint)
         sprint.refresh_from_db()
         self.assertEqual(sprint.start_date, yesterday)
         self.assertEqual(sprint.end_date, yesterday)
@@ -121,15 +123,16 @@ class CompleteSprintTests(SprintServiceTestCase):
         self.assertGreater(in_sprint.position, existing.position)
 
     def test_complete_keeps_the_dates_ordered(self):
-        sprint = self.scrum.sprints.create(
-            name="Sprint 1",
-            state=Sprint.State.ACTIVE,
-            start_date=timezone.localdate() + timedelta(days=3),
-        )
-        complete_sprint(sprint)
+        with tokyo_day_ahead_of_utc() as today:
+            sprint = self.scrum.sprints.create(
+                name="Sprint 1",
+                state=Sprint.State.ACTIVE,
+                start_date=today + timedelta(days=3),
+            )
+            complete_sprint(sprint)
         sprint.refresh_from_db()
-        self.assertEqual(sprint.start_date, timezone.localdate())
-        self.assertEqual(sprint.end_date, timezone.localdate())
+        self.assertEqual(sprint.start_date, today)
+        self.assertEqual(sprint.end_date, today)
 
     def test_complete_leaves_tasks_in_the_backlog_column_they_are_in(self):
         icebox = create_status(

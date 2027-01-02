@@ -679,6 +679,20 @@ test('projectSprints.openAdd suggests from the list read on opening the dialog',
   assert.equal(c.addForm.start_date, '2026-03-05');
 });
 
+test('projectSprints.openAdd leaves closed a form cancelled before the list came', async () => {
+  let answer;
+  const c = settingsWith({
+    fetch: () => new Promise((resolve) => { answer = resolve; }),
+  }).projectSprints({ apiBase: '/x' });
+  c.load();
+  const opened = c.openAdd();
+  c.toggleAdd();
+  c.adding = false; // what the form's Cancel does
+  answer({ ok: true, json: async () => [] });
+  await opened;
+  assert.equal(c.adding, false);
+});
+
 test('projectSprints.openAdd still opens when the list cannot be read', async () => {
   const c = settingsWith({
     fetch: () => Promise.reject(new Error('offline')),

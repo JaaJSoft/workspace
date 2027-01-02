@@ -80,6 +80,7 @@ class ShareDropLinkTests(PlaywrightTestCase):
         expect(self.page.get_by_test_id("drop-done")).to_be_hidden()
         expect(self.page.get_by_test_id("drop-incomplete")).to_be_hidden()
         held[0].continue_()
+        expect(self.page.get_by_test_id("drop-incomplete")).to_be_visible()
         expect(self.page.get_by_test_id("drop-incomplete")).to_have_text(
             "1 file was not sent."
         )

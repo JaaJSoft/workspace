@@ -177,6 +177,34 @@ class NoteEditingLockTests(PlaywrightTestCase):
             self._select(self.other)
         self.assertEqual(self._text(self.note), b"milk and eggs\n")
 
+    def test_a_note_let_go_while_it_loads_opens_editable(self):
+        """The answer on its way was rendered under the lock: the load started
+        over on the release must not be given that one."""
+        self._lock_for_the_teammate()
+        self._visit_list()
+        late = []
+
+        def hold_the_first(route):
+            if late:
+                route.continue_()
+            else:
+                late.append((route, route.fetch()))
+
+        self.page.route("**/files/view/**", hold_the_first)
+        self._select(self.note)
+        for _ in range(200):
+            if late:
+                break
+            self.page.wait_for_timeout(50)
+
+        self._release_for_the_teammate()
+        route, answer = late[0]
+        route.fulfill(response=answer)
+
+        save = self.page.locator("#viewer-panel").get_by_role("button", name="Save")
+        expect(save).to_be_visible(timeout=20000)
+        expect(self.banner).to_be_hidden()
+
     def test_a_late_release_does_not_reload_the_note_being_edited(self):
         """Closing a note and opening it again can outrun the announcement of
         the first lock: reloading on it would release the new one, which

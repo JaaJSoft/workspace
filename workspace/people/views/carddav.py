@@ -452,7 +452,7 @@ class AddressBookView(_CardDavView):
         )
 
         multistatus = Multistatus()
-        if revision == 0:
+        if revision is None:
             cards = book_cards(book)
             gone = []
         else:
@@ -462,7 +462,14 @@ class AddressBookView(_CardDavView):
             cards = [
                 present[c.object_uuid] for c in changes if c.object_uuid in present
             ]
-            gone = [c.name for c in changes if c.object_uuid not in present]
+            # A name deleted then used again has a change for each of its rows:
+            # it is reported once, and as gone only when nothing is served there.
+            served = {object_name(card) for card in cards}
+            gone = dict.fromkeys(
+                c.name
+                for c in changes
+                if c.object_uuid not in present and c.name not in served
+            )
         _add_cards(multistatus, path, book, cards, mode, requested, version)
         for name in gone:
             multistatus.add_status(f"{path}{name}", 404)
@@ -570,9 +577,13 @@ class CardView(_CardDavView):
         if not length.isdigit() or int(length) > MAX_RESOURCE_SIZE:
             raise DavError(403, _card("max-resource-size"))
         check_preconditions(request, etag)
-        if len(request.body) > MAX_RESOURCE_SIZE:
+        # Not request.body, which refuses anything past
+        # DATA_UPLOAD_MAX_MEMORY_SIZE, a limit meant for forms and lower than
+        # the one advertised here.
+        body = request.read(MAX_RESOURCE_SIZE + 1)
+        if len(body) > MAX_RESOURCE_SIZE:
             raise DavError(403, _card("max-resource-size"))
-        parsed = _parse_one_card(request.body)
+        parsed = _parse_one_card(body)
         try:
             store_card(book, name, parsed, card)
         except InvalidCard as exc:

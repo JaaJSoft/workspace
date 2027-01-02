@@ -20,6 +20,7 @@ from .avatar import avatar_jpeg, delete_avatar, save_avatar_from_card
 from .lists import create_list
 from .persons import create_person, delete_person, update_person
 from .vcard import (
+    COLUMN_MAX_LENGTH,
     UUID_URN_PREFIX,
     card_uid,
     list_to_vcard,
@@ -163,6 +164,8 @@ def _free_list_name(book, name, exclude=None):
     """*name*, or the first ``name (n)`` no other list of the book uses.
 
     List names are unique per book in the app; a device knows nothing of it.
+    The name is cut to make room for the suffix, never the suffix: a name as
+    long as the column would otherwise give the same candidate for every n.
     """
     taken = book.lists()
     if exclude is not None:
@@ -170,7 +173,8 @@ def _free_list_name(book, name, exclude=None):
     taken = set(taken.values_list("name", flat=True))
     candidate, n = name, 2
     while candidate in taken:
-        candidate = f"{name} ({n})"[:255]
+        suffix = f" ({n})"
+        candidate = name[: COLUMN_MAX_LENGTH - len(suffix)] + suffix
         n += 1
     return candidate
 

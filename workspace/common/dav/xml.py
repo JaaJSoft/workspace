@@ -108,10 +108,12 @@ class Multistatus:
         """One ``<response>`` for *path*.
 
         *found* holds the property elements to return with 200, *missing* and
-        *forbidden* the qualified names answered with 404 and 403.
+        *forbidden* the qualified names answered with 404 and 403. With none
+        of them the answer is an empty 200: a ``<response>`` must carry a
+        status (RFC 4918 14.24).
         """
         response = self._response(path)
-        if found:
+        if found or not (missing or forbidden):
             self._propstat(response, 200, found)
         if missing:
             self._propstat(response, 404, [ET.Element(tag) for tag in missing])

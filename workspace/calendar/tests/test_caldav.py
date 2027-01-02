@@ -11,7 +11,12 @@ from django.test import Client, TestCase
 from django.test.utils import CaptureQueriesContext
 from knox.models import AuthToken
 
-from workspace.calendar.models import Calendar, CalendarSubscription, Event
+from workspace.calendar.models import (
+    Calendar,
+    CalendarObjectChange,
+    CalendarSubscription,
+    Event,
+)
 from workspace.calendar.models_external import ExternalCalendar
 from workspace.common.dav.auth import clear_auth_cache
 from workspace.common.tests.parameter_limit import sqlite_parameter_limit
@@ -221,6 +226,11 @@ class DiscoveryTests(CalDavTestCase):
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.dav("PROPFIND", path, Depth="0").status_code, 404)
+
+    def test_propfind_naming_no_property_answers_a_status(self):
+        response = self.dav("PROPFIND", "/caldav/", _propfind(), Depth="0")
+        entry = self.responses(response)["/caldav/"]
+        self.assertEqual(entry.findtext(f"{D}propstat/{D}status"), "HTTP/1.1 200 OK")
 
     def test_infinite_depth_is_refused(self):
         response = self.dav(
@@ -440,19 +450,28 @@ class ReportTests(CalDavTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    def _sync(self, token=""):
+    def _sync_tree(self, token=""):
         response = self.report(
             '<d:sync-collection xmlns:d="DAV:">'
             f"<d:sync-token>{token}</d:sync-token><d:sync-level>1</d:sync-level>"
             "<d:prop><d:getetag/></d:prop></d:sync-collection>"
         )
         self.assertEqual(response.status_code, 207, response.content)
-        tree = self.xml(response)
-        entries = {
-            r.findtext(f"{D}href"): r.findtext(f"{D}status") or "changed"
+        return self.xml(response)
+
+    def _statuses(self, tree):
+        return [
+            (r.findtext(f"{D}href"), r.findtext(f"{D}status") or "changed")
             for r in tree.iter(f"{D}response")
-        }
-        return entries, tree.findtext(f"{D}sync-token")
+        ]
+
+    def _sync_statuses(self, token):
+        """Every entry of the answer, a resource reported twice included."""
+        return self._statuses(self._sync_tree(token))
+
+    def _sync(self, token=""):
+        tree = self._sync_tree(token)
+        return dict(self._statuses(tree)), tree.findtext(f"{D}sync-token")
 
     def test_sync_collection(self):
         everything, token = self._sync()
@@ -482,6 +501,32 @@ class ReportTests(CalDavTestCase):
         )
         self.assertEqual(changes.pop(self.single_href), "changed")
         self.assertEqual(list(changes.values()), ["changed"])
+
+    def test_a_deletion_after_a_sync_at_revision_zero_is_reported(self):
+        # Events older than change tracking: nothing ever stamped them.
+        CalendarObjectChange.objects.all().delete()
+        Calendar.objects.update(sync_revision=0)
+        everything, token = self._sync()
+        self.assertEqual(len(everything), 2)
+        self.assertEqual(token, "urn:workspace:calendar-sync:0")
+        self.assertEqual(self._sync(token), ({}, token))
+
+        self.single.delete()
+
+        changes, _ = self._sync(token)
+        self.assertEqual(changes, {self.single_href: "HTTP/1.1 404 Not Found"})
+
+    def test_a_name_used_again_is_reported_once(self):
+        series = f"{self.calendar_path}series.ics"
+        _, token = self._sync()
+        self.dav("DELETE", series)
+        self.put("series.ics", _ics(SERIES, OVERRIDE))
+        self.assertEqual(self._sync_statuses(token), [(series, "changed")])
+
+        self.dav("DELETE", series)
+        self.assertEqual(
+            self._sync_statuses(token), [(series, "HTTP/1.1 404 Not Found")]
+        )
 
     def test_sync_after_more_changes_than_the_parameter_limit(self):
         parameter_limit = 40

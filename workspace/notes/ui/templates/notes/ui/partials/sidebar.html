@@ -1,8 +1,8 @@
 {% comment %}
 Notes sidebar content (quick access, tags, folder trees).
 
-Refreshed in place via `$ajax('/notes', { target: 'notes-sidebar' })`, so the
-outer `<div id="notes-sidebar">` wrapper is rendered here (not in the parent
+Refreshed in place by refreshSidebar() (sidebar_refresh.html), so the outer
+`<div id="notes-sidebar">` wrapper is rendered here (not in the parent
 template) - alpine-ajax needs the id in the response to merge it, and removes
 the target element outright when an OK response lacks it.
 {% endcomment %}

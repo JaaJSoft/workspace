@@ -171,13 +171,13 @@ test('a folder of the tree loads every subfolder, however many pages that is', a
   assert.deepEqual(Array.from(app.loadingChildren), []);
 });
 
-test('a folder whose subfolders cannot be read shows none', async () => {
+test('a folder whose subfolders cannot be read is not taken for an empty one', async () => {
   const app = makeApp({ fetch: () => Promise.resolve({ ok: false, status: 503 }) });
   const folder = { uuid: FOLDER, name: 'Work' };
 
-  await app._loadChildren(folder);
+  assert.equal(await app._loadChildren(folder), false);
 
-  assert.deepEqual(Array.from(folder.children), []);
+  assert.equal(folder.children, undefined);
   assert.deepEqual(Array.from(app.loadingChildren), []);
 });
 

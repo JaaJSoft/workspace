@@ -53,6 +53,10 @@ msgid "Graph"
 msgstr "Graphe"
 
 #: ui/static/notes/ui/js/notes.js
+msgid "The subfolders could not be loaded."
+msgstr "Les sous-dossiers n’ont pas pu être chargés."
+
+#: ui/static/notes/ui/js/notes.js
 msgid "The notes could not be loaded."
 msgstr "Les notes n’ont pas pu être chargées."
 

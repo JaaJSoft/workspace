@@ -321,9 +321,9 @@ async function _load() {
 // Not named open: a top-level declaration in a classic script is window.open.
 async function openGraph(container, opts) {
   _state.scope = (opts && opts.scope) || 'mine';
-  _state.kind = 'all';
-  _state.search = '';
-  _state.tags = [];
+  _state.kind = (opts && opts.kind) || 'all';
+  _state.search = (opts && opts.search) || '';
+  _state.tags = opts && opts.tags ? Array.from(opts.tags) : [];
   _state.journalUuid = (opts && opts.journalUuid) || null;
   _state.notesRoot = (opts && opts.notesRoot) || null;
   _state.onNodeClick = (opts && opts.onNodeClick) || null;

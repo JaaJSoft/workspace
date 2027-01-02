@@ -1,7 +1,9 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.test import TestCase
 
+from workspace.files.services import tree
 from workspace.users.services.settings import set_setting
 
 User = get_user_model()
@@ -59,6 +61,18 @@ class NotesIndexViewTests(TestCase):
         resp = self.client.get("/notes", headers={"X-Alpine-Request": "true"})
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'id="notes-sidebar"')
+
+    def test_sidebar_refresh_carries_the_groups_still_without_a_folder(self):
+        team = Group.objects.create(name="Team")
+        board = Group.objects.create(name="Board")
+        self.user.groups.add(team, board)
+        tree.create_folder(self.user, "Team", group=team)
+
+        resp = self.client.get("/notes", headers={"X-Alpine-Request": "true"})
+
+        self.assertContains(resp, 'id="group-folder-choices"', count=1)
+        self.assertContains(resp, f'<option value="{board.id}">')
+        self.assertNotContains(resp, f'<option value="{team.id}">')
 
     def test_sidebar_uses_the_shared_tag_section_instead_of_a_flat_list(self):
         from workspace.files.models import Tag

@@ -6,7 +6,7 @@ from django.test import TestCase
 
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
 from workspace.mail.services.rules.conditions import evaluate_node
-from workspace.mail.services.rules.schema import parse_conditions
+from workspace.mail.services.rules.schema import costly_pattern, parse_conditions
 
 User = get_user_model()
 
@@ -229,6 +229,18 @@ class RegexConditionTests(_BaseConditionTests):
         # the engine - a subject of the same length would have matched it.
         self.msg.subject = "a" * 100000
         node = _node("subject", "matches_regex", "a{100000}")
+        with self.assertLogs("workspace.mail.services.rules.conditions"):
+            self.assertFalse(evaluate_node(node, self.msg))
+
+    def test_a_pattern_is_bounded_with_the_case_it_runs_with(self):
+        # Cheap with the case ignored, when the engine makes one class of it.
+        self.msg.subject = "ab" * 750
+        pattern = "(?:" + "|".join(["a", "(?i:b)"] * 200) + "){1500}"
+        node = _node("subject", "matches_regex", pattern)
+        self.assertTrue(evaluate_node(node, self.msg))
+        self.assertIsNone(costly_pattern(node))
+        node = _node("subject", "matches_regex", pattern, case_sensitive=True)
+        self.assertEqual(costly_pattern(node), pattern)
         with self.assertLogs("workspace.mail.services.rules.conditions"):
             self.assertFalse(evaluate_node(node, self.msg))
 

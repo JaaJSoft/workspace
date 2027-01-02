@@ -22,7 +22,6 @@ from functools import lru_cache
 
 import regex
 from regex._regex_core import (
-    CallGroup,
     GreedyRepeat,
     Info,
     RegexBase,
@@ -45,22 +44,28 @@ MAX_PATTERN_EXPANSION = 10_000
 CALL_COPIES = 4
 
 
-def pattern_within_bounds(pattern: str) -> bool:
-    """Whether ``pattern`` is short enough and cheap enough to compile."""
-    return len(pattern) <= MAX_PATTERN_LENGTH and _is_affordable(pattern)
+def pattern_within_bounds(pattern: str, flags: int) -> bool:
+    """Whether ``pattern`` is short enough and cheap enough to compile with
+    ``flags``.
+
+    They are the very flags it is then compiled with: the case ignored, the
+    engine makes one class of the branches of ``a|(?i:b)|a|(?i:b)``, and it
+    writes each of them out otherwise.
+    """
+    return len(pattern) <= MAX_PATTERN_LENGTH and _is_affordable(pattern, flags)
 
 
 # Asked for every message a rule reads: 3.7 ms for a list of 30 addresses, three
 # times what the compilation takes, which the engine caches too.
 @lru_cache(maxsize=256)
-def _is_affordable(pattern: str) -> bool:
+def _is_affordable(pattern: str, flags: int) -> bool:
     """Whether ``pattern`` is cheap enough to compile.
 
     One the engine cannot read is: its compilation stops at the same place,
     before anything is written out, with an error that says why.
     """
     try:
-        return pattern_expansion(pattern) <= MAX_PATTERN_EXPANSION
+        return pattern_expansion(pattern, flags) <= MAX_PATTERN_EXPANSION
     except regex.error:
         return True
     except Exception:
@@ -69,24 +74,31 @@ def _is_affordable(pattern: str) -> bool:
         return False
 
 
-def pattern_expansion(pattern: str) -> int:
+def pattern_expansion(pattern: str, flags: int) -> int:
     """The number of nodes ``regex.compile`` writes out for ``pattern``: its
     atoms, and the groups, lookarounds and repeats around them.
 
     Each repeat multiplies its contents, so nested ones multiply each other,
-    which is what makes a few characters expensive. Raises ``regex.error`` for
-    what is no regular expression.
+    which is what makes a few characters expensive. Past the bound, the copies of
+    the called groups still to count are left out. Raises ``regex.error`` for what
+    is no regular expression.
     """
-    tree = _syntax_tree(pattern)
-    # What a call copies is at most the whole pattern.
-    return _expansion(tree) * (1 + CALL_COPIES * _group_calls(tree))
+    tree, info = _syntax_tree(pattern, flags)
+    expansion = _expansion(tree)
+    for group in {call.group for call, *_ in info.group_calls}:
+        if expansion > MAX_PATTERN_EXPANSION:
+            # Groups inside one another would each be read to the end.
+            break
+        # A copy is made from the group as it was parsed: the branches merged in
+        # the tree are not in it. Group 0 is the whole pattern.
+        copied = info.defined_groups[group][0] if group else tree
+        expansion += CALL_COPIES * _expansion(copied)
+    return expansion
 
 
-def _syntax_tree(pattern: str) -> RegexBase:
-    """The tree ``regex.compile`` hands to its compiler for ``pattern``, with the
-    case ignored: how a rule runs unless it asks otherwise, and never the cheaper
-    of the two."""
-    flags = regex.IGNORECASE
+def _syntax_tree(pattern: str, flags: int) -> tuple[RegexBase, Info]:
+    """The tree ``regex.compile`` hands to its compiler for ``pattern``, and what
+    it noted along the way: the groups, and the calls made to them."""
     while True:
         source = Source(pattern)
         info = Info(flags, source.char_type)
@@ -105,7 +117,7 @@ def _syntax_tree(pattern: str) -> RegexBase:
         info.flags |= regex.UNICODE
     reverse = bool(info.flags & regex.REVERSE)
     tree.fix_groups(pattern, reverse, False)
-    return tree.optimise(info, reverse)
+    return tree.optimise(info, reverse), info
 
 
 def _expansion(node: RegexBase) -> int:
@@ -121,11 +133,6 @@ def _expansion(node: RegexBase) -> int:
         return max(1, contents)
     # The node itself: 90 groups around one letter are 90 times its cost.
     return 1 + contents
-
-
-def _group_calls(node: RegexBase) -> int:
-    calls = sum(_group_calls(child) for child in _children(node))
-    return calls + isinstance(node, CallGroup)
 
 
 def _children(node: RegexBase):

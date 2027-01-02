@@ -174,6 +174,11 @@ def validate_tree_limits(node: LeafCondition | GroupCondition) -> None:
         raise SchemaError(f"too many conditions ({total} > {MAX_LEAVES})")
 
 
+def _pattern_flags(node: LeafCondition) -> int:
+    """The flags the pattern of ``node`` runs with, for what reads it before."""
+    return 0 if node.case_sensitive else regex.IGNORECASE
+
+
 def costly_pattern(node: LeafCondition | GroupCondition) -> str | None:
     """The first ``matches_regex`` value of the tree that is too long or too
     complex to compile safely, None when there is none.
@@ -188,7 +193,7 @@ def costly_pattern(node: LeafCondition | GroupCondition) -> str | None:
         return next((pattern for pattern in found if pattern is not None), None)
     if node.op != "matches_regex":
         return None
-    if not pattern_within_bounds(node.value):
+    if not pattern_within_bounds(node.value, _pattern_flags(node)):
         return node.value
     return None
 
@@ -226,7 +231,7 @@ def unreadable_pattern(node: LeafCondition | GroupCondition) -> str | None:
     try:
         # As the rule will run it: the engine fails on some patterns only once
         # it ignores the case, and not always with an error of its own.
-        regex.compile(node.value, 0 if node.case_sensitive else regex.IGNORECASE)
+        regex.compile(node.value, _pattern_flags(node))
     except Exception:
         return node.value
     return None

@@ -7,13 +7,17 @@ would write out - counted on the syntax tree of the engine's own parser, before
 anything is compiled.
 """
 
+from functools import partial
+
+import regex
 from django.test import SimpleTestCase
 
-from workspace.mail.services.rules.patterns import (
-    MAX_PATTERN_LENGTH,
-    pattern_expansion,
-    pattern_within_bounds,
-)
+from workspace.mail.services.rules import patterns
+from workspace.mail.services.rules.patterns import MAX_PATTERN_LENGTH
+
+# The case ignored, as a rule runs unless it asks otherwise.
+pattern_expansion = partial(patterns.pattern_expansion, flags=regex.IGNORECASE)
+pattern_within_bounds = partial(patterns.pattern_within_bounds, flags=regex.IGNORECASE)
 
 
 class PatternExpansionTests(SimpleTestCase):
@@ -202,6 +206,25 @@ class PatternBoundsTests(SimpleTestCase):
                 self.assertFalse(pattern_within_bounds(pattern))
         # Balanced parentheses, what a call is written for.
         self.assertTrue(pattern_within_bounds(r"\((?:[^()]|(?R))*\)"))
+
+    def test_a_called_group_is_counted_as_it_was_written(self):
+        # The engine makes one class of the 800 branches, and not in the copy it
+        # writes for the call: 480,000 of them, and 100 MB.
+        group = "((?:" + "|".join("ab" * 400) + "){600})"
+        self.assertTrue(pattern_within_bounds(group))
+        for pattern in (
+            f"{group}(?<=(?1))",
+            f"{group}(?:(?1)){{e<=1}}",
+            f"(?>{group})(?<=(?1))",
+        ):
+            with self.subTest(pattern=pattern[-16:]):
+                self.assertFalse(pattern_within_bounds(pattern))
+
+    def test_a_pattern_is_measured_with_the_case_it_runs_with(self):
+        # One class with the case ignored, and 400 branches to write otherwise.
+        pattern = "(?:" + "|".join(["a", "(?i:b)"] * 200) + "){1500}"
+        self.assertTrue(patterns.pattern_within_bounds(pattern, regex.IGNORECASE))
+        self.assertFalse(patterns.pattern_within_bounds(pattern, 0))
 
     def test_verbose_mode_is_counted_as_the_engine_reads_it(self):
         for pattern in ("(?x) urgent  # a note", "(?x:a{1})", "(?ix)urgent"):

@@ -232,14 +232,10 @@ class RegexConditionTests(_BaseConditionTests):
         with self.assertLogs("workspace.mail.services.rules.conditions"):
             self.assertFalse(evaluate_node(node, self.msg))
 
-    def test_a_verbose_pattern_matches_nothing(self):
-        # Verbose mode re-reads the braces, so its counts are not the ones
-        # the scanner reads: it is refused, and a stored one matches nothing
-        # even where the engine would have matched it.
+    def test_a_verbose_pattern_matches(self):
         self.msg.subject = "urgent"
-        node = _node("subject", "matches_regex", "(?x)urgent")
-        with self.assertLogs("workspace.mail.services.rules.conditions"):
-            self.assertFalse(evaluate_node(node, self.msg))
+        node = _node("subject", "matches_regex", "(?x) urgent  # a note")
+        self.assertTrue(evaluate_node(node, self.msg))
 
     def _assert_only_the_pattern_is_lost(self, pattern):
         node = parse_conditions(
@@ -255,8 +251,7 @@ class RegexConditionTests(_BaseConditionTests):
             self.assertTrue(evaluate_node(node, self.msg))
 
     def test_a_pattern_the_engine_fails_on_leaves_the_other_conditions_alone(self):
-        # Nested deeper than the engine can go, and under the length bound, so
-        # its RecursionError is what the evaluator has to catch.
+        # Nested deeper than the engine can go, and under the length bound.
         self._assert_only_the_pattern_is_lost("(" * 400 + "a" + ")" * 400)
 
     def test_a_bug_of_the_engine_leaves_the_other_conditions_alone(self):

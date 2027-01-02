@@ -38,6 +38,7 @@ test('a call is shown from the badge of its tool', () => {
     icon: '🌤️',
     label: 'Checked the weather',
     runningLabel: 'Checking the weather',
+    askedLabel: 'Checked the weather',
     detailKey: 'location',
     arguments: '{"location":"Lyon"}',
   });

@@ -19,6 +19,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from enum import StrEnum
 from functools import wraps
 from typing import Any
 
@@ -27,6 +28,7 @@ from django.db import connections
 from django.utils import translation
 from pydantic_ai import Tool
 from pydantic_ai.exceptions import ToolFailed
+from pydantic_ai.messages import ToolReturn
 from pydantic_ai.toolsets import FunctionToolset
 
 from workspace.users.services.settings import get_user_language
@@ -63,7 +65,8 @@ class ToolError(ToolFailed):
     """A tool call that did not produce what it was asked for.
 
     Raised from a tool, or anything it calls. The model reads *reason* in
-    place of a result, and nothing was produced, saved or sent.
+    place of a result, and nothing was produced, saved or sent - or *reason*
+    says that it cannot be known.
 
     *retryable* says whether the same call may succeed if made again: the
     service it depends on was down, timed out or rate-limited. A final
@@ -78,11 +81,39 @@ class ToolError(ToolFailed):
         self.retryable = retryable
 
 
+class ToolOutcome(StrEnum):
+    """What became of a tool call, as the chat shows it."""
+
+    DONE = "done"
+    # The tool did nothing yet: it asked the user to confirm first.
+    ASKED = "asked"
+    FAILED = "failed"
+
+
+def asked_first(result: str) -> ToolReturn:
+    """*result*, from a tool that asked the user to confirm instead of acting.
+
+    The model reads the text alone; the chat shows the call under its
+    ``badge_asked_label``, since the past tense would say it was done.
+    """
+    return ToolReturn(result, metadata={"outcome": ToolOutcome.ASKED.value})
+
+
+def returned_outcome(returned) -> ToolOutcome:
+    """The outcome of a call that did not fail, from what it returned: a
+    tool's own value, or the part the library made of it."""
+    metadata = getattr(returned, "metadata", None)
+    if isinstance(metadata, dict) and metadata.get("outcome") == ToolOutcome.ASKED:
+        return ToolOutcome.ASKED
+    return ToolOutcome.DONE
+
+
 def tool(
     *,
     badge_icon: str = "⚡",
     badge_label: str | None = None,
     badge_running_label: str | None = None,
+    badge_asked_label: str | None = None,
     detail_key: str | None = None,
     concurrent: bool = False,
 ):
@@ -91,6 +122,8 @@ def tool(
     *badge_label* is past tense ("Generated image"): it labels a call that
     has already run. *badge_running_label* is the present participle
     ("Generating image") shown while the call is still in flight.
+    *badge_asked_label* ("Asked to send an email") is for a tool that may
+    ask the user to confirm before it acts (:func:`asked_first`).
     *detail_key* names the argument shown beside the label.
 
     *concurrent* lets a round run this tool alongside its neighbours
@@ -107,6 +140,7 @@ def tool(
             "badge_icon": badge_icon,
             "badge_label": badge_label,
             "badge_running_label": badge_running_label,
+            "badge_asked_label": badge_asked_label,
             "detail_key": detail_key,
             "concurrent": concurrent,
         }
@@ -208,6 +242,7 @@ class ToolRegistry:
                     "badge_icon": meta["badge_icon"],
                     "badge_label": label,
                     "badge_running_label": meta["badge_running_label"] or label,
+                    "badge_asked_label": meta["badge_asked_label"] or label,
                     "detail_key": meta["detail_key"],
                 },
             )
@@ -245,11 +280,12 @@ class ToolRegistry:
 
     def get_badge(self, name: str) -> dict:
         """How a call of tool *name* is shown: ``{'icon', 'label',
-        'running_label', 'detail_key'}``.
+        'running_label', 'asked_label', 'detail_key'}``.
 
         ``label`` is past tense (the call is over), ``running_label`` the
-        present participle shown while it is still in flight, ``detail_key``
-        the argument shown beside them (None for none).
+        present participle shown while it is still in flight, ``asked_label``
+        what it reads when it asked the user to confirm and did nothing,
+        ``detail_key`` the argument shown beside them (None for none).
         """
         registered = self._tools.get(name)
         if not registered:
@@ -257,6 +293,7 @@ class ToolRegistry:
                 "icon": "⚡",
                 "label": name,
                 "running_label": name,
+                "asked_label": name,
                 "detail_key": None,
             }
         meta = registered.metadata
@@ -264,6 +301,7 @@ class ToolRegistry:
             "icon": meta["badge_icon"],
             "label": meta["badge_label"],
             "running_label": meta["badge_running_label"],
+            "asked_label": meta["badge_asked_label"],
             "detail_key": meta["detail_key"],
         }
 

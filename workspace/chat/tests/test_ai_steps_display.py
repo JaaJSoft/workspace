@@ -6,10 +6,12 @@ from django.apps import apps as django_apps
 from django.contrib.auth import get_user_model
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
+from django.utils import translation
+from django.utils.html import json_script, strip_tags
 
 from workspace.ai.tool_registry import tool_registry
 from workspace.chat.models import Conversation, Message
-from workspace.chat.ui.templatetags.chat_tags import render_ai_steps
+from workspace.chat.ui.templatetags.chat_tags import render_ai_steps, tool_badges
 from workspace.common.tests.migrations import schema_editor_stub
 
 migration = import_module(
@@ -28,10 +30,13 @@ def make_round(
     call_id="call_1",
     result_content='"ok"',
     failed=False,
+    outcome=None,
 ):
     result = {"tool_call_id": call_id, "content": result_content}
     if failed:
         result["outcome"] = "failed"
+    elif outcome:
+        result["outcome"] = outcome
     return {
         "assistant_content": "",
         "tool_calls": [
@@ -76,6 +81,7 @@ class RenderAiStepsTagTests(SimpleTestCase):
             "icon": "🔍",
             "label": "Searched the web",
             "running_label": "Searching the web",
+            "asked_label": "Searched the web",
             "detail_key": "query",
         }
         with patch.object(tool_registry, "get_badge", return_value=badge):
@@ -124,6 +130,29 @@ class RenderAiStepsTagTests(SimpleTestCase):
         call = tool_steps(render_ai_steps(FakeMessage([rnd])))[0]
         self.assertTrue(call["is_error"])
         self.assertEqual(call["result"], "boom")
+
+    def test_a_call_that_only_asked_to_confirm_does_not_read_as_done(self):
+        rnd = make_round(
+            name="send_email",
+            arguments='{"subject": "Q3"}',
+            result_content='{"status": "awaiting confirmation"}',
+            outcome="asked",
+        )
+        call = tool_steps(render_ai_steps(FakeMessage([rnd])))[0]
+        self.assertEqual(call["label"], "Asked to send an email")
+        self.assertFalse(call["is_error"])
+
+        done = make_round(name="send_email", result_content='{"status": "sent"}')
+        call = tool_steps(render_ai_steps(FakeMessage([done])))[0]
+        self.assertEqual(call["label"], "Sent an email")
+
+    def test_the_label_of_a_call_that_asked_is_in_the_viewers_language(self):
+        rnd = make_round(name="send_email", outcome="asked")
+        with translation.override("fr"):
+            stored = str(tool_steps(render_ai_steps(FakeMessage([rnd])))[0]["label"])
+            live = json.loads(strip_tags(json_script(tool_badges(), "badges")))
+        self.assertEqual(stored, "Demande d’envoi d’e-mail")
+        self.assertEqual(live["send_email"]["asked_label"], stored)
 
     def test_failure_envelope_is_flagged_and_shows_its_reason(self):
         for retryable in (False, True):

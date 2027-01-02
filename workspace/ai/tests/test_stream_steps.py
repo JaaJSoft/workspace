@@ -196,7 +196,11 @@ class NotifyToolStepDoneTests(StepTestCase):
                 [
                     (
                         TOOL_CALL_FINISHED,
-                        {"uuid": "call_1", "conversation": CONVERSATION},
+                        {
+                            "uuid": "call_1",
+                            "conversation": CONVERSATION,
+                            "outcome": "done",
+                        },
                     )
                 ],
             )

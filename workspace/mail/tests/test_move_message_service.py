@@ -14,7 +14,11 @@ from imapclient.imapclient import literal
 
 from workspace.mail.models import MailAccount, MailFolder, MailMessage
 from workspace.mail.services.imap_connection import shared_connections
-from workspace.mail.services.imap_messages import mark_read, move_message
+from workspace.mail.services.imap_messages import (
+    MoveUnconfirmed,
+    mark_read,
+    move_message,
+)
 from workspace.mail.tests.imap_fake import BARE, FULL, FakeImapClient, fake_imap
 
 User = get_user_model()
@@ -100,6 +104,30 @@ class MoveMessageTests(TestCase):
 
         self.assertEqual(self._transfer(server), ["move"])
         self.assert_untouched(server)
+
+    def test_a_source_left_behind_by_its_copy_is_an_unconfirmed_move(self):
+        """Without MOVE the copy is there before the source goes: a failure in
+        between is not one where nothing happened."""
+        for command in ("add_flags", "expunge"):
+            for error in (None, IMAPClientAbortError("socket error: EOF")):
+                with self.subTest(command, error=error):
+                    server = self._server(capabilities=BARE)
+                    server.fail(command, error)
+
+                    with self.assertRaises(MoveUnconfirmed):
+                        move_message(self.account, self.msg, self.archive)
+
+                    self.assertIn(SOURCE_UID, server.uids("INBOX"))
+                    self.assertIn(COPY_UID, server.uids("Archive"))
+
+    def test_a_connection_lost_during_the_transfer_is_an_unconfirmed_move(self):
+        for command, capabilities in (("move", FULL), ("copy", BARE)):
+            with self.subTest(command):
+                server = self._server(capabilities=capabilities)
+                server.fail(command, IMAPClientAbortError("socket error: EOF"))
+
+                with self.assertRaises(MoveUnconfirmed):
+                    move_message(self.account, self.msg, self.archive)
 
     def test_copy_success_runs_store_and_expunge(self):
         """Without MOVE: once COPY succeeds, STORE \\Deleted and EXPUNGE

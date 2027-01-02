@@ -5,8 +5,8 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { loadScripts } = require('../../../common/tests/js/loader');
-const { API_ERROR_SCRIPTS, reply } = require('./api');
+const { loadScript } = require('../../../common/tests/js/loader');
+const { reply } = require('./api');
 
 const LOCK_URL = '/api/v1/files/f1/lock';
 const HELD = { detail: 'Locked.', locked_by: { id: 3, username: 'ann' } };
@@ -14,9 +14,8 @@ const HELD = { detail: 'Locked.', locked_by: { id: 3, username: 'ann' } };
 function makeLock(answers) {
   const requests = [];
   const intervals = [];
-  const alerts = [];
   const listeners = {};
-  const ctx = loadScripts([...API_ERROR_SCRIPTS, 'workspace/files/ui/static/files/ui/js/file_lock.js'], {
+  const ctx = loadScript('workspace/files/ui/static/files/ui/js/file_lock.js', {
     fetch: async (url, options) => {
       requests.push(`${options.method} ${url}`);
       return answers.shift();
@@ -25,11 +24,10 @@ function makeLock(answers) {
     clearInterval: () => {},
     addEventListener: (type, fn) => { listeners[type] = fn; },
     removeEventListener: (type) => { delete listeners[type]; },
-    AppAlert: { error: (message) => alerts.push(message) },
     console: { error() {} },
   });
   const lock = ctx.fileLock('f1', () => 'token');
-  return { lock, requests, intervals, alerts, listeners };
+  return { lock, requests, intervals, listeners };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -89,41 +87,6 @@ test('a holder the answer does not name still reads as someone', async () => {
   assert.equal(editor.lockOwner, 'Another user');
 });
 
-test('forcing the lock hands it back, then takes it', async () => {
-  const { lock, requests } = makeLock([reply(204, null), reply(200, {})]);
-  const editor = { lockOwner: 'ann' };
-  let acquired = 0;
-
-  lock.forceUnlock(editor, { onAcquired: () => { acquired += 1; } });
-  await settle();
-
-  assert.deepEqual(requests, [`DELETE ${LOCK_URL}`, `PUT ${LOCK_URL}`]);
-  assert.equal(editor.lockOwner, null);
-  assert.equal(acquired, 1);
-});
-
-test('a forced lock the holder keeps says so', async () => {
-  const { lock, alerts } = makeLock([reply(423, HELD), reply(423, HELD)]);
-  const editor = { lockOwner: 'ann' };
-  let failed = 0;
-
-  lock.forceUnlock(editor, { onFailed: () => { failed += 1; } });
-  await settle();
-
-  assert.equal(failed, 1);
-  assert.deepEqual(alerts, ['Locked.']);
-  assert.equal(editor.lockOwner, 'ann');
-});
-
-test('a forced lock refused without a reason says so in the words of the editor', async () => {
-  const { lock, alerts } = makeLock([reply(204, null), reply(500, null)]);
-
-  lock.forceUnlock({ lockOwner: 'ann' }, {});
-  await settle();
-
-  assert.deepEqual(alerts, ['Failed to acquire lock']);
-});
-
 test('closing the editor hands back a lock it holds, and nothing otherwise', async () => {
   const held = makeLock([reply(200, {}), reply(204, null)]);
   held.lock.acquire({ lockOwner: null }, {});
@@ -155,21 +118,4 @@ test('a lock granted after the editor closed is handed back, and keeps nothing a
   assert.equal(listeners.beforeunload, undefined);
   assert.equal(acquired, 0);
   assert.equal(editor.lockOwner, 'someone');
-});
-
-test('a forced lock granted after the editor closed is handed back', async () => {
-  let grant;
-  const late = new Promise((resolve) => { grant = resolve; });
-  const { lock, requests, intervals } = makeLock([reply(204, null), late, reply(204, null)]);
-  let acquired = 0;
-
-  lock.forceUnlock({ lockOwner: 'ann' }, { onAcquired: () => { acquired += 1; } });
-  await settle();
-  lock.dispose();
-  grant(reply(200, {}));
-  await settle();
-
-  assert.deepEqual(requests, [`DELETE ${LOCK_URL}`, `PUT ${LOCK_URL}`, `DELETE ${LOCK_URL}`]);
-  assert.equal(intervals.length, 0);
-  assert.equal(acquired, 0);
 });

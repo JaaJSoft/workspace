@@ -14,6 +14,9 @@
 // An editor in the panel is asked before it goes (viewerPanelMayLeave):
 // the host calls it on every path the user takes away from the file.
 window.viewerPanelMixin = function viewerPanelMixin() {
+  // The addresses asked for and not answered yet, a canceled load's included.
+  const inFlight = new Set();
+
   return {
     viewerLoading: false,
     viewerError: null,
@@ -42,6 +45,14 @@ window.viewerPanelMixin = function viewerPanelMixin() {
         detail: { panel: this._viewerPanelId(), holds },
       }));
       return holds;
+    },
+
+    // Whether the editor in the panel is read-only under someone else's lock
+    // (lock_banner.html, or the office editor's root): loading it again is what makes it editable once
+    // they let go.
+    viewerPanelLocked() {
+      const panel = document.getElementById(this._viewerPanelId());
+      return !!(panel && panel.querySelector('[data-viewer-locked]'));
     },
 
     // Whether the panel may be closed or replaced now. Every path the user
@@ -120,8 +131,15 @@ window.viewerPanelMixin = function viewerPanelMixin() {
       this.viewerError = null;
       this.viewerLoading = true;
       let merged = false;
+      // alpine-ajax hands a GET the answer of the one already in flight for
+      // the same address. A load started over wants a newer answer than that
+      // one, so it goes out under an address of its own.
+      const address = inFlight.has(url)
+        ? url + (url.includes('?') ? '&' : '?') + 'load=' + seq
+        : url;
+      inFlight.add(address);
       try {
-        const render = await this.$ajax(url, {
+        const render = await this.$ajax(address, {
           target: this._viewerPanelId(),
           focus: false,
         });
@@ -134,6 +152,8 @@ window.viewerPanelMixin = function viewerPanelMixin() {
       } catch (err) {
         if (seq !== this._viewerStateSeq) return false;
         this.viewerError = err.message || gettext('Failed to load viewer');
+      } finally {
+        inFlight.delete(address);
       }
       this.viewerLoading = false;
       return merged;

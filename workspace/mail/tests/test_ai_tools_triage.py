@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import OperationalError
 from django.test import TestCase
 
 from workspace.ai.tests.agents import tool_context
@@ -23,6 +24,7 @@ from workspace.mail.models import (
     MailMessage,
     MailMessageLabel,
 )
+from workspace.mail.services.imap_messages import MoveUnconfirmed
 
 User = get_user_model()
 
@@ -101,8 +103,8 @@ class ListFoldersAndLabelsTests(MailTriageToolsTestCase):
 
     def test_no_account_is_reported(self):
         self.account.delete()
-        result = self._call(self.tools.list_folders, ListMailAccountScopedParams())
-        self.assertIn("No active mail account", result)
+        with self.assertRaisesMessage(ToolError, "No active mail account"):
+            self._call(self.tools.list_folders, ListMailAccountScopedParams())
 
 
 class UnreachableMessageTests(MailTriageToolsTestCase):
@@ -240,17 +242,57 @@ class MoveEmailTests(MailTriageToolsTestCase):
     def test_a_failed_imap_move_leaves_the_row_where_it_was(self):
         # Moving the row while the server still holds the message in its old
         # folder makes the next sync soft-delete a message nobody deleted.
-        with patch(
-            "workspace.mail.services.imap_messages.move_message",
-            side_effect=Exception("IMAP COPY failed"),
+        with (
+            patch(
+                "workspace.mail.services.imap_messages.move_message",
+                side_effect=Exception("IMAP COPY failed"),
+            ),
+            self.assertRaises(ToolError) as caught,
         ):
-            result = self._call(
+            self._call(
                 self.tools.move_email,
                 MoveEmailParams(uuid=self.message.uuid, folder="Archive"),
             )
         self.message.refresh_from_db()
         self.assertEqual(self.message.folder, self.inbox)
-        self.assertIn("did not complete the move", result)
+        self.assertIn("did not complete the move", caught.exception.reason)
+        self.assertTrue(caught.exception.retryable)
+
+    def test_a_move_that_may_have_happened_is_not_to_be_retried(self):
+        with (
+            patch(
+                "workspace.mail.services.imap_messages.move_message",
+                side_effect=MoveUnconfirmed("EXPUNGE failed"),
+            ),
+            self.assertRaises(ToolError) as caught,
+        ):
+            self._call(
+                self.tools.move_email,
+                MoveEmailParams(uuid=self.message.uuid, folder="Archive"),
+            )
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("in both", caught.exception.reason)
+        self.assertNotIn("Nothing was changed", caught.exception.reason)
+
+    def test_a_move_the_database_did_not_record_is_not_reported_as_undone(self):
+        with (
+            patch(
+                "workspace.mail.services.imap_messages.move_message", return_value=900
+            ) as move,
+            patch(
+                "workspace.mail.services.triage.refresh_folders_counts_bulk",
+                side_effect=OperationalError("database is locked"),
+            ),
+            self.assertRaises(ToolError) as caught,
+        ):
+            self._call(
+                self.tools.move_email,
+                MoveEmailParams(uuid=self.message.uuid, folder="Archive"),
+            )
+        move.assert_called_once()
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("may have gone through", caught.exception.reason)
+        self.assertNotIn("Nothing was changed", caught.exception.reason)
 
     def test_moving_to_the_current_folder_is_a_no_op(self):
         with patch(

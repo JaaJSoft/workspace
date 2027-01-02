@@ -64,6 +64,10 @@ msgstr "Changer l’icône"
 msgid "Create shortcut"
 msgstr "Créer un raccourci"
 
+#: ai_tools.py
+msgid "Asked to rewrite a file"
+msgstr "Demande de réécriture"
+
 #: apps.py
 msgid "Store, organize and share files."
 msgstr "Stockez, organisez et partagez vos fichiers."
@@ -2584,10 +2588,6 @@ msgstr "Original"
 #, python-format
 msgid "%(owner)s is editing this file"
 msgstr "%(owner)s modifie ce fichier"
-
-#: ui/templates/files/ui/viewers/lock_banner.html
-msgid "Force unlock"
-msgstr "Forcer le déverrouillage"
 
 #: ui/templates/files/ui/viewers/markdown_viewer.html
 #: ui/templates/files/ui/viewers/text_viewer.html

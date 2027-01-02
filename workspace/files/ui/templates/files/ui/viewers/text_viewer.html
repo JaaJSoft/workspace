@@ -311,6 +311,8 @@
     let _lock = null;
     let _aiPollTimer = null;
     let _beforeUnloadHandler = null;
+    // The page let the viewer go, maybe while Monaco was still loading.
+    let _disposed = false;
 
     const PREFS_URL = '/api/v1/settings/files/editor';
     const MONACO_URL = '{% static "files/ui/js/vendor/monaco/monaco-editor.js" %}';
@@ -442,6 +444,7 @@
         const self = this;
 
         _loadMonaco().then(function(monaco) {
+          if (_disposed) return;
           _monaco = monaco;
           _editor = monaco.editor.create(container, {
             value: content,
@@ -503,21 +506,6 @@
               },
             });
           }
-        });
-      },
-
-      forceUnlock() {
-        const self = this;
-        if (!_lock) return;
-        _lock.forceUnlock(self, {
-          onAcquired: function() {
-            if (_editor) {
-              _editor.updateOptions({
-                readOnly: false
-              });
-              _attachEditHandlers(self);
-            }
-          },
         });
       },
 
@@ -805,6 +793,7 @@
       },
 
       dispose() {
+        _disposed = true;
         if (_lock) _lock.dispose();
         if (_beforeUnloadHandler) {
           window.removeEventListener('beforeunload', _beforeUnloadHandler);

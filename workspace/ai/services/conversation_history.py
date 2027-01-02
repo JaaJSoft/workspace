@@ -387,7 +387,9 @@ def _replay_results(td_round, budget):
                 tool_name=call.tool_name if call else "",
                 content=content,
                 tool_call_id=tr["tool_call_id"],
-                outcome=tr.get("outcome", "success"),
+                # Only a failure means something to the model: a call that
+                # asked the user first is one that worked.
+                outcome="failed" if tr.get("outcome") == "failed" else "success",
             )
         )
     return results

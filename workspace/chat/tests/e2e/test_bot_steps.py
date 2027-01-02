@@ -25,6 +25,7 @@ from workspace.ai.services.stream_steps import (
     notify_tool_step_done,
 )
 from workspace.ai.tests.agents import call
+from workspace.ai.tool_registry import ToolOutcome
 from workspace.chat.models import Conversation, ConversationMember, Message
 from workspace.common.tests.e2e.base import PlaywrightTestCase
 from workspace.core.sse_registry import read_user_events
@@ -132,6 +133,28 @@ class BotStepRowTests(_BotStepCase):
         self._deliver()
         expect(row).to_contain_text("Checked the weather")
         expect(row.get_by_text("location")).to_be_visible()
+
+    def test_a_row_says_when_its_call_did_nothing(self):
+        asked = _tool_call("call_asked", "send_email", '{"subject": "Q3 figures"}')
+        failed = _tool_call("call_failed", "draft_email", '{"subject": "Lunch"}')
+        self._open_conversation()
+
+        for tool_call, outcome in (
+            (asked, ToolOutcome.ASKED),
+            (failed, ToolOutcome.FAILED),
+        ):
+            notify_tool_step([self.user.id], self.conversation.pk, tool_call)
+            notify_tool_step_done(
+                [self.user.id], self.conversation.pk, tool_call, outcome
+            )
+        self._deliver()
+
+        expect(self.page.get_by_text("Asked to send an email")).to_be_visible()
+        expect(self.page.get_by_text("Sent an email")).to_have_count(0)
+        row = self.page.locator("ai-tool-call[error]")
+        expect(row).to_have_count(1)
+        expect(row).to_contain_text("Drafted an email")
+        self._shoot("steps-did-nothing")
 
     def test_rows_survive_a_narrow_pane(self):
         # The detail truncates at this width; the label and its marker are

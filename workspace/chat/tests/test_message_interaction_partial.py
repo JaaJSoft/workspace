@@ -135,7 +135,7 @@ class InteractionQuestionTests(TestCase):
         for member in (self.user, self.bot):
             ConversationMember.objects.create(conversation=self.conv, user=member)
 
-    def _ask(self, body, question=QUESTION, *, answered=False):
+    def _ask(self, body, question=QUESTION, *, answered=False, preview=None):
         message = Message.objects.create(
             conversation=self.conv,
             author=self.bot,
@@ -145,7 +145,11 @@ class InteractionQuestionTests(TestCase):
         MessageInteraction.objects.create(
             message=message,
             kind=MessageInteraction.Kind.QUESTION,
-            payload={"question": question, "options": ["Yes, send it", "No, cancel"]},
+            payload={
+                "question": question,
+                "options": ["Yes, send it", "No, cancel"],
+                **({"preview": preview} if preview else {}),
+            },
             **(
                 {
                     "interacted_at": timezone.now(),
@@ -171,6 +175,31 @@ class InteractionQuestionTests(TestCase):
         self.assertIn("Send this email to bob@example.com?", page)
         self.assertIn("Subject: Q3 figures", page)
         self.assertLess(page.index("bob@example.com"), page.index("Yes, send it"))
+
+    def test_what_a_yes_approves_is_shown_above_the_buttons(self):
+        preview = {
+            "details": [
+                {"label": "To", "value": "bob@example.com"},
+                {"label": "Bcc", "value": "<b>mallory@example.com</b>"},
+            ],
+            "text": "The figures\n<script>alert(1)</script>",
+        }
+        for answered in (False, True):
+            with self.subTest(answered=answered):
+                Message.objects.all().delete()
+                # A message that reads as the question hides only the question.
+                self._ask(
+                    "Send this email?",
+                    "Send this email?",
+                    answered=answered,
+                    preview=preview,
+                )
+                page = self._page()
+                self.assertEqual(page.count("Send this email?"), 1)
+                # Escaped: the markup is text, as the recipient will get it.
+                self.assertIn("<b>mallory@example.com</b>", page)
+                self.assertIn("<script>alert(1)</script>", page)
+                self.assertLess(page.index("mallory"), page.index("Yes, send it"))
 
     def test_the_question_stays_once_it_is_answered(self):
         self._ask("", answered=True)

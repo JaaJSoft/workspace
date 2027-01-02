@@ -38,6 +38,10 @@ msgid "(no text)"
 msgstr "(sans texte)"
 
 #: ai_tools.py
+msgid "Asked to send an email"
+msgstr "Demande d’envoi d’e-mail"
+
+#: ai_tools.py
 msgid "Send this email?"
 msgstr "Envoyer cet e-mail ?"
 

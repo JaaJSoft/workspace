@@ -20,7 +20,7 @@ import logging
 import uuid as uuid_mod
 from typing import Literal
 
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
 from pydantic_ai.messages import ToolReturn
@@ -169,6 +169,7 @@ def _run_remote(action, fn, *args, **kwargs):
     exception would end the response instead of telling the user what did not
     happen.
     """
+    from workspace.mail.services.imap_messages import MoveUnconfirmed
     from workspace.mail.services.smtp import DeliveryUnknown
 
     try:
@@ -180,6 +181,14 @@ def _run_remote(action, fn, *args, **kwargs):
             "confirming it: it may or may not have been sent. Tell the user so, "
             "and do not send it again unless they ask for it knowing that the "
             "recipients may get it twice."
+        ) from None
+    except MoveUnconfirmed as exc:
+        logger.warning("Unconfirmed %s: %s", scrub(action), scrub(str(exc)))
+        raise ToolError(
+            "The mail server broke off in the middle of the move: the email may "
+            "be in its old folder, in the new one or in both. Tell the user so, "
+            "and do not move it again unless they ask for it knowing that it "
+            "may end up there twice."
         ) from None
     except Exception as exc:
         logger.warning("Mail tool could not %s: %s", scrub(action), scrub(str(exc)))
@@ -586,7 +595,7 @@ Call read_email first when you need the content you are answering."""
         badge_icon="📤",
         badge_label="Sent an email",
         badge_running_label="Sending an email",
-        badge_asked_label="Asked to send an email",
+        badge_asked_label=gettext_lazy("Asked to send an email"),
         detail_key="subject",
     )
     def send_email(

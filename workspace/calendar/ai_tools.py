@@ -6,6 +6,7 @@ import uuid as uuid_mod
 from datetime import UTC, timedelta
 from typing import Literal
 
+from django.utils.translation import gettext_lazy
 from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
 from pydantic_ai.messages import ToolReturn
@@ -627,7 +628,7 @@ names a calendar, pass it in `calendar`; call list_calendars first if unsure."""
         badge_icon="✏️",
         badge_label="Updated event",
         badge_running_label="Updating event",
-        badge_asked_label="Asked to update event",
+        badge_asked_label=gettext_lazy("Asked to update event"),
         detail_key="title",
     )
     def update_event(
@@ -752,7 +753,7 @@ whole series before choosing. Only the owner can edit, and events from an extern
         badge_icon="🗑️",
         badge_label="Cancelled event",
         badge_running_label="Cancelling event",
-        badge_asked_label="Asked to cancel event",
+        badge_asked_label=gettext_lazy("Asked to cancel event"),
     )
     def cancel_event(
         self, ctx: RunContext[ToolDeps], args: CancelEventParams
@@ -808,7 +809,7 @@ be cancelled at all."""
         badge_icon="✉️",
         badge_label="Answered invitation",
         badge_running_label="Answering invitation",
-        badge_asked_label="Asked to answer invitation",
+        badge_asked_label=gettext_lazy("Asked to answer invitation"),
     )
     def respond_to_invitation(
         self, ctx: RunContext[ToolDeps], args: RespondToInvitationParams

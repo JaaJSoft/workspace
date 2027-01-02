@@ -23,6 +23,7 @@ from workspace.mail.models import (
     MailMessage,
     MailMessageLabel,
 )
+from workspace.mail.services.imap_messages import MoveUnconfirmed
 
 User = get_user_model()
 
@@ -255,6 +256,22 @@ class MoveEmailTests(MailTriageToolsTestCase):
         self.assertEqual(self.message.folder, self.inbox)
         self.assertIn("did not complete the move", caught.exception.reason)
         self.assertTrue(caught.exception.retryable)
+
+    def test_a_move_that_may_have_happened_is_not_to_be_retried(self):
+        with (
+            patch(
+                "workspace.mail.services.imap_messages.move_message",
+                side_effect=MoveUnconfirmed("EXPUNGE failed"),
+            ),
+            self.assertRaises(ToolError) as caught,
+        ):
+            self._call(
+                self.tools.move_email,
+                MoveEmailParams(uuid=self.message.uuid, folder="Archive"),
+            )
+        self.assertFalse(caught.exception.retryable)
+        self.assertIn("in both", caught.exception.reason)
+        self.assertNotIn("Nothing was changed", caught.exception.reason)
 
     def test_moving_to_the_current_folder_is_a_no_op(self):
         with patch(

@@ -20,6 +20,7 @@ from typing import Literal
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.files.base import ContentFile
 from django.db.models import F
+from django.utils.translation import gettext_lazy
 from pydantic import BaseModel, Field
 from pydantic_ai import RunContext
 from pydantic_ai.messages import ToolReturn
@@ -668,7 +669,7 @@ Only text: this cannot produce a PDF, an office document or an image."""
         badge_icon="✏️",
         badge_label="Rewrote a file",
         badge_running_label="Rewriting a file",
-        badge_asked_label="Asked to rewrite a file",
+        badge_asked_label=gettext_lazy("Asked to rewrite a file"),
     )
     def update_file(
         self, ctx: RunContext[ToolDeps], args: UpdateFileParams

@@ -91,6 +91,8 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
     // The detail of the last open event. Its URLs and isFile hold for its
     // uuid, and back then forward reopens it when no row names it.
     _opener: null,
+    // The `at` and `edit` of the last openFile, for a load started over.
+    _openedWith: { at: null, edit: false },
     // How many reads of the gallery the viewer has waited on. The gallery
     // is read off the page, which tells Alpine nothing: whatever counts or
     // steps through it reads this too, so the pager follows a read that
@@ -306,6 +308,7 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
     async openFile(uuid, name, fileType, updateUrl = true, at = null, edit = false) {
       const urls = this._urls(uuid);
       const opener = this._openerOf(uuid);
+      this._openedWith = { at, edit };
       this.fileUuid = uuid;
       this.fileName = name || gettext('File');
       this.fileType = fileType || '';
@@ -608,10 +611,13 @@ window.fileViewerShellMixin = function fileViewerShellMixin() {
       this._on(window, 'sse:files.lock.released', (e) => {
         if (!this.viewerPanelHolds().length) reloadCurrent(e);
       });
-      // The release may have gone by while the stream was down.
+      // The release may have gone by while the stream was down. While the
+      // panel loads, its answer may predate it: the same load starts over.
       this._on(window, 'sse:reconnect', () => {
-        if (this.open && this.viewerPanelLocked() && !this.viewerPanelHolds().length) {
-          this.openFile(this.fileUuid, this.fileName, this.fileType, false);
+        if (!this.open || this.viewerPanelHolds().length) return;
+        if (this.viewerLoading || this.viewerPanelLocked()) {
+          const { at, edit } = this._openedWith;
+          this.openFile(this.fileUuid, this.fileName, this.fileType, false, at, edit);
         }
       });
 

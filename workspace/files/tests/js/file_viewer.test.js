@@ -1176,6 +1176,7 @@ test('the dialog the browser closed anyway comes back when the editor keeps its 
 test('a stream back up loads a file read-only under a lock again, and no other', () => {
   const { modal, panel, loads, opener, listeners } = makeModal({ event: 'open' });
   opener({ uuid: 'a', name: 'a.txt', type: 'text' });
+  modal.viewerLoading = false;
 
   listeners['sse:reconnect']();
   assert.equal(loads.length, 1);
@@ -1187,6 +1188,22 @@ test('a stream back up loads a file read-only under a lock again, and no other',
   modal.open = false;
   listeners['sse:reconnect']();
   assert.equal(loads.length, 2);
+});
+
+test('a stream back up starts a load over as it was asked: its answer may predate a release', () => {
+  const { modal, loads, listeners } = makeModal({ event: 'open' });
+  const opened = [];
+  modal.openFile('a', 'a.webm', 'video', false, 30, true);
+  const openFile = modal.openFile;
+  modal.openFile = function (...args) {
+    opened.push(args);
+    return openFile.apply(this, args);
+  };
+
+  listeners['sse:reconnect']();
+
+  assert.equal(loads.length, 2);
+  assert.deepEqual(opened, [['a', 'a.webm', 'video', false, 30, true]]);
 });
 
 test('news of the file is not loaded over an editor holding unsaved changes', () => {

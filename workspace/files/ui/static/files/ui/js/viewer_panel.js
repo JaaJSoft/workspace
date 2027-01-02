@@ -45,7 +45,7 @@ window.viewerPanelMixin = function viewerPanelMixin() {
     },
 
     // Whether the editor in the panel is read-only under someone else's lock
-    // (lock_banner.html): loading it again is what makes it editable once
+    // (lock_banner.html, or the office editor's root): loading it again is what makes it editable once
     // they let go.
     viewerPanelLocked() {
       const panel = document.getElementById(this._viewerPanelId());

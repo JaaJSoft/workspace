@@ -187,6 +187,25 @@ class PublicLinkTests(SharedAlbumTestCase):
         self.page.keyboard.press("ArrowRight")
         expect(self.page.locator("[data-shared-album]")).to_contain_text("2 / 3")
 
+    def test_the_browser_keeps_its_own_shortcuts_with_an_arrow(self):
+        link = create_link(self.album, acting_user=self.owner)
+        self._open(link, f"?photo={self.photos[1].uuid}")
+        album = self.page.locator("[data-shared-album]")
+        expect(album).to_contain_text("2 / 3")
+
+        # Whether the page took the key: a headless browser has no history
+        # shortcut of its own to watch.
+        taken = self.page.evaluate(
+            """() => ['altKey', 'ctrlKey', 'metaKey'].flatMap((modifier) =>
+                ['ArrowLeft', 'ArrowRight'].filter((key) => !document.body.dispatchEvent(
+                    new KeyboardEvent('keydown', { key, [modifier]: true, bubbles: true, cancelable: true })
+                )))"""
+        )
+        self.assertEqual(taken, [])
+
+        self.page.keyboard.press("ArrowRight")
+        expect(album).to_contain_text("3 / 3")
+
     def test_the_password_unlocks_the_album(self):
         link = create_link(self.album, acting_user=self.owner, password="s3cret")
         self._open(link)

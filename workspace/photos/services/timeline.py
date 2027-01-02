@@ -307,6 +307,20 @@ def _undated(files_qs, position):
     return undated.order_by("-created_at", "-uuid")
 
 
+def in_timeline_order(files_qs):
+    """*files_qs* in the order the pages of ``timeline_page`` show it, for a
+    caller that reads it whole. The upload date sorts the undated photos
+    alone: between two taken at the same instant, the pages read the uuid."""
+    uploaded_undated = Case(
+        When(media_item__taken_at__isnull=True, then=F("created_at"))
+    )
+    return files_qs.order_by(
+        F("media_item__taken_at").desc(nulls_last=True),
+        uploaded_undated.desc(nulls_last=True),
+        "-uuid",
+    )
+
+
 def _taken_at(photo):
     return photo.media_item.taken_at
 

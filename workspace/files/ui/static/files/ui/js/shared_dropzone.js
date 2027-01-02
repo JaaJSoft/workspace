@@ -110,6 +110,31 @@ window.sharedDrop = function sharedDrop(token, maxFileBytes, rootName) {
       return this.queue.filter(item => item.state === 'done').length;
     },
 
+    refusedCount() {
+      return this.queue.length - this.sendingCount() - this.doneCount();
+    },
+
+    // The place in the queue of the file on the wire: those before it are
+    // settled, whether they went through or not.
+    sendingPosition() {
+      return this.queue.length - this.sendingCount() + 1;
+    },
+
+    // What to say of the whole queue, once nothing of it is left to send.
+    outcome() {
+      if (!this.queue.length || this.sendingCount()) return '';
+      return this.refusedCount() ? 'incomplete' : 'sent';
+    },
+
+    refusedLabel() {
+      const count = this.refusedCount();
+      return interpolate(
+        ngettext('%(count)s file was not sent.', '%(count)s files were not sent.', count),
+        { count },
+        true,
+      );
+    },
+
     stateLabel(state) {
       const labels = {
         pending: gettext('Waiting'),

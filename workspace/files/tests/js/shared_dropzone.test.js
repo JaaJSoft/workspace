@@ -116,3 +116,45 @@ test('a file shows the bytes sent while it is on the wire', async () => {
   assert.equal(item.state, 'done');
   assert.equal(drop.sendingCount(), 0);
 });
+
+test('a refused file counts in the position of the next one', () => {
+  const { drop } = makeDrop([]);
+  drop.queue.push(
+    { file: { size: 1 }, name: 'big.txt', state: 'too-large' },
+    { file: { size: 1 }, name: 'lost.txt', state: 'failed' },
+    { file: { size: 1 }, name: 'a.txt', state: 'sending' },
+    { file: { size: 1 }, name: 'b.txt', state: 'pending' }
+  );
+  assert.equal(drop.sendingPosition(), 3);
+  assert.equal(drop.queue.length, 4);
+});
+
+test('nothing is announced while a file is still to send', () => {
+  const { drop } = makeDrop([]);
+  assert.equal(drop.outcome(), '');
+  drop.queue.push(
+    { file: { size: 1 }, name: 'a.txt', state: 'done' },
+    { file: { size: 1 }, name: 'b.txt', state: 'pending' }
+  );
+  assert.equal(drop.outcome(), '');
+  drop.queue[1].state = 'sending';
+  assert.equal(drop.outcome(), '');
+  drop.queue[1].state = 'done';
+  assert.equal(drop.outcome(), 'sent');
+});
+
+test('a batch that did not go through whole says how many files were left out', async () => {
+  const { drop } = makeDrop([204, 400]);
+  drop.maxFileBytes = 10;
+  drop.queue.push(
+    drop.queued({ size: 11, name: 'big.txt' }),
+    drop.queued({ size: 1, name: 'a.txt' })
+  );
+  await drop.sendAll();
+  assert.equal(drop.outcome(), 'incomplete');
+  assert.equal(drop.refusedLabel(), '1 file was not sent.');
+
+  drop.queue.push(drop.queued({ size: 1, name: 'b.txt' }));
+  await drop.sendAll();
+  assert.equal(drop.refusedLabel(), '2 files were not sent.');
+});

@@ -49,9 +49,21 @@ from workspace.files.ui.viewers import ViewerRegistry
 
 
 class ShareLinkVerifyThrottle(AnonRateThrottle):
-    """5 attempts per minute per token for share link password verification."""
+    """5 wrong passwords per minute per token, whoever types them.
+
+    The people a link was sent to do not use up each other's tries: a right
+    password gives its own back (``forgive``). It is counted until then, since
+    checking a password is slow and a burst of guesses would otherwise all
+    start before the first is counted.
+    """
 
     rate = "5/min"
+
+    def forgive(self, request, view):
+        """Give back the try *request* was counted for."""
+        key = self.get_cache_key(request, view)
+        history = self.cache.get(key, [])
+        self.cache.set(key, history[1:], self.duration)
 
     def get_cache_key(self, request, view):
         token = view.kwargs.get("token", "")
@@ -301,7 +313,7 @@ class SharedFileVerifyView(APIView):
         summary="Unlock a public link with its password",
         description=(
             "Answers a cookie that opens the link's reads for this browser. "
-            "Five tries a minute for a link."
+            "Five wrong passwords a minute for a link."
         ),
         request=SharedLinkVerifySerializer,
         responses={204: None},
@@ -326,6 +338,7 @@ class SharedFileVerifyView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        ShareLinkVerifyThrottle().forgive(request, self)
         response = Response(status=status.HTTP_204_NO_CONTENT)
         grant_access(response, request, link)
         return response

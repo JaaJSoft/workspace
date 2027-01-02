@@ -41,7 +41,7 @@
       <p
         x-show="sendingCount() > 0"
         class="text-xs text-base-content/60 mb-2"
-        x-text="interpolate('{{ sending_progress_label|escapejs }}', { current: doneCount() + 1, total: queue.length }, true)"
+        x-text="interpolate('{{ sending_progress_label|escapejs }}', { current: sendingPosition(), total: queue.length }, true)"
       ></p>
       <ul class="space-y-2">
         <template x-for="(item, index) in queue" :key="index">
@@ -77,8 +77,21 @@
       </ul>
     </div>
 
-    <div data-testid="drop-done" x-show="doneCount() > 0" x-cloak class="mt-4">
+    <div
+      data-testid="drop-done"
+      x-show="outcome() === 'sent'"
+      x-cloak
+      class="mt-4"
+    >
       <inline-alert type="success" message="{% translate 'Files uploaded successfully.' %}"></inline-alert>
+    </div>
+    <div
+      data-testid="drop-incomplete"
+      x-show="outcome() === 'incomplete'"
+      x-cloak
+      class="mt-4"
+    >
+      <inline-alert type="warning"><span x-text="refusedLabel()"></span></inline-alert>
     </div>
   </div>
 </div>

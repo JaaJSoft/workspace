@@ -13,8 +13,7 @@
 {% block title %}{% if album.title %}{{ album.title }}{% else %}{% translate "Shared album" %}{% endif %} - Workspace{% endblock %}
 {% block module_class %}module-lime{% endblock %}
 {% block head_extra %}
-  {# Not base.html: what the viewers and the grid use is loaded here. #}
-  <script src="{% static 'ui/js/inline_alert.js' %}"></script>
+  {# Not base.html: what the grid uses is loaded here. #}
   <script src="{% static 'photos/ui/js/timeline_sentinel.js' %}"></script>
 {% endblock %}
 {% block content %}
@@ -26,6 +25,7 @@
   <div
     x-data="{
       onArrowKey(event) {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
         if (event.target.closest('input, textarea, select, [contenteditable]')) return;
         const id = { ArrowLeft: 'shared-prev', ArrowRight: 'shared-next' }[event.key];
         const link = id && document.getElementById(id);

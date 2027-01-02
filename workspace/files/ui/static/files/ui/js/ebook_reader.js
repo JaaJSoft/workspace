@@ -137,7 +137,9 @@ function ebookThemeColors(root) {
 
 /**
  * Keep the page on the theme of the page framing it, when there is one: the
- * user switching theme in the app switches the book too.
+ * user switching theme in the app switches the book too. A public share page
+ * has no theme, even for a signed-in visitor: it follows the system, and so
+ * does the book in it.
  */
 function ebookFollowParentTheme(onChange) {
   let parentRoot = null;
@@ -150,10 +152,10 @@ function ebookFollowParentTheme(onChange) {
   const html = document.documentElement;
   const sync = () => {
     const theme = parentRoot.getAttribute('data-theme');
-    if (theme && theme !== html.getAttribute('data-theme')) {
-      html.setAttribute('data-theme', theme);
-      onChange();
-    }
+    if (theme === html.getAttribute('data-theme')) return;
+    if (theme) html.setAttribute('data-theme', theme);
+    else html.removeAttribute('data-theme');
+    onChange();
   };
   sync();
   const observer = new MutationObserver(sync);
@@ -238,6 +240,9 @@ async function openEbookReader(root) {
   view.renderer.setAttribute('max-column-count', '2');
   applyStyles();
   ebookFollowParentTheme(applyStyles);
+  // Without a theme of its own the page changes colours with the system, and
+  // the chapter only has those it was given.
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyStyles);
 
   const title = ebookTitle(book.metadata);
   if (title) {

@@ -54,8 +54,9 @@
     <script src="{% static 'core/js/user_settings.js' %}"></script>
     {% comment %}
       This page does not extend base.html, so nothing base.html loads globally
-      is present. Anything a child page needs, including <inline-alert>, is
-      loaded by that page.
+      is present. Anything a child page needs is loaded by that page, except
+      <inline-alert>, loaded for all of them at the end of the body: defined
+      from the head, it would render before its children are parsed.
     {% endcomment %}
     {% block head_extra %}{% endblock %}
   </head>
@@ -132,7 +133,7 @@
           </div>
         </div>
 
-        {% translate "Invalid password" as invalid_password_message %}
+        {% translate "Too many tries. Try again in a minute." as too_many_tries_message %}
         {% translate "An error occurred" as generic_error_message %}
         <script>
           function sharedFilePassword(verifyUrl, pageUrl) {
@@ -162,9 +163,10 @@
                     await new Promise((resolve) => setTimeout(resolve, 400));
                     window.location.href = pageUrl;
                     return;
-                  } else {
-                    this.error = '{{ invalid_password_message|escapejs }}';
                   }
+                  this.error = resp.status === 429 ?
+                    '{{ too_many_tries_message|escapejs }}' :
+                    await window.apiErrorFrom(resp, '{{ generic_error_message|escapejs }}');
                 } catch (e) {
                   this.error = '{{ generic_error_message|escapejs }}';
                 }

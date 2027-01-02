@@ -556,6 +556,27 @@ class PublicShareLinkAPITests(APITestCase):
         )
         self.assertEqual(resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
+    def test_a_right_password_uses_up_no_try(self):
+        from django.contrib.auth.hashers import make_password
+
+        self.link.password = make_password("secret123")
+        self.link.save()
+
+        def verify(password):
+            return self.client.post(
+                f"/api/v1/files/shared/{self.link.token}/verify",
+                {"password": password},
+                format="json",
+            ).status_code
+
+        for _ in range(4):
+            self.assertEqual(verify("wrong"), status.HTTP_403_FORBIDDEN)
+        for _ in range(6):
+            self.assertEqual(verify("secret123"), status.HTTP_204_NO_CONTENT)
+        # The wrong ones before them still count.
+        self.assertEqual(verify("wrong"), status.HTTP_403_FORBIDDEN)
+        self.assertEqual(verify("secret123"), status.HTTP_429_TOO_MANY_REQUESTS)
+
 
 class PublicShareLinkRangeTests(APITestCase):
     """Range support on the binary content / download share-link endpoints."""

@@ -755,6 +755,13 @@ msgid "The expired links could not be revoked."
 msgstr "Les liens expirés n’ont pas pu être révoqués."
 
 #: ui/static/files/ui/js/shared_dropzone.js
+msgid "%(count)s file was not sent."
+msgid_plural "%(count)s files were not sent."
+msgstr[0] "%(count)s fichier n’a pas été envoyé."
+msgstr[1] "%(count)s fichiers n’ont pas été envoyés."
+msgstr[2] "%(count)s fichiers n’ont pas été envoyés."
+
+#: ui/static/files/ui/js/shared_dropzone.js
 #: ui/static/files/ui/js/upload_queue.js
 msgid "Waiting"
 msgstr "En attente"

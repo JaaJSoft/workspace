@@ -6,7 +6,7 @@ from uuid import UUID
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import BadRequest
-from django.db.models import F, Q
+from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -123,6 +123,7 @@ from workspace.photos.services.similarity import (
 from workspace.photos.services.timeline import (
     START,
     UNDATED,
+    in_timeline_order,
     library_counts,
     manual_page,
     mark_album_tiles,
@@ -1571,9 +1572,7 @@ def _shared_neighbours(link, files, file_obj):
     if album.sort_mode == Album.SortMode.MANUAL:
         ordered = with_album_fields(files, album).order_by("album_position", "uuid")
     else:
-        ordered = files.order_by(
-            F("media_item__taken_at").desc(nulls_last=True), "-created_at", "-uuid"
-        )
+        ordered = in_timeline_order(files)
     uuids = list(ordered.values_list("uuid", flat=True))
     index = uuids.index(file_obj.uuid)
 

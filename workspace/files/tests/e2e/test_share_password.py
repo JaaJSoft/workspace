@@ -11,6 +11,7 @@ visitor has moved twice.
 from __future__ import annotations
 
 from django.contrib.auth.hashers import make_password
+from django.core.cache import cache
 from playwright.sync_api import expect
 
 from workspace.common.tests.e2e.base import PlaywrightTestCase
@@ -24,6 +25,23 @@ class SharedPasswordTests(PlaywrightTestCase):
     def setUp(self):
         super().setUp()
         build_shared_tree(self, password=make_password(PASSWORD))
+        self.addCleanup(cache.clear)
+
+    def test_a_visitor_out_of_tries_is_not_told_the_password_is_wrong(self):
+        self.page.goto(f"{self.live_server_url}/files/shared/{self.link.token}")
+        field = self.page.get_by_placeholder("Password")
+        verify = f"**/api/v1/files/shared/{self.link.token}/verify"
+        for _ in range(5):
+            field.fill("wrong")
+            with self.page.expect_response(verify):
+                field.press("Enter")
+            expect(self.page.get_by_text("Invalid password")).to_be_visible()
+
+        field.fill(PASSWORD)
+        field.press("Enter")
+
+        expect(self.page.get_by_text("Too many tries")).to_be_visible()
+        expect(self.page.get_by_text("Invalid password")).to_have_count(0)
 
     def test_the_unlock_survives_navigation_after_the_gate(self):
         self.page.goto(f"{self.live_server_url}/files/shared/{self.link.token}")

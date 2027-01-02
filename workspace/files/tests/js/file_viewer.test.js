@@ -838,7 +838,12 @@ test('back closes the modal, forward reopens what the opener showed', async () =
     viewerUrl: '/projects/view-attachment/{uuid}',
     history: true,
   });
+  modal.$ajax = async (url) => {
+    loads.push(url);
+    return [{}];
+  };
   opener({ uuid: 'a', name: 'a.png', type: 'image/png', downloadUrl: '/dl/a' });
+  await flush();
 
   await restore('http://x/chat/c');
   assert.equal(dialog.open, false);
@@ -1203,6 +1208,7 @@ test('a stream back up starts a load over as it was asked: its answer may predat
   listeners['sse:reconnect']();
 
   assert.equal(loads.length, 2);
+  assert.notEqual(loads[1], loads[0], 'alpine-ajax would hand it the answer on its way');
   assert.deepEqual(opened, [['a', 'a.webm', 'video', false, 30, true]]);
 });
 

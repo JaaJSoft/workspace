@@ -65,5 +65,6 @@ Application code matches with the `regex` package (`import regex`, `regex.compil
 | `\s` | U+001C to U+001F too | not those four |
 
 - Spell the class out with `\p{...}` when it has to agree with a pattern somebody else runs on `re`: Django's validators do. `USERNAME_CHARACTERS` (`common/services/mentions.py`) is what a username may hold.
+- Add `\x1c-\x1f` next to `\s` where a space is what ends a value and missing one has a cost: the filter that keeps secrets out of the logs (`common/redaction.py`) would read on, past the name of the next one.
 - **`re` stays in tests, migrations and `scripts/`.** Playwright only takes a `re.Pattern`, and a migration does not change once it has run.
 - **A pattern a user wrote** is measured before it is compiled and searched with a `timeout` (`pattern_within_bounds`, `mail/services/rules/patterns.py`): `regex` writes the copies of a `{n}` out when it compiles, which `re` does not, so a few characters can take the memory of the process.

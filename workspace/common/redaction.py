@@ -49,10 +49,11 @@ _DESCRIBES_A_SECRET = regex.compile(
 
 # name=value in a message, whether already formatted or still a format string.
 # A name is looked for from its first letter only: tried from each letter of a
-# long run of them, the scan would be quadratic.
+# long run of them, the scan would be quadratic. \s leaves U+001C to U+001F out:
+# a value read past one would take the secret that follows along.
 _ASSIGNMENT = regex.compile(
     r"(?<![A-Za-z0-9_])(?P<digits>[0-9]*)"
-    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>[^\s,;]+)"
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>[^\s\x1c-\x1f,;]+)"
 )
 
 # A printf conversion, so an assignment whose value is still a placeholder can

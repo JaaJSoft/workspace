@@ -239,6 +239,17 @@ class SecretRedactingFilterTests(TestCase):
             self._render("1password=hunter2 ok"), f"1password={REDACTED} ok"
         )
 
+    def test_redacts_a_secret_behind_any_space_or_separator(self):
+        """A value read past the character that ends it takes the assignment
+        after it along, and the secret is logged under the first name."""
+        spaces = [chr(code) for code in range(0x3001) if chr(code).isspace()]
+        for separator in (*spaces, ",", ";"):
+            with self.subTest(separator=ascii(separator)):
+                self.assertEqual(
+                    self._render(f"status=ok{separator}password=SECRETVALUE"),
+                    f"status=ok{separator}password={REDACTED}",
+                )
+
     def test_a_long_word_is_read_in_one_pass(self):
         with deadline(5):
             self._render("a" * 60_000 + " x=1")

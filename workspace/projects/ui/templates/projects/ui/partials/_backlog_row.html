@@ -1,9 +1,10 @@
 {% load i18n %}
-{% comment %}Column widths must stay in sync with the header rows in
-backlog.html and all_tasks.html. `selectable` renders the checkbox feeding
-the selection toolbar; `row_readonly` drops the drag handle and the
-send-to-board slot (the all-tasks list is selectable but not
-reorderable).{% endcomment %}
+{% comment %}Column widths and breakpoints must stay in sync with the header
+rows in backlog.html and all_tasks.html. The breakpoints follow the width of
+the list (@container), which the open task panel narrows, not the window's.
+`selectable` renders the checkbox feeding the selection toolbar;
+`row_readonly` drops the drag handle and the send-to-board slot (the
+all-tasks list is selectable but not reorderable).{% endcomment %}
 <li
   class="flex items-center gap-3 px-3 py-2 hover:bg-base-200/60 select-none {% if writable and not row_readonly %}cursor-grab{% endif %}"
   :class="{ 'bg-module/10! outline-2 outline-dashed -outline-offset-2 outline-module/60 [&>*]:invisible': dropSlot === '{{ task.uuid|escapejs }}' }"
@@ -33,25 +34,27 @@ reorderable).{% endcomment %}
     <span class="text-xs font-mono text-base-content/50 shrink-0">{{ project.key }}-{{ task.number }}</span>
     <span class="text-sm font-medium truncate">{{ task.title }}</span>
     {% if task.epic or task.labels.all or task.sprint %}
-      {# ml-auto packs the chips against the priority column so they line up across rows. #}
+      {% comment %}ml-auto packs the chips against the next column so they
+      line up across rows. Wrapping inside a one-line height drops the chips
+      that do not fit whole, and the max width keeps room for the title.{% endcomment %}
       <span
-        class="ml-auto self-center hidden lg:flex items-center gap-1 shrink-0"
+        class="ml-auto self-center hidden @4xl:flex flex-wrap justify-end gap-1 h-5 max-w-1/2 overflow-hidden shrink-0"
       >
         {% if task.sprint %}
-          <tag-chip name="{{ task.sprint.name }}" icon="timer" size="sm" class="shrink-0"></tag-chip>
+          <tag-chip name="{{ task.sprint.name }}" icon="timer" size="sm"></tag-chip>
         {% endif %}
         {% if task.epic %}
-          <tag-chip name="{{ task.epic.name }}" color="{{ task.epic.color }}" icon="layers" size="sm" class="shrink-0"></tag-chip>
+          <tag-chip name="{{ task.epic.name }}" color="{{ task.epic.color }}" icon="layers" size="sm"></tag-chip>
         {% endif %}
         {% for label in task.labels.all %}
-          <tag-chip name="{{ label.name }}" color="{{ label.color }}" size="sm" class="shrink-0"></tag-chip>
+          <tag-chip name="{{ label.name }}" color="{{ label.color }}" size="sm"></tag-chip>
         {% endfor %}
       </span>
     {% endif %}
   </span>
   {% if show_status %}
     <span
-      class="w-28 hidden sm:flex items-center gap-1.5 shrink-0 text-xs text-base-content/70"
+      class="w-28 hidden @lg:flex items-center gap-1.5 shrink-0 text-xs text-base-content/70"
     >
       {% if task.status.color %}
         <span
@@ -63,15 +66,15 @@ reorderable).{% endcomment %}
     </span>
   {% endif %}
   {% if project.estimate_unit %}
-    <span class="w-14 hidden sm:flex items-center justify-end shrink-0">
+    <span class="w-14 hidden @lg:flex items-center justify-end shrink-0">
       {% include "projects/ui/partials/_estimate_badge.html" %}
     </span>
   {% endif %}
-  <span class="w-24 hidden sm:flex items-center shrink-0">
+  <span class="w-24 hidden @lg:flex items-center shrink-0">
     {% include "projects/ui/partials/_priority_badge.html" %}
   </span>
   <span
-    class="w-24 hidden md:flex items-center gap-1 shrink-0 text-xs {% if task.due_date and task.due_date < today and task.status.category != "done" %}text-error font-medium{% else %}text-base-content/60{% endif %}"
+    class="w-24 hidden @3xl:flex items-center gap-1 shrink-0 text-xs {% if task.due_date and task.due_date < today and task.status.category != "done" %}text-error font-medium{% else %}text-base-content/60{% endif %}"
   >
     {% if task.due_date %}
       {# Translators: a PHP-style date format (Django's date filter) for a due date in a narrow column, e.g. "Oct 25". #}
@@ -79,7 +82,7 @@ reorderable).{% endcomment %}
       <i data-lucide="calendar" class="w-3 h-3"></i>{{ task.due_date|date:due_date_format }}
     {% endif %}
   </span>
-  <span class="w-24 hidden md:flex justify-end -space-x-2 shrink-0">
+  <span class="w-24 hidden @3xl:flex justify-end -space-x-2 shrink-0">
     {% for assignee in task.assignees.all %}
       <user-avatar user-id="{{ assignee.id }}" username="{{ assignee.username }}" size="2xs" card></user-avatar>
     {% endfor %}

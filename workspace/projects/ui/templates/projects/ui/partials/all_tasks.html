@@ -22,9 +22,9 @@
     >
       {% if all_tasks %}
         <div
-          class="rounded-box border border-base-300 bg-base-100 overflow-hidden"
+          class="@container rounded-box border border-base-300 bg-base-100 overflow-hidden"
         >
-          {# Column widths must stay in sync with _backlog_row.html. #}
+          {# Column widths and breakpoints must stay in sync with _backlog_row.html. #}
           <div
             class="flex items-center gap-3 px-3 py-2 border-b border-base-300 bg-base-200/60 text-xs font-medium uppercase tracking-wide text-base-content/60"
           >
@@ -38,13 +38,13 @@
               />
             {% endif %}
             <span class="flex-1">{% translate "Task" %}</span>
-            <span class="w-28 hidden sm:block shrink-0">{% translate "Status" %}</span>
+            <span class="w-28 hidden @lg:block shrink-0">{% translate "Status" %}</span>
             {% if project.estimate_unit %}
-              <span class="w-14 hidden sm:block shrink-0 text-right">{% translate "Est." context "estimate column" %}</span>
+              <span class="w-14 hidden @lg:block shrink-0 text-right">{% translate "Est." context "estimate column" %}</span>
             {% endif %}
-            <span class="w-24 hidden sm:block shrink-0">{% translate "Priority" %}</span>
-            <span class="w-24 hidden md:block shrink-0">{% translate "Due" context "due date column" %}</span>
-            <span class="w-24 hidden md:block shrink-0 text-right">{% translate "Assignees" %}</span>
+            <span class="w-24 hidden @lg:block shrink-0">{% translate "Priority" %}</span>
+            <span class="w-24 hidden @3xl:block shrink-0">{% translate "Due" context "due date column" %}</span>
+            <span class="w-24 hidden @3xl:block shrink-0 text-right">{% translate "Assignees" %}</span>
           </div>
           <ul class="divide-y divide-base-200 min-h-8">
             {% for task in all_tasks %}

@@ -502,6 +502,7 @@ window.notesApp = function notesApp(config) {
         },
 
         async setView(view, id, name, skipUrl, descendants) {
+            if (!skipUrl && this.selectedNote && !await this._leaveNote()) return;
             id = id || null;
             const viewChanged = (view !== this.activeView || id !== this.activeId);
             this.activeView = view;
@@ -541,10 +542,7 @@ window.notesApp = function notesApp(config) {
                 await this.loadNotes(this._buildNotesUrl());
             }
 
-            if (!skipUrl) {
-                this._deselectNote();
-                this.updateUrl();
-            }
+            if (!skipUrl) this.updateUrl();
         },
 
         async loadNotes(url, options) {
@@ -723,6 +721,7 @@ window.notesApp = function notesApp(config) {
         // creating today's would write the history it is replaying.
         async openJournal(options) {
             const restoring = !!(options && options.restoring);
+            if (!restoring && !await this._leaveNote()) return;
             if (this.activeView !== 'journal') this._resetFilters();
             this.activeView = 'journal';
             this.activeId = null;
@@ -831,6 +830,7 @@ window.notesApp = function notesApp(config) {
         // every screen size: on desktop back closes the note too.
         // options.history: 'push' | 'replace' | 'none' (a restore replaying an entry).
         async selectNote(note, options) {
+            if (!await this._mayLeaveNote()) return;
             const mode = (options && options.history) || (this.selectedNote ? 'replace' : 'push');
             this.selectedNote = note;
             this.selectedNoteActionIds = [];
@@ -851,8 +851,27 @@ window.notesApp = function notesApp(config) {
             }
         },
 
+        // Whether the open note may go: its editor saves what it holds, and
+        // asks only when that cannot land. Staying puts the note's address
+        // back where a back or forward had left it.
+        async _mayLeaveNote() {
+            if (!this.selectedNote) return true;
+            if (this._viewerLeaveAsked) return false;
+            if (await this.viewerPanelMayLeave()) return true;
+            const shown = new URLSearchParams(window.location.search).get('file');
+            if (this.selectedNote && this.selectedNote.uuid !== shown) this.updateUrl({ push: true });
+            return false;
+        },
+
+        // Lets the open note go, or answers false when the user stays on it.
+        async _leaveNote() {
+            if (!await this._mayLeaveNote()) return false;
+            if (this.selectedNote) this._deselectNote();
+            return true;
+        },
+
         // The editor goes with its note: left mounted behind the list, it
-        // would keep renewing the note's lock. It saves what it still holds.
+        // would keep renewing the note's lock.
         _deselectNote() {
             this.teardownViewerPanel();
             this.selectedNote = null;
@@ -865,13 +884,25 @@ window.notesApp = function notesApp(config) {
             // While the panel loads, its answer may predate the release.
             if (!this.selectedNote || !(this.viewerLoading || this.viewerPanelLocked())) return;
             if (this.viewerPanelHolds().length) return;
+            // Before the release reaches the old viewer, which would take the
+            // lock for an editor about to go.
+            this.teardownViewerPanel();
             this.selectNote(this.selectedNote, { history: 'none' });
         },
 
         // Back on the list: undoes the opening when the list is the entry it
         // was opened from, rewrites this one otherwise.
-        closeNote() {
+        async closeNote() {
+            if (await this._leaveNote()) this._backToList();
+        },
+
+        // A note moved to the trash: nothing of it is left to save.
+        _closeTrashedNote() {
             this._deselectNote();
+            this._backToList();
+        },
+
+        _backToList() {
             window.navHistory.returnTo(this._urlForState());
         },
 
@@ -880,10 +911,16 @@ window.notesApp = function notesApp(config) {
         // entry from an earlier page load needs no reload. Writes no history.
         async onRestore(event) {
             if (event.detail.stale) event.preventDefault();
+            // The editor is already being asked: whoever waits for its answer
+            // goes by the address it then finds.
+            if (this._viewerLeaveAsked) return;
             const gen = ++this._restoreGen;
             // A journal open still on its way would select a note and write
             // an address over the entry being restored, the same journal included.
             this._journalRun++;
+            const target = new URLSearchParams(window.location.search).get('file');
+            if (this.selectedNote && this.selectedNote.uuid !== target && !await this._leaveNote()) return;
+
             const p = new URLSearchParams(window.location.search);
             // An address without a view shows the default one, as on a reload.
             const view = p.get('view') || window._notesPrefsCache.defaultView || 'all';
@@ -906,9 +943,7 @@ window.notesApp = function notesApp(config) {
             }
             if (gen !== this._restoreGen) return;
 
-            if (!fileId) {
-                this._deselectNote();
-            } else if (!this.selectedNote || this.selectedNote.uuid !== fileId) {
+            if (fileId && !(this.selectedNote && this.selectedNote.uuid === fileId)) {
                 let note = this.notes.find(function(n) { return n.uuid === fileId; });
                 if (!note && isValidUuid(fileId)) {
                     const resp = await fetch('/api/v1/files/' + fileId);
@@ -1001,7 +1036,7 @@ window.notesApp = function notesApp(config) {
                 const uuid = this.selectedNote.uuid;
                 this.notes = this.notes.filter(function(n) { return n.uuid !== uuid; });
                 this.calForget(uuid);
-                this.closeNote();
+                this._closeTrashedNote();
             }
         },
 
@@ -1144,8 +1179,7 @@ window.notesApp = function notesApp(config) {
                         self.notes = self.notes.filter(function(n) { return n.uuid !== uuid; });
                         self.calForget(uuid);
                         if (self.selectedNote && self.selectedNote.uuid === uuid) {
-                            self.teardownViewerPanel();
-                            self.closeNote();
+                            self._closeTrashedNote();
                         }
                     });
                 });

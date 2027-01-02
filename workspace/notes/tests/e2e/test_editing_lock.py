@@ -3,6 +3,8 @@
 Closing a note used to leave its editor mounted behind the list: it renewed
 the lock every two minutes, and everyone else found the note read-only. A note
 opened while somebody else was editing it stayed read-only after they left.
+An editor that goes with its note must not take unsaved words with it: when they
+cannot be saved, the page asks first.
 
 Skipped unless E2E=1 is set.
 """
@@ -37,6 +39,7 @@ class NoteEditingLockTests(PlaywrightTestCase):
         self.login_as(self.user)
         self.title = self.page.locator('input[x-ref="noteTitle"]')
         self.editor = self.page.locator("#viewer-panel .ProseMirror").first
+        self.confirm = self.page.locator("#app-dialog-confirm")
         self.banner = self.page.get_by_text("bob is editing this file")
 
     def _note(self, name, body):
@@ -54,8 +57,11 @@ class NoteEditingLockTests(PlaywrightTestCase):
         )
         self.page.evaluate("document.getElementById('djDebugRoot')?.remove()")
 
+    def _row(self, note):
+        return self.page.locator(f'button[data-note-uuid="{note.uuid}"]')
+
     def _select(self, note):
-        self.page.locator(f'button[data-note-uuid="{note.uuid}"]').click()
+        self._row(note).click()
         expect(self.title).to_have_value(note.name.removesuffix(".md"))
 
     def _open_and_take_the_lock(self):
@@ -92,6 +98,63 @@ class NoteEditingLockTests(PlaywrightTestCase):
             self.page.keyboard.press("Escape")
 
         self.assertEqual(self._text(self.note), b"milk and eggs\n")
+
+    def _type_what_cannot_be_saved(self):
+        self._open_and_take_the_lock()
+        self.page.route(
+            "**/content",
+            lambda route: (
+                route.fulfill(status=500, body="")
+                if route.request.method == "PUT"
+                else route.continue_()
+            ),
+        )
+        self._type(" and eggs")
+        self.page.evaluate("document.activeElement.blur()")
+
+    def _assert_kept_by(self, leave):
+        self._type_what_cannot_be_saved()
+        url = self.page.url
+
+        leave()
+        expect(self.confirm).to_be_visible()
+        self.confirm.get_by_role("button", name="Keep editing").click()
+
+        expect(self.confirm).to_be_hidden()
+        expect(self.title).to_have_value("Groceries")
+        expect(self.editor).to_have_text("milk and eggs")
+        expect(self.page).to_have_url(url)
+        # The server is back: the same editor still saves.
+        self.page.unroute("**/content")
+        with self.page.expect_response(
+            lambda r: r.request.method == "PUT" and r.url.endswith("/content")
+        ):
+            self.editor.click()
+            self.page.keyboard.press("Control+s")
+        self.assertEqual(self._text(self.note), b"milk and eggs\n")
+
+    def test_closing_over_words_that_cannot_be_saved_asks(self):
+        self._assert_kept_by(lambda: self.page.keyboard.press("Escape"))
+
+    def test_the_browser_back_over_words_that_cannot_be_saved_asks(self):
+        self._assert_kept_by(self.page.go_back)
+
+    def test_switching_view_over_words_that_cannot_be_saved_asks(self):
+        favorites = self.page.get_by_role("button", name="Favorites")
+        self._assert_kept_by(favorites.first.click)
+        expect(self._row(self.other)).to_be_visible()
+
+    def test_switching_note_over_words_that_cannot_be_saved_asks(self):
+        self._assert_kept_by(self._row(self.other).click)
+
+    def test_words_discarded_on_the_way_out_let_the_note_go(self):
+        self._type_what_cannot_be_saved()
+        self.page.keyboard.press("Escape")
+        with self.page.expect_response(_is_lock("DELETE")):
+            self.confirm.get_by_role("button", name="Discard changes").click()
+
+        expect(self.title).to_be_hidden()
+        self.assertEqual(self._text(self.note), b"milk\n")
 
     def test_a_note_let_go_by_a_teammate_becomes_editable_and_saves(self):
         self._lock_for_the_teammate()
